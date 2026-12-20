@@ -47,6 +47,13 @@ describe('environment validation', () => {
     expect(validateEnvironment({ INGESTION_SOURCES: sourceRegistry, INGESTION_SINK: 'disabled' }).success).toBe(true);
   });
 
+  it('allows the explicit TLS laboratory deployment with a file-based source registry', () => {
+    expect(validateEnvironment({ NODE_ENV: 'test', HOST: '0.0.0.0', INGESTION_SINK: 'laboratory',
+      INGESTION_SOURCES_FILE: '/run/sources.json', TLS_CERT_FILE: '/run/server.pem',
+      TLS_KEY_FILE: '/run/server-key.pem', INGESTION_LAB_REPORT: 'enabled',
+    }).success).toBe(true);
+  });
+
   it.each([
     { INGESTION_SINK: 'unknown' },
     { INGESTION_SINK: 'laboratory' },
@@ -57,6 +64,11 @@ describe('environment validation', () => {
     { INGESTION_SOURCES: JSON.stringify([{ ...source, tokenSha256: 'not-a-digest' }]) },
     { INGESTION_SOURCES: JSON.stringify([source, { ...source, tokenSha256: 'b'.repeat(64) }]) },
     { INGESTION_SOURCES: JSON.stringify([source, { ...source, id: 'cowrie-second', tokenSha256: 'A'.repeat(64) }]) },
+    { TLS_CERT_FILE: '/run/server.pem' },
+    { TLS_KEY_FILE: '/run/key.pem' },
+    { INGESTION_SOURCES: sourceRegistry, INGESTION_SOURCES_FILE: '/run/sources.json' },
+    { INGESTION_LAB_REPORT: 'enabled', INGESTION_SINK: 'laboratory', INGESTION_SOURCES: sourceRegistry },
+    { INGESTION_LAB_REPORT: 'enabled', TLS_CERT_FILE: '/run/server.pem', TLS_KEY_FILE: '/run/key.pem' },
   ])('rejects unsafe or malformed ingestion configuration', (environment) => {
     expect(validateEnvironment(environment).success).toBe(false);
   });

@@ -85,8 +85,104 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  backend-ingestion:
+    profiles: [ingestion]
+    image: hia-backend:stage-2.5
+    build:
+      context: ../backend
+    user: "1000:1000"
+    group_add: ["999"]
+    environment:
+      NODE_ENV: test
+      HOST: 0.0.0.0
+      PORT: "8443"
+      INGESTION_SINK: laboratory
+      INGESTION_LAB_REPORT: enabled
+      INGESTION_SOURCES_FILE: /run/ingestion/sources.json
+      TLS_CERT_FILE: /run/ingestion/server.pem
+      TLS_KEY_FILE: /run/ingestion/server-key.pem
+    networks: [ingestion_lab]
+    dns: [127.0.0.1]
+    restart: "no"
+    read_only: true
+    privileged: false
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.5
+    pids_limit: 64
+    tmpfs: ["/tmp:size=8m,mode=1777,noexec,nosuid,nodev"]
+    volumes:
+      - type: bind
+        source: ./ingestion/secrets/sources.json
+        target: /run/ingestion/sources.json
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./ingestion/secrets/server.pem
+        target: /run/ingestion/server.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./ingestion/secrets/server-key.pem
+        target: /run/ingestion/server-key.pem
+        read_only: true
+        bind: {create_host_path: false}
+    logging:
+      driver: local
+      options: {max-size: "10m", max-file: "3"}
+
+  fluent-bit-ingestion:
+    profiles: [ingestion]
+    image: fluent/fluent-bit:5.2.2@sha256:eea52a2acac36efb36a1c19b14adce3b739ac2fe75aaa1a2cb6947a314db4caa
+    command: ["-c", "/fluent-bit/etc/ingestion.conf"]
+    user: "65532:65532"
+    group_add: ["999"]
+    networks: [ingestion_lab]
+    dns: [127.0.0.1]
+    restart: "no"
+    read_only: true
+    privileged: false
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
+    stop_grace_period: 15s
+    tmpfs: ["/tmp:size=8m,mode=1777,noexec,nosuid,nodev"]
+    volumes:
+      - cowrie_logs:/cowrie-logs:ro
+      - fluent_bit_ingest_state:/home/nonroot
+      - type: bind
+        source: ./fluent-bit/ingestion.conf
+        target: /fluent-bit/etc/ingestion.conf
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./ingestion/secrets/http-output.conf
+        target: /run/ingestion/http-output.conf
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./ingestion/secrets/ca.pem
+        target: /run/ingestion/ca.pem
+        read_only: true
+        bind: {create_host_path: false}
+    logging:
+      driver: local
+      options: {max-size: "10m", max-file: "3"}
+
 networks:
   cowrie_lab:
+    driver: bridge
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+  ingestion_lab:
     driver: bridge
     internal: true
     enable_ipv6: false
@@ -99,3 +195,4 @@ volumes:
   cowrie_state:
   cowrie_logs:
   fluent_bit_verify_state:
+  fluent_bit_ingest_state:

@@ -348,3 +348,73 @@ The first rotation fixture used a Windows host bind mount and did not pass the e
 | Cowrie CPU | 0.00% | 0.5 CPU |
 
 Neither service was OOM-killed. The combined hard memory budget remains 640 MiB and the CPU limit totals 0.75 logical CPU, within the Docker Desktop allocation of 2 GB RAM and two logical processors. Stage 2.3 passed without resource limit adjustments.
+
+## Stage 2.5 end-to-end Cowrie-to-backend integration
+
+### Network, image and resource boundaries
+
+The opt-in `ingestion` Compose profile adds `backend-ingestion` and `fluent-bit-ingestion`. They share only `hia-cowrie-lab_ingestion_lab`, an internal IPv4 bridge with isolated gateway mode and masquerading disabled. Cowrie stays on its original `cowrie_lab` network and its service configuration and resource limits are unchanged. The collector reads `cowrie_logs` read-only and has no direct Cowrie network attachment. All services use non-root accounts, read-only root filesystems, dropped capabilities and no-new-privileges. No host ports, privileged containers or Docker socket mounts are used.
+
+| Service | Account | Memory / CPU limits | Necessary mounts |
+| --- | --- | --- | --- |
+| Cowrie | 999:999 | 512 MiB / 0.5 CPU | Original three volumes and read-only configuration |
+| Backend ingestion | 1000:1000, group 999 | 256 MiB / 0.5 CPU | Server certificate, private key and source digest registry, read-only |
+| Fluent Bit ingestion | 65532:65532, group 999 | 128 MiB / 0.25 CPU | Cowrie logs read-only, ingestion state writable, CA and configuration read-only |
+
+The [backend Dockerfile](../backend/Dockerfile) uses the official Node.js 24.24.0 bookworm-slim LTS image, pinned to OCI index digest `sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202` (amd64 manifest `sha256:1e2a191da7ef812346099744c3eabe9206ad21fdde53e9c2f5d2eaa76aeb60e0`). The multi-stage build uses `npm ci` with the committed lockfile, compiles TypeScript, prunes development dependencies and copies only the built application and runtime dependencies. The backend build context excludes environment files and installed host dependencies. Build and image pulls require network access; the running ingestion services do not. See the [Node.js release](https://nodejs.org/en/blog/release/v24.24.0) and [official Node image](https://hub.docker.com/_/node/).
+
+### Local certificates and credentials
+
+From the repository root, generate the laboratory material once. The [generator](ingestion/generate_secrets.py) uses the Python cryptography library already present in the pinned Cowrie image inside an automatically removed, network-disabled container, without installing packages. It writes a 30-day RSA laboratory CA certificate and a server certificate with DNS SAN `backend-ingestion`, with the server private key, a random 32-byte integration token in a generated Fluent Bit output include and its SHA-256 digest registry for the backend. The CA private key is ephemeral and is discarded. The generator refuses to overwrite an existing secret directory. All generated files are in the ignored `infrastructure/ingestion/secrets/` directory; do not display, export or commit their contents.
+
+```powershell
+python infrastructure/ingestion/generate_secrets.py
+```
+
+Files are created with mode `0640`, owned by the helper UID/GID 999. The two non-root services are granted supplementary group 999 and receive only their required individual read-only file mounts. This preserves Cowrie's ownership and permissions. On the Windows Docker Desktop laboratory, initial mode `0600` prevented the non-root services from reading their files; targeted group access resolved the startup failure. Keep the local secret directory accessible only to authorized workstation users. Rotate expired material or compromised credentials as a separate controlled operation and keep the CA trust and server identity consistent.
+
+The [ingestion configuration](fluent-bit/ingestion.conf) uses the same unparsed Tail raw string behavior as Stage 2.3 and includes the generated HTTP output from [the template](fluent-bit/http-output.conf.template). The output sends JSON arrays to `https://backend-ingestion:8443/api/v1/ingestion/events`, with Basic credentials, TLS and CA/hostname verification enabled. The API listens only on HTTPS inside the ingestion container. TLS failures and incorrect authentication never authorize events. The backend report endpoint is enabled only for the HTTPS laboratory sink and is restricted by the actual loopback socket address. It returns SHA-256 fingerprints and trusted metadata, with no raw payloads or credentials.
+
+The new `hia-cowrie-lab_fluent_bit_ingest_state` volume contains its own Tail database and filesystem buffer. Verification state is separate. The collector uses a 4-second HTTP response timeout, ten retries, scheduler base/cap 1/5 seconds, 32 MB logical output queue and 256 KiB maximum Tail file buffer. The earlier oversize and rotation limitations still apply. Long outages or overflowing buffers may lose/retry records; the process-local sink is limited to 256 records and 8 MiB, with no durable acknowledgement or deduplication. Backend restarts lose the laboratory receipts even when collector offsets persist, so repeat a full backfill only with intentionally fresh ingestion state and an idle bounded test source.
+
+### Startup, testing and shutdown
+
+Run from the repository root in PowerShell. If the verification collector is running, stop it first, keeping all volumes. Start Cowrie if stopped, build the backend and start only the ingestion services.
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile verification stop fluent-bit
+docker compose -f infrastructure/compose.yaml up -d --pull never cowrie
+python infrastructure/ingestion/generate_secrets.py
+docker compose -f infrastructure/compose.yaml --profile ingestion config --quiet
+docker compose -f infrastructure/compose.yaml --profile ingestion build backend-ingestion
+docker compose -f infrastructure/compose.yaml --profile ingestion up -d --pull never --no-build --no-deps backend-ingestion fluent-bit-ingestion
+python infrastructure/ingestion/verify_pipeline.py
+```
+
+Generate secrets only when the directory is empty, and reuse the existing files for subsequent launches. The verifier expects the active Cowrie log to fit the bounded sink and a running pipeline whose receipts include all current source lines. It uses the existing Stage 2.3 harmless TCP connection helper, compares expected SHA-256 fingerprints and trusted source metadata from the backend's internal HTTPS report, then pauses and unpauses only the backend to exercise a temporary unavailability. The test stops the real ingestion collector temporarily and substitutes disposable network-restricted Fluent Bit probes for the untrusted-CA and hostname-mismatch cases; the original collector is resumed with its offsets intact. The incorrect Basic credential is sent only to the HTTPS listener. A test repeat on the same running pipeline adds four connection/closure records. Run with no other active laboratory clients. A backend process restart invalidates this full-history receipt comparison; do not reuse an advanced checkpoint as proof of receipt after its sink is emptied.
+
+Stop the collector first, followed by the backend and Cowrie when finished. Retain all named volumes and secret files.
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile ingestion stop fluent-bit-ingestion
+docker compose -f infrastructure/compose.yaml --profile ingestion stop backend-ingestion
+docker compose -f infrastructure/compose.yaml stop cowrie
+```
+
+### Results – 20 December 2026
+
+| Verification | Observed result |
+| --- | --- |
+| Backend image | Official pinned Node.js 24.24.0, lockfile build passed |
+| Existing infrastructure regressions | Stage 2.2 retained 18/18 records after recreation; Stage 2.3 matched 22/22 after restart |
+| Initial ingestion | 22 existing source fingerprints, 22 accepted, zero duplicates |
+| Live connection | 2 events from session `dce4527d50f2`, 24 accepted in total |
+| Temporary API unavailability | Collector logged a retry while paused; 2 events from session `6dde295bc733` accepted after unpause |
+| Final raw-event comparison | 26/26 original fingerprints matched, 26 accepted, zero duplicate receipts in the controlled test |
+| Trusted attribution | All accepted events attributed to `cowrie-lab`, type `cowrie`, with server receipt times |
+| TLS | Trusted CA and hostname accepted; untrusted CA and mismatched hostname rejected in HTTPS and actual Fluent Bit probes |
+| Authentication | Incorrect credential returned HTTP 401; non-loopback report returned 404 |
+| Runtime isolation | Original Cowrie isolation retained; ingestion network contained only backend and collector during operation |
+| Regression tests | 56 backend tests passed, including the 50 from Stage 2.4; type check and production build passed |
+
+Post-retry resource measurements from `docker stats` were 25.92 MiB / 0.00% CPU for backend, 5.926 MiB / 0.04% CPU for ingestion Fluent Bit and 45.48 MiB / 0.00% CPU for Cowrie. The redundant Stage 2.3 collector was stopped with its verification volume retained. Combined configured memory limits are 896 MiB and CPU limits 1.25 logical CPUs. Controlled retry recovery establishes neither durable delivery nor exactly-once processing. All 26 accepted events remain in the current backend process only.

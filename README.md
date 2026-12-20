@@ -121,3 +121,9 @@ See the [Fluent Bit configuration, test procedure and results](infrastructure/RE
 `POST /api/v1/ingestion/events` accepts authenticated JSON arrays of records with a `raw_event` string. The ingestion module derives source identity and honeypot type from the configured per-instance Basic credentials, validates the request and individual records, retains the original raw string and associates each accepted record with a server receipt time. The sink interface currently supports an explicitly enabled, bounded in-memory laboratory sink that is available only for loopback testing in development/test mode.
 
 See the [event ingestion API contract](docs/event-ingestion.md) for configuration, authentication, request and response examples, limits, laboratory testing and the future HTTPS forwarding contract. The existing `GET /health` endpoint continues to work independently of ingestion configuration.
+
+## Phase 2, Stage 2.5 – End-to-end ingestion
+
+The `ingestion` Compose profile runs the containerized backend and a dedicated Fluent Bit collector on an internal ingestion network. The collector reads Cowrie's log volume read-only, sends authenticated HTTPS JSON batches, and maintains separate ingestion offsets and buffers. The backend uses the explicitly enabled laboratory sink and a TLS-only, loopback-restricted fingerprint report for verification.
+
+See the [end-to-end deployment and verification guide](infrastructure/README.md#stage-25-end-to-end-cowrie-to-backend-integration) for local certificate and credential generation, startup, shutdown, test commands, results and limitations. The Phase 1 localhost development workflow is still available.

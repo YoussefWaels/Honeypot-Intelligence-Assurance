@@ -24,6 +24,8 @@ pids
 /infrastructure/**/cowrie.log*
 /infrastructure/**/ssh_host_*_key*
 /infrastructure/**/secrets/
+/infrastructure/ingestion/secrets/
+/infrastructure/ingestion/runtime/
 
 # Fluent Bit verification exports, checkpoints and buffered records
 /infrastructure/fluent-bit/logs/

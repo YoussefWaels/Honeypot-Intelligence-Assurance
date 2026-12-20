@@ -49,7 +49,11 @@ The ingestion module owns `POST /api/v1/ingestion/events`. It authenticates each
 
 The asynchronous ingestion sink interface establishes a boundary for future RabbitMQ delivery. The current implementation supplies an explicitly enabled, bounded process-local laboratory sink for development and testing. In its disabled state the API rejects authenticated ingestion requests with HTTP 503. The laboratory sink holds ephemeral data and is restricted to numeric loopback listeners. The Phase 1 health endpoint remains independent of ingestion settings.
 
-Stage 2.5 will establish HTTPS forwarding from Fluent Bit using the existing JSON batch contract, source-specific Basic credentials, a trusted server certificate and separate collector checkpoints. The current verification profile and Cowrie isolation remain intact. See the [event ingestion API contract](event-ingestion.md).
+## End-to-end laboratory integration (Phase 2, Stage 2.5)
+
+The `ingestion` Compose profile runs the backend on HTTPS port 8443 using a verified, pinned Node.js 24 slim image and lockfile dependencies. Cowrie remains on `cowrie_lab`, independently of the two-service `ingestion_lab` internal bridge. The ingestion collector reads the `cowrie_logs` volume read-only and forwards JSON batches to `backend-ingestion` with Basic authentication and both CA and hostname verification. Its `fluent_bit_ingest_state` volume is independent of the Stage 2.3 stdout verification state. No host ports are published.
+
+Only the backend receives its server certificate, private key and source digest registry. Only the collector receives the public CA and its generated HTTP output credential configuration. The laboratory sink retains accepted events in process memory and provides an explicitly enabled HTTPS fingerprint report restricted to the backend container's loopback interface. Future durable sinks will implement the existing asynchronous ingestion sink interface; checkpoint advancement and a successful HTTP response in this stage establish only laboratory acceptance. See the [event ingestion API contract](event-ingestion.md) and [end-to-end laboratory guide](../infrastructure/README.md#stage-25-end-to-end-cowrie-to-backend-integration).
 
 ## OpenCanary integration decision
 

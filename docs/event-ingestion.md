@@ -148,7 +148,7 @@ Acceptance means that the configured sink accepted the event. The laboratory sin
 
 When a valid batch partially fails at its sink, a transmitting client can retry the entire batch after HTTP 503. Already accepted records can consequently be duplicated. The 200 response acknowledges individual permanent validation failures as well as accepted events, and a collector receiving it can drop the rejected records from its buffer. HTTP forwarding must account for request and batch size limits, resource bounds, handling of permanent rejections and possible duplicate records. Future RabbitMQ integration can implement the same sink interface with explicit acceptance and retry semantics.
 
-## Future Fluent Bit HTTPS integration (Stage 2.5)
+## Fluent Bit HTTPS integration (Stage 2.5)
 
 Fluent Bit's HTTP output supports a Basic username and password. The future configuration can use the following output parameters after a trusted HTTPS listener, laboratory networking and a separate production ingestion checkpoint have been established. Host, CA path and certificate name must match that future deployment. This is an illustrative output block, with the destination and credential values supplied externally.
 
@@ -172,6 +172,8 @@ Fluent Bit's HTTP output supports a Basic username and password. The future conf
 ```
 
 The client will send JSON arrays without compression and verify the server certificate and hostname. Keep each instance's token external to tracked configuration. See [Fluent Bit HTTP](https://docs.fluentbit.io/manual/data-pipeline/outputs/http) and [transport security](https://docs.fluentbit.io/manual/administration/transport-security). The existing Stage 2.3 verification collector remains network-disabled; its offsets and buffered data belong to the temporary stdout test. Stage 2.5 must use a separate ingestion volume and checkpoint so verification offsets cannot skip source events during live forwarding. Use the active-file and archive rotation strategy documented in the [infrastructure guide](../infrastructure/README.md#stage-23-fluent-bit-log-collection).
+
+Stage 2.5 implements this transport in the `ingestion` Compose profile. The server additionally accepts `TLS_CERT_FILE`, `TLS_KEY_FILE` and `INGESTION_SOURCES_FILE` (the latter instead of the inline registry), with a complete certificate/key pair required for a non-loopback laboratory listener. The optional `INGESTION_LAB_REPORT=enabled` setting requires the laboratory sink and TLS. `GET /api/v1/laboratory/report` is reachable only over TLS from the backend's own loopback address and exposes a count, SHA-256 fingerprints of the accepted original UTF-8 event strings, trusted source IDs/types and receipt timestamps. It returns 404 to other clients. The ordinary HTTP development listener, including its loopback-only laboratory sink, remains supported. See the [actual configuration and verification results](../infrastructure/README.md#stage-25-end-to-end-cowrie-to-backend-integration).
 
 ## Automated verification
 
