@@ -78,9 +78,9 @@ web_modules/
 .next
 out
 
-# Nuxt.js build / generate output
+# Build / generate output
 .nuxt
-dist
+dist/
 .output
 
 # NitroJS
@@ -144,6 +144,12 @@ dist
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 .vite/
+
+# Local editor and operating system files
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
 
 # Astro generated types
 .astro/
