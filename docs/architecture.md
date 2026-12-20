@@ -21,10 +21,17 @@ The application factory (`backend/src/app.ts`) constructs Express independently 
 | Persistent storage and data access (future) | PostgreSQL and Drizzle ORM |
 | Asynchronous messaging (future) | RabbitMQ and amqplib |
 | Web application (future) | React and Vite |
-| Local service orchestration (future) | Docker Compose |
+| Local service orchestration | Docker Compose |
+| SSH honeypot (Phase 2, Stage 2.1) | Cowrie simulated shell |
 | Automated testing | Vitest and Supertest |
 
-Phase 1 establishes the backend foundation and reserves repository directories for frontend and infrastructure work. The only HTTP endpoint is `GET /health`, which indicates that the API is responding. Database, messaging, honeypot integration, authentication and assurance implementation belong to future phases.
+Phase 1 established the backend foundation and reserved repository directories for frontend and infrastructure work. The only HTTP endpoint is `GET /health`, which indicates that the API is responding. Database, messaging, honeypot integration, authentication and assurance implementation were deferred to later phases.
+
+## Cowrie laboratory (Phase 2, Stages 2.1 and 2.2)
+
+Cowrie has its own Compose service and isolated internal bridge network, with its JSON events stored in a dedicated Docker volume. The initial configuration enables SSH and uses the simulated shell backend. The Phase 1 API continues to run independently. Event forwarding and ingestion remain future integration stages. See the [infrastructure guide](../infrastructure/README.md) for deployment constraints and commands.
+
+Stage 2.2 verifies login outcomes and session correlation directly against Cowrie's JSON log from a temporary client on the isolated network. The verifier recreates Cowrie and checks JSON log and SSH host key persistence using the existing named volumes. See the [runtime verification procedure](../infrastructure/README.md#stage-22-runtime-and-event-verification).
 
 ## OpenCanary integration decision
 

@@ -1,0 +1,60 @@
+name: hia-cowrie-lab
+
+services:
+  cowrie:
+    image: cowrie/cowrie:3.1.12@sha256:c1eb55a0c1786fb7e29dad77b51974c50ddc8363c6fbcc876cdcfbd79bedf284
+    hostname: cowrie-lab
+    user: "999:999" # UID/GID declared by the pinned image.
+    restart: "no"
+    privileged: false
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 0.5
+    pids_limit: 128
+    tmpfs:
+      - /tmp:size=16m,mode=1777,noexec,nosuid,nodev
+    networks:
+      - cowrie_lab
+    # Use only the container's own loopback for upstream DNS requests.
+    dns:
+      - 127.0.0.1
+    volumes:
+      - cowrie_etc:/cowrie/cowrie-git/etc
+      - cowrie_state:/cowrie/cowrie-git/var
+      - cowrie_logs:/cowrie/cowrie-git/var/log/cowrie
+      - type: bind
+        source: ./cowrie/cowrie.cfg
+        target: /cowrie/cowrie-git/etc/cowrie.cfg
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./cowrie/userdb.lab.txt
+        target: /cowrie/cowrie-git/etc/userdb.txt
+        read_only: true
+        bind:
+          create_host_path: false
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  cowrie_lab:
+    driver: bridge
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+
+volumes:
+  cowrie_etc:
+  cowrie_state:
+  cowrie_logs:

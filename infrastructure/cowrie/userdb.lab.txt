@@ -1,0 +1,3 @@
+# Synthetic login for the simulated shell in this laboratory only.
+# This public test password must never be used for a real account.
+root:x:hia-cowrie-lab-only

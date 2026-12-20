@@ -1,6 +1,6 @@
 # Honeypot Intelligence & Assurance Workbench
 
-A university cybersecurity project for honeypot integration, attack intelligence and security assurance. Phase 1 establishes the project foundation.
+A university cybersecurity project for honeypot integration, attack intelligence and security assurance. Phase 1 establishes the project foundation. Phase 2, Stage 2.1 configures Cowrie for an isolated local laboratory, and Stage 2.2 verifies SSH authentication events and log persistence at runtime.
 
 ## Project structure
 
@@ -16,7 +16,10 @@ A university cybersecurity project for honeypot integration, attack intelligence
 │   ├── .env.example
 │   └── package.json
 ├── frontend/              # Reserved for the future React/Vite application
-├── infrastructure/        # Reserved for future Docker Compose configuration
+├── infrastructure/        # Local Cowrie laboratory
+│   ├── compose.yaml       # Pinned Cowrie image, network and volumes
+│   ├── cowrie/            # Lab configuration and synthetic user database
+│   └── README.md          # Deployment and validation procedures
 └── docs/
     └── architecture.md
 ```
@@ -71,3 +74,24 @@ curl.exe http://127.0.0.1:3000/health
 ## Architecture
 
 The project follows a modular monolith architecture with planned separate API and background worker entry points sharing the backend TypeScript codebase. See the [architecture document](docs/architecture.md) for the Phase 1 boundaries, future technology responsibilities and the outstanding OpenCanary forwarding decision.
+
+## Phase 2, Stages 2.1 and 2.2 – Cowrie laboratory
+
+The Compose configuration uses Cowrie 3.1.12 in simulated shell mode with SSH on container port `2222`, persistent JSON logs and an isolated internal Docker network. It publishes no host ports. The service has limits of 512 MiB RAM and 0.5 CPU. Telnet is disabled pending a later laboratory test.
+
+With Docker Desktop running Linux containers, validate the configuration and obtain the pinned image from the repository root in PowerShell.
+
+```powershell
+docker compose -f infrastructure/compose.yaml config --quiet
+docker compose -f infrastructure/compose.yaml pull cowrie
+```
+
+See the [Cowrie infrastructure guide](infrastructure/README.md) for the pre-start isolation review, startup and shutdown commands, log access, resource budget and Telnet configuration. Use only the synthetic lab login and benign simulated commands. Stage 2.1 validation ends before service startup.
+
+With Cowrie running, repeat the Stage 2.2 authentication and persistence verification using the locally installed Python and Docker CLI.
+
+```powershell
+python infrastructure/cowrie/verify_runtime.py
+```
+
+This test uses the pinned image's existing SSH client library in a temporary container on the isolated network, verifies the failed and successful login events, and recreates Cowrie while retaining all named volumes. See the [runtime verification procedure and results](infrastructure/README.md#stage-22-runtime-and-event-verification) before running the test.
