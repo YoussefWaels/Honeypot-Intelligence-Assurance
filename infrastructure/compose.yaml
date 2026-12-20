@@ -45,6 +45,46 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  fluent-bit:
+    profiles:
+      - verification
+    image: fluent/fluent-bit:5.2.2@sha256:eea52a2acac36efb36a1c19b14adce3b739ac2fe75aaa1a2cb6947a314db4caa
+    command: ["-c", "/fluent-bit/etc/verification.conf"]
+    user: "65532:65532" # The image's distroless nonroot account.
+    group_add:
+      - "999" # Read group-owned Cowrie logs through the read-only mount.
+    network_mode: none
+    restart: "no"
+    privileged: false
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
+    stop_grace_period: 15s
+    tmpfs:
+      - /tmp:size=8m,mode=1777,noexec,nosuid,nodev
+    volumes:
+      - cowrie_logs:/cowrie-logs:ro
+      # The image owns /home/nonroot as 65532:65532, allowing Docker to
+      # initialize the dedicated verification state volume without root.
+      - fluent_bit_verify_state:/home/nonroot
+      - type: bind
+        source: ./fluent-bit/verification.conf
+        target: /fluent-bit/etc/verification.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 networks:
   cowrie_lab:
     driver: bridge
@@ -58,3 +98,4 @@ volumes:
   cowrie_etc:
   cowrie_state:
   cowrie_logs:
+  fluent_bit_verify_state:

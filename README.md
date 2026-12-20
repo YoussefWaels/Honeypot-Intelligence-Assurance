@@ -1,6 +1,6 @@
 # Honeypot Intelligence & Assurance Workbench
 
-A university cybersecurity project for honeypot integration, attack intelligence and security assurance. Phase 1 establishes the project foundation. Phase 2, Stage 2.1 configures Cowrie for an isolated local laboratory, and Stage 2.2 verifies SSH authentication events and log persistence at runtime.
+A university cybersecurity project for honeypot integration, attack intelligence and security assurance. Phase 1 establishes the project foundation. Phase 2 configures and verifies an isolated Cowrie laboratory in Stages 2.1 and 2.2. Stage 2.3 adds Fluent Bit collection of the original Cowrie event lines.
 
 ## Project structure
 
@@ -17,8 +17,9 @@ A university cybersecurity project for honeypot integration, attack intelligence
 │   └── package.json
 ├── frontend/              # Reserved for the future React/Vite application
 ├── infrastructure/        # Local Cowrie laboratory
-│   ├── compose.yaml       # Pinned Cowrie image, network and volumes
+│   ├── compose.yaml       # Pinned images, network and volumes
 │   ├── cowrie/            # Lab configuration and synthetic user database
+│   ├── fluent-bit/        # Raw-event collection and verification
 │   └── README.md          # Deployment and validation procedures
 └── docs/
     └── architecture.md
@@ -95,3 +96,18 @@ python infrastructure/cowrie/verify_runtime.py
 ```
 
 This test uses the pinned image's existing SSH client library in a temporary container on the isolated network, verifies the failed and successful login events, and recreates Cowrie while retaining all named volumes. See the [runtime verification procedure and results](infrastructure/README.md#stage-22-runtime-and-event-verification) before running the test.
+
+## Phase 2, Stage 2.3 – Fluent Bit log collection
+
+Fluent Bit 5.2.2 reads the dedicated Cowrie log volume in read-only mode and retains each original JSON line as a string in `raw_event`. The `verification` Compose profile starts an isolated collector with only loopback networking, a 128 MiB RAM limit, 0.25 CPU, persisted offsets and bounded filesystem buffering. Its temporary output is local Docker logs, and its state volume is reserved for verification.
+
+With Cowrie running, validate and launch the collector and run the repeatable verification from the repository root in PowerShell.
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile verification config --quiet
+docker compose -f infrastructure/compose.yaml --profile verification pull fluent-bit
+docker compose -f infrastructure/compose.yaml --profile verification up -d --pull never --no-deps fluent-bit
+python infrastructure/fluent-bit/verify_collection.py
+```
+
+See the [Fluent Bit configuration, test procedure and results](infrastructure/README.md#stage-23-fluent-bit-log-collection) for the initial collection, exact raw-event comparison, rotation and record-size behavior, checkpoint recovery and isolation checks.

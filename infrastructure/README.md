@@ -1,6 +1,6 @@
-# Cowrie laboratory – Phase 2, Stages 2.1 and 2.2
+# Cowrie and Fluent Bit laboratory – Phase 2, Stages 2.1–2.3
 
-This configuration prepares one Cowrie SSH honeypot on Docker Desktop for local laboratory use. The honeypot uses the simulated Linux shell and filesystem, with JSON audit events retained in Docker volumes. Run the PowerShell commands below from the repository root. Stage 2.1 covers configuration and pre-start validation. [Stage 2.2](#stage-22-runtime-and-event-verification) covers the repeatable SSH authentication and log persistence test.
+This configuration prepares one Cowrie SSH honeypot on Docker Desktop for local laboratory use. The honeypot uses the simulated Linux shell and filesystem, with JSON audit events retained in Docker volumes. Run the PowerShell commands below from the repository root. Stage 2.1 covers configuration and pre-start validation. [Stage 2.2](#stage-22-runtime-and-event-verification) covers the repeatable SSH authentication and log persistence test. [Stage 2.3](#stage-23-fluent-bit-log-collection) adds isolated Fluent Bit log collection and local verification of exact raw event lines.
 
 ## Configuration and image
 
@@ -18,7 +18,7 @@ This configuration prepares one Cowrie SSH honeypot on Docker Desktop for local 
 
 The stable release was published on 14 December 2026. The version and digest are pinned together in [compose.yaml](compose.yaml), so later changes to the registry tag cannot silently change the image. The pinned index includes both Linux amd64 and arm64 manifests. Use the official [Cowrie release](https://github.com/cowrie/cowrie/releases/tag/v3.1.12) and [Docker Hub repository](https://hub.docker.com/r/cowrie/cowrie/tags) when reviewing future upgrades.
 
-The two files in `cowrie/` are mounted individually and read-only into the image's existing `etc` directory. [cowrie.cfg](cowrie/cowrie.cfg) overrides the bundled defaults, and [userdb.lab.txt](cowrie/userdb.lab.txt) supplies the fake login `root` with password `hia-cowrie-lab-only`. This is a public, synthetic test value for the emulated shell. Use only invented credentials and benign commands during laboratory sessions. The application runs as the image's dedicated UID/GID, independently of the fake shell login. See the [Cowrie configuration and installation guide](https://docs.cowrie.org/en/stable/INSTALL.html).
+The configuration and synthetic user database in `cowrie/` are mounted individually and read-only into the image's existing `etc` directory. [cowrie.cfg](cowrie/cowrie.cfg) overrides the bundled defaults, and [userdb.lab.txt](cowrie/userdb.lab.txt) supplies the fake login `root` with password `hia-cowrie-lab-only`. This is a public, synthetic test value for the emulated shell. Use only invented credentials and benign commands during laboratory sessions. The application runs as the image's dedicated UID/GID, independently of the fake shell login. See the [Cowrie configuration and installation guide](https://docs.cowrie.org/en/stable/INSTALL.html).
 
 ## Pre-start isolation review
 
@@ -228,3 +228,123 @@ The login event fields matched the expected synthetic username and intentionally
 | Cowrie after recreation (CPU snapshot) | 0.00% |
 
 The temporary client's peak RSS is its Python process measurement, while Cowrie's measurements come from `docker stats`. Both stayed comfortably within their configured memory limits. Stage 2.2 passed without resource adjustments.
+
+## Stage 2.3 Fluent Bit log collection
+
+### Image and isolation
+
+The official `fluent/fluent-bit:5.2.2` image was selected on 20 December 2026 from the stable 5.2 release series. The release was published on 15 December 2026. Docker Hub returned the OCI index digest `sha256:eea52a2acac36efb36a1c19b14adce3b739ac2fe75aaa1a2cb6947a314db4caa`, and the Linux amd64 manifest digest is `sha256:a89aaa408d1b7927778787ab1f503bc6fc21be218baf15cbe37ea364eacd13bf`. The local image inspection and executable version matched the selected release and digest. See the [official release](https://github.com/fluent/fluent-bit/releases/tag/v5.2.2) and [official container documentation](https://docs.fluentbit.io/manual/installation/downloads/docker).
+
+| Control | Configuration |
+| --- | --- |
+| Service / profile | `fluent-bit` / `verification` |
+| Network | `network_mode: none` (loopback only), no published host ports |
+| Execution account | Image's distroless `nonroot` account, UID/GID `65532:65532`, supplementary group `999` |
+| Privilege controls | Unprivileged, read-only root filesystem, all capabilities dropped, `no-new-privileges` |
+| Cowrie log mount | `cowrie_logs` at `/cowrie-logs`, read-only |
+| Collector state | `fluent_bit_verify_state` at `/home/nonroot`, writable |
+| Configuration mount | [verification.conf](fluent-bit/verification.conf) at `/fluent-bit/etc/verification.conf`, read-only |
+| Other mounts | 8 MiB temporary filesystem with `noexec`, `nosuid` and `nodev` |
+| Memory and CPU | 128 MiB RAM including swap, 0.25 CPU, 64 processes/threads |
+| Lifecycle | Manual startup/shutdown, 15-second Docker stop grace period |
+
+The image declares root as its default user, but inspection confirmed its `nonroot` account and `/home/nonroot` directory owned by UID/GID 65532 with mode `0700`. Docker initializes the new verification state volume from this directory, allowing Fluent Bit to create its SQLite database and filesystem buffer as the dedicated account. The Cowrie JSON file was owned by UID/GID 999 with mode `0664`. The supplementary group grants the collector targeted read access to group-readable logs without changing Cowrie's file modes or ownership. The source volume is read-only, and the collector receives neither the Cowrie state volume nor its configuration volume. No root initialization, permission broadening, privileged container or Docker socket mount is required.
+
+### Raw event collection and buffering
+
+Fluent Bit's Tail input watches the exact active file `/cowrie-logs/cowrie.json` in the shared log volume. With no parser or multiline processing configured, the input's `Key raw_event` setting stores each accepted line as a string. The consumed line delimiter is excluded. For example, an original line such as `{"eventid":"cowrie.session.connect", "timestamp":"2001-01-01T00:00:00Z"}` is emitted with that exact text as the value of `raw_event`. The stdout output encodes the outer record as JSON Lines and disables its additional output timestamp. JSON string quoting and escaping in that outer wrapper protect the original text, which must be compared after decoding the wrapper. The original event JSON is preserved without parsing or reserialization by the collector. See the [Tail](https://docs.fluentbit.io/manual/data-pipeline/inputs/tail) and [standard output](https://docs.fluentbit.io/manual/data-pipeline/outputs/standard-output) documentation.
+
+| Setting | Behavior |
+| --- | --- |
+| `Read_From_Head On` | Collect the existing active log on the first run, with no stored offset |
+| `Read_Newly_Discovered_Files_From_Head On` | Read a newly discovered active file from its beginning |
+| `DB /home/nonroot/tail.db` | Persist SQLite file identity and byte offsets across restarts |
+| `DB.Sync Full`, `DB.Journal_Mode WAL`, `DB.Locking On` | Synchronize checkpoint writes and use local exclusive database access |
+| `DB.Compare_Filename On` | Compare inode and filename when recovering offsets |
+| `Refresh_Interval 2`, `Rotate_Wait 30` | Discover active-file changes and retain a rotated open file briefly for late writes |
+| `Buffer_Chunk_Size 32768`, `Buffer_Max_Size 262144` | Limit the per-file read buffer to 256 KiB |
+| `Skip_Long_Lines On` | Skip an oversized line that cannot fit in the buffer, then continue collecting subsequent lines |
+| Static/event batch size | 1 MB per processing iteration for existing and newly appended data |
+| Filesystem buffering | `/home/nonroot/buffer`, full synchronization, checksum enabled, 8 up chunks, 8 MB backlog-memory limit |
+| `Storage.Total_Limit_Size 32M` | Limit the local output's logical filesystem queue to 32 MB; oldest queued chunks can be discarded at the limit |
+| Output and flush | Local stdout JSON Lines, one worker, 1-second flush interval |
+| Docker output retention | Three rotating 10 MB files, managed by the Docker local logging driver |
+
+The 8 up-chunk limit controls the buffering layer's memory residency, with the container memory limit providing the hard overall bound. The logical filesystem queue limit is independent of the Cowrie source file and SQLite database growth. A record that exceeds the Tail buffer capacity, including its delimiter and processing overhead, is skipped with a diagnostic rather than being divided into shorter events. Its original line remains in Cowrie's source log. The test confirmed that later records continue to be collected. See [Fluent Bit buffering](https://docs.fluentbit.io/manual/data-pipeline/buffering.md).
+
+The active-file-only path follows Fluent Bit's rotation guidance, avoiding matching renamed archives and rereading them as new files. Live rename-and-create rotation and a late write to the old inode were verified on a disposable Docker-managed volume. Rotation during a long collector outage may leave unread data in an archival file that the active-file path does not match. A separate deliberate archival backfill will be needed for such data, and any future production ingestion plan must address buffer overflow, oversized lines, rotation during outages, retries and abrupt failures. The controlled clean restart test demonstrates checkpoint recovery with zero extra records for this test window. It does not establish exactly-once delivery.
+
+### Verification state and lifecycle
+
+The `verification` profile enables the temporary collector explicitly, leaving Cowrie's normal startup command and isolation configuration intact. Its stdout output is retained by the Docker logging driver for local inspection. Because these records contain the original event text, keep the verification output local and handle it as log data.
+
+The state volume `hia-cowrie-lab_fluent_bit_verify_state` contains the Tail database, SQLite WAL-related files and buffered chunks. Future HTTP forwarding must use a separate, fresh ingestion volume and database, with `Read_From_Head On` for the then-current active log and an explicit strategy for archived files. Reusing the verification database would resume from offsets recorded for stdout and could skip events that have never reached the ingestion endpoint.
+
+With Cowrie running, execute the following commands from the repository root in PowerShell. The optional profile targets Fluent Bit explicitly and its startup uses the already verified image.
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile verification config --quiet
+docker compose -f infrastructure/compose.yaml --profile verification pull fluent-bit
+docker compose -f infrastructure/compose.yaml --profile verification up -d --pull never --no-deps fluent-bit
+docker compose -f infrastructure/compose.yaml --profile verification ps
+```
+
+Inspect the local output while the log data is needed for verification.
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile verification logs --tail 20 fluent-bit
+$collectorId = docker compose -f infrastructure/compose.yaml --profile verification ps -q fluent-bit
+docker inspect $collectorId
+docker stats --no-stream $collectorId
+```
+
+Stop or restart only the collector while retaining its verification state and Docker log history.
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile verification stop fluent-bit
+docker compose -f infrastructure/compose.yaml --profile verification start fluent-bit
+```
+
+### Repeatable runtime test
+
+Run [verify_collection.py](fluent-bit/verify_collection.py) with the existing local Python installation while both services are running and the laboratory is idle.
+
+```powershell
+python infrastructure/fluent-bit/verify_collection.py
+```
+
+The script uses a disposable Docker-managed volume, network-disabled collector and short-lived writer to test raw whitespace, unusual field order, UTF-8 text, the original timestamp, a deliberately oversized synthetic record and rename-and-create rotation. The fixture uses the same collector configuration and an anonymous state volume, and the actual Cowrie logs are untouched by fixture writes. The test removes its disposable containers and volumes when finished.
+
+The script then compares the complete active Cowrie source records to the decoded `raw_event` values byte-for-byte in order, verifies a temporary laboratory client can open and close an SSH connection without authenticating, and checks the two resulting events. It stops Fluent Bit gracefully, reads a temporary copy of its SQLite checkpoint and confirms the byte offset equals the complete source log size. A second harmless connection occurs while Fluent Bit is stopped. The script restarts the same collector container, waits for both offline records, and checks the updated output against the source line sequence and counts after additional flush cycles. Finally, it confirms Cowrie's container, named volumes, SSH listener and isolation settings have been preserved, then reports resource measurements. Both services remain running.
+
+Repeat the controlled test while the same verification collector and its output history are retained, the active source file has not rotated, and no other clients are writing events. Docker output retention and a previous rotation or collector recreation can prevent a later full-history stdout comparison. A fresh verification instance with a separate verification checkpoint is required for another full active-file backfill test in that situation. No production checkpoint may be reused or removed for verification.
+
+### Validation results – 20 December 2026
+
+| Check | Observed result |
+| --- | --- |
+| Image verification | Fluent Bit 5.2.2, manifest and local digest matched, Linux amd64 |
+| Configuration checks | Compose validation and Fluent Bit binary dry-run passed without warnings |
+| Initial collection | 8 existing Cowrie records, 8 exact `raw_event` matches |
+| Online harmless connection | Session `c4822027d4eb`, 2 exact matches (connect and close) |
+| Clean shutdown | Exit code 0; persisted SQLite offset 4,542 bytes, equal to complete source bytes at shutdown |
+| Connection while collector stopped | Session `8985521e17b9`, 2 new events collected after restart |
+| Final raw-event comparison | 12/12 records, 5,213 original content bytes, correct order and zero extra records |
+| Raw fixture | Whitespace, field order, UTF-8, escaped characters and original timestamps retained exactly |
+| Oversized fixture | A 300,016-byte record skipped; subsequent normal-sized record retained |
+| Rotation fixture | New active-file and late old-file records both collected once |
+| Isolation | Network mode `none`, no published ports, non-root user, dropped capabilities, read-only Cowrie log mount, verification-only state mount |
+| Cowrie continuity | Container `a7ef8df8e1c5` remained running, with original volumes and SSH isolation controls retained |
+| Collector continuity | Container `07ccd44eb1e9` resumed using the original verification state volume |
+| Temporary test resources | All disposable clients, fixture collector and fixture volumes removed |
+
+The first rotation fixture used a Windows host bind mount and did not pass the exact comparison after rotation. A disposable Linux Docker-managed volume was used for the successful test because it matches the actual Cowrie log volume's filesystem semantics. No writes were made to real Cowrie logs by the fixture.
+
+| Resource observation (post-restart idle snapshots) | Actual use | Configured limit |
+| --- | --- | --- |
+| Fluent Bit memory | 4.883 MiB | 128 MiB |
+| Fluent Bit CPU | 0.05% | 0.25 CPU |
+| Cowrie memory | 45.52 MiB | 512 MiB |
+| Cowrie CPU | 0.00% | 0.5 CPU |
+
+Neither service was OOM-killed. The combined hard memory budget remains 640 MiB and the CPU limit totals 0.75 logical CPU, within the Docker Desktop allocation of 2 GB RAM and two logical processors. Stage 2.3 passed without resource limit adjustments.
