@@ -1,6 +1,6 @@
 # Honeypot Intelligence & Assurance Workbench
 
-A university cybersecurity project for honeypot integration, attack intelligence and security assurance. Phase 1 establishes the project foundation. Phase 2 configures and verifies an isolated Cowrie laboratory in Stages 2.1 and 2.2. Stage 2.3 adds Fluent Bit collection of the original Cowrie event lines.
+A university cybersecurity project for honeypot integration, attack intelligence and security assurance. Phase 1 establishes the project foundation. Phase 2 configures and verifies an isolated Cowrie laboratory in Stages 2.1 and 2.2, adds Fluent Bit raw-event collection in Stage 2.3, and implements the authenticated event ingestion API in Stage 2.4.
 
 ## Project structure
 
@@ -11,6 +11,7 @@ A university cybersecurity project for honeypot integration, attack intelligence
 │   │   ├── app.ts         # Express application factory
 │   │   ├── server.ts      # HTTP server entry point
 │   │   ├── config/        # Zod environment validation
+│   │   ├── modules/ingestion/ # Authenticated ingestion and sink interface
 │   │   └── logger.ts      # Pino structured logging
 │   ├── tests/             # Vitest and Supertest
 │   ├── .env.example
@@ -22,7 +23,8 @@ A university cybersecurity project for honeypot integration, attack intelligence
 │   ├── fluent-bit/        # Raw-event collection and verification
 │   └── README.md          # Deployment and validation procedures
 └── docs/
-    └── architecture.md
+    ├── architecture.md
+    └── event-ingestion.md # Stage 2.4 API contract and local testing
 ```
 
 ## Installation
@@ -59,6 +61,8 @@ To run the compiled backend in production mode, set `NODE_ENV=production` in the
 | `HOST` | `127.0.0.1` | Network interface on which the API listens. |
 | `PORT` | `3000` | Integer TCP port from 1 to 65535. |
 | `LOG_LEVEL` | `info` | Pino log level (`fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent`). |
+| `INGESTION_SOURCES` | Unset | JSON registry of per-instance source IDs, types and SHA-256 token digests. |
+| `INGESTION_SINK` | Disabled | Set to `laboratory` for explicitly enabled, bounded local testing. |
 
 The development API listens on the local loopback interface by default. Invalid environment configuration prevents startup. The application emits structured JSON logs and reports invalid configuration by variable name. Keep local `.env` files out of Git.
 
@@ -111,3 +115,9 @@ python infrastructure/fluent-bit/verify_collection.py
 ```
 
 See the [Fluent Bit configuration, test procedure and results](infrastructure/README.md#stage-23-fluent-bit-log-collection) for the initial collection, exact raw-event comparison, rotation and record-size behavior, checkpoint recovery and isolation checks.
+
+## Phase 2, Stage 2.4 – Backend event ingestion API
+
+`POST /api/v1/ingestion/events` accepts authenticated JSON arrays of records with a `raw_event` string. The ingestion module derives source identity and honeypot type from the configured per-instance Basic credentials, validates the request and individual records, retains the original raw string and associates each accepted record with a server receipt time. The sink interface currently supports an explicitly enabled, bounded in-memory laboratory sink that is available only for loopback testing in development/test mode.
+
+See the [event ingestion API contract](docs/event-ingestion.md) for configuration, authentication, request and response examples, limits, laboratory testing and the future HTTPS forwarding contract. The existing `GET /health` endpoint continues to work independently of ingestion configuration.

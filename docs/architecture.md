@@ -5,7 +5,7 @@
 Honeypot Intelligence & Assurance Workbench uses one backend TypeScript codebase organized into modules by business responsibility. The API and background worker will run as separate Node.js processes, with shared module logic, configuration and infrastructure integrations in the same backend package.
 
 - The API process uses Express to handle HTTP requests. Phase 1 provides the server entry point, application factory and health endpoint.
-- The background worker process will handle asynchronous tasks such as event ingestion and attack intelligence processing in a future phase.
+- The background worker process will handle asynchronous downstream event processing and attack intelligence in a future phase.
 - Business modules for honeypot integration, attack intelligence and security assurance will expose internal interfaces for use by the API and worker. Module ownership should guide how future code and data access are organized.
 
 The application factory (`backend/src/app.ts`) constructs Express independently of server startup. The API entry point (`backend/src/server.ts`) validates its environment with Zod, initializes Pino logging and opens the HTTP listener. Future worker startup can reuse the shared configuration and logging infrastructure as its requirements develop.
@@ -24,13 +24,14 @@ The application factory (`backend/src/app.ts`) constructs Express independently 
 | Local service orchestration | Docker Compose |
 | SSH honeypot (Phase 2, Stage 2.1) | Cowrie simulated shell |
 | Log collection (Phase 2, Stage 2.3) | Fluent Bit Tail input |
+| Event ingestion (Phase 2, Stage 2.4) | Express route, Zod validation and asynchronous sink interface |
 | Automated testing | Vitest and Supertest |
 
-Phase 1 established the backend foundation and reserved repository directories for frontend and infrastructure work. The only HTTP endpoint is `GET /health`, which indicates that the API is responding. Database, messaging, honeypot integration, authentication and assurance implementation were deferred to later phases.
+Phase 1 established the backend foundation and reserved repository directories for frontend and infrastructure work. Its `GET /health` endpoint indicates that the API is responding. Database, messaging, honeypot integration, authentication and assurance implementation were deferred to later phases.
 
 ## Cowrie laboratory (Phase 2, Stages 2.1 and 2.2)
 
-Cowrie has its own Compose service and isolated internal bridge network, with its JSON events stored in a dedicated Docker volume. The initial configuration enables SSH and uses the simulated shell backend. The Phase 1 API continues to run independently. Event forwarding and ingestion remain future integration stages. See the [infrastructure guide](../infrastructure/README.md) for deployment constraints and commands.
+Cowrie has its own Compose service and isolated internal bridge network, with its JSON events stored in a dedicated Docker volume. The initial configuration enables SSH and uses the simulated shell backend. The Phase 1 API continues to run independently. The later ingestion API receives events through a separate collector boundary. See the [infrastructure guide](../infrastructure/README.md) for deployment constraints and commands.
 
 Stage 2.2 verifies login outcomes and session correlation directly against Cowrie's JSON log from a temporary client on the isolated network. The verifier recreates Cowrie and checks JSON log and SSH host key persistence using the existing named volumes. See the [runtime verification procedure](../infrastructure/README.md#stage-22-runtime-and-event-verification).
 
@@ -40,7 +41,15 @@ Cowrie writes newline-delimited JSON to its dedicated `cowrie_logs` volume. Flue
 
 During Stage 2.3 the collector runs in the `verification` profile with `network_mode: none`, delivering `raw_event` records to local stdout. The dedicated `fluent_bit_verify_state` volume contains verification checkpoints and buffered records. When HTTP forwarding is introduced, it will use a separate ingestion state volume and a fresh Tail database so verification offsets cannot skip existing active-log events. Rotated archives require a deliberate backfill strategy.
 
-The API and event processing boundaries remain planned for subsequent integration stages. The controlled restart test verifies recovery from a committed checkpoint and preservation of the source lines during that test. Delivery guarantees under faults, retries and backpressure require separate verification. See the [Fluent Bit infrastructure guide](../infrastructure/README.md#stage-23-fluent-bit-log-collection).
+The controlled restart test verifies recovery from a committed checkpoint and preservation of the source lines during that test. Delivery guarantees under faults, retries and backpressure require separate verification. See the [Fluent Bit infrastructure guide](../infrastructure/README.md#stage-23-fluent-bit-log-collection).
+
+## Backend event ingestion API (Phase 2, Stage 2.4)
+
+The ingestion module owns `POST /api/v1/ingestion/events`. It authenticates each collector instance against its configured source registry before parsing the bounded JSON request. Zod validates the batch and individual `raw_event` records. The module derives the trusted source ID and source type from the authenticated registry entry, associates accepted events with a server-generated receipt time and retains the original raw event string. Permanent validation failures and sink failures are reported separately by record index.
+
+The asynchronous ingestion sink interface establishes a boundary for future RabbitMQ delivery. The current implementation supplies an explicitly enabled, bounded process-local laboratory sink for development and testing. In its disabled state the API rejects authenticated ingestion requests with HTTP 503. The laboratory sink holds ephemeral data and is restricted to numeric loopback listeners. The Phase 1 health endpoint remains independent of ingestion settings.
+
+Stage 2.5 will establish HTTPS forwarding from Fluent Bit using the existing JSON batch contract, source-specific Basic credentials, a trusted server certificate and separate collector checkpoints. The current verification profile and Cowrie isolation remain intact. See the [event ingestion API contract](event-ingestion.md).
 
 ## OpenCanary integration decision
 

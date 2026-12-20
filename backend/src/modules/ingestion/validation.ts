@@ -1,0 +1,26 @@
+import { z } from 'zod';
+
+export const INGESTION_LIMITS = {
+  requestBytes: 4 * 1024 * 1024,
+  batchRecords: 1000,
+  eventBytes: 256 * 1024,
+} as const;
+
+export const batchSchema = z.array(z.unknown()).min(1).max(INGESTION_LIMITS.batchRecords);
+
+export const recordSchema = z.object({
+  raw_event: z.string().superRefine((rawEvent, context) => {
+    if (Buffer.byteLength(rawEvent, 'utf8') > INGESTION_LIMITS.eventBytes) {
+      context.addIssue({ code: 'custom', message: 'event_too_large' });
+      return;
+    }
+
+    try {
+      JSON.parse(rawEvent);
+    } catch {
+      context.addIssue({ code: 'custom', message: 'invalid_json' });
+    }
+  }),
+});
+
+export type RejectionCode = 'invalid_record' | 'invalid_json' | 'event_too_large';

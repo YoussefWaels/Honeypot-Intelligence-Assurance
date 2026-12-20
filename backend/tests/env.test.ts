@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { validateEnvironment } from '../src/config/env.js';
 
+const source = { id: 'cowrie-lab', type: 'cowrie', tokenSha256: 'a'.repeat(64) };
+const sourceRegistry = JSON.stringify([source]);
+
 describe('environment validation', () => {
   it('defaults to local development settings', () => {
     expect(validateEnvironment({})).toEqual({
@@ -29,6 +32,32 @@ describe('environment validation', () => {
     { NODE_ENV: 'invalid' },
     { LOG_LEVEL: 'invalid' },
   ])('rejects invalid configuration %j', (environment) => {
+    expect(validateEnvironment(environment).success).toBe(false);
+  });
+
+  it('enables a laboratory sink only with an explicit source registry and loopback listener', () => {
+    expect(validateEnvironment({
+      INGESTION_SINK: 'laboratory', INGESTION_SOURCES: sourceRegistry, HOST: '127.0.0.1',
+    })).toMatchObject({
+      success: true, data: { INGESTION_SINK: 'laboratory', INGESTION_SOURCES: [source] },
+    });
+  });
+
+  it('allows a configured registry and a disabled sink', () => {
+    expect(validateEnvironment({ INGESTION_SOURCES: sourceRegistry, INGESTION_SINK: 'disabled' }).success).toBe(true);
+  });
+
+  it.each([
+    { INGESTION_SINK: 'unknown' },
+    { INGESTION_SINK: 'laboratory' },
+    { INGESTION_SINK: 'laboratory', INGESTION_SOURCES: sourceRegistry, NODE_ENV: 'production' },
+    { INGESTION_SINK: 'laboratory', INGESTION_SOURCES: sourceRegistry, HOST: '0.0.0.0' },
+    { INGESTION_SINK: 'laboratory', INGESTION_SOURCES: '[]' },
+    { INGESTION_SOURCES: 'not-json' },
+    { INGESTION_SOURCES: JSON.stringify([{ ...source, tokenSha256: 'not-a-digest' }]) },
+    { INGESTION_SOURCES: JSON.stringify([source, { ...source, tokenSha256: 'b'.repeat(64) }]) },
+    { INGESTION_SOURCES: JSON.stringify([source, { ...source, id: 'cowrie-second', tokenSha256: 'A'.repeat(64) }]) },
+  ])('rejects unsafe or malformed ingestion configuration', (environment) => {
     expect(validateEnvironment(environment).success).toBe(false);
   });
 });

@@ -1,6 +1,7 @@
 import { createApp } from './app.js';
 import { validateEnvironment } from './config/env.js';
 import { createLogger } from './logger.js';
+import { LaboratoryIngestionSink } from './modules/ingestion/sink.js';
 
 function startServer(): void {
   const result = validateEnvironment(process.env);
@@ -14,9 +15,10 @@ function startServer(): void {
     return;
   }
 
-  const { HOST, PORT, LOG_LEVEL } = result.data;
+  const { HOST, PORT, LOG_LEVEL, INGESTION_SINK, INGESTION_SOURCES } = result.data;
   const logger = createLogger(LOG_LEVEL);
-  const server = createApp().listen(PORT, HOST, () => {
+  const sink = INGESTION_SINK === 'laboratory' ? new LaboratoryIngestionSink() : undefined;
+  const server = createApp({ ingestion: { sources: INGESTION_SOURCES ?? [], sink } }).listen(PORT, HOST, () => {
     logger.info({ host: HOST, port: PORT }, 'HTTP server listening');
   });
 
