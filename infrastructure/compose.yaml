@@ -240,6 +240,47 @@ services:
       driver: local
       options: {max-size: "10m", max-file: "3"}
 
+  fluent-bit-opencanary-ingestion:
+    profiles: [dual-ingestion]
+    image: fluent/fluent-bit:5.2.2@sha256:eea52a2acac36efb36a1c19b14adce3b739ac2fe75aaa1a2cb6947a314db4caa
+    command: ["-c", "/fluent-bit/etc/opencanary-ingestion.conf"]
+    user: "65532:65532"
+    group_add: ["65534", "999"]
+    networks: [ingestion_lab]
+    dns: [127.0.0.1]
+    restart: "no"
+    read_only: true
+    privileged: false
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
+    stop_grace_period: 15s
+    tmpfs: ["/tmp:size=8m,mode=1777,noexec,nosuid,nodev"]
+    volumes:
+      - opencanary_logs:/opencanary-logs:ro
+      - fluent_bit_opencanary_ingest_state:/home/nonroot
+      - type: bind
+        source: ./fluent-bit/opencanary-ingestion.conf
+        target: /fluent-bit/etc/opencanary-ingestion.conf
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./ingestion/secrets/opencanary-http-output.conf
+        target: /run/ingestion/http-output.conf
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./ingestion/secrets/ca.pem
+        target: /run/ingestion/ca.pem
+        read_only: true
+        bind: {create_host_path: false}
+    logging:
+      driver: local
+      options: {max-size: "10m", max-file: "3"}
+
 networks:
   opencanary_lab:
     driver: bridge
@@ -266,6 +307,7 @@ networks:
 volumes:
   opencanary_logs:
   fluent_bit_opencanary_verify_state:
+  fluent_bit_opencanary_ingest_state:
   cowrie_etc:
   cowrie_state:
   cowrie_logs:

@@ -155,3 +155,7 @@ The verifier reuses the pinned OpenCanary image and Python standard library to g
 ## Phase 3, Stage 3.3 – OpenCanary log collection
 
 The opt-in `opencanary-verification` profile runs a network-disabled Fluent Bit collector with a read-only OpenCanary log mount and separate persistent state. It writes original lines in `raw_event` to local Docker logs. See the [collection guide](infrastructure/README.md#stage-33-opencanary-log-collection) for startup, verification and retention limits.
+
+## Phase 3, Stage 3.4 – Dual-honeypot ingestion
+
+The dual-ingestion profile adds a dedicated OpenCanary collector with its own credentials and checkpoint. Both collectors use authenticated HTTPS to the existing backend while the honeypots remain on separate internal networks. See the [dual-honeypot guide](infrastructure/README.md#stage-34-dual-honeypot-ingestion) for credential preparation, startup, shutdown, verification and limitations.

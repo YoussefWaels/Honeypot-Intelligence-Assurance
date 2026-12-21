@@ -601,3 +601,42 @@ The verifier expects a freshly started collector whose output history and checkp
 On 22 December 2026, the collector matched 27 existing startup and protocol records and four online events. An initial verification run exposed a Windows SQLite handle cleanup issue after checking the 11,908-byte offset. The handle was closed explicitly, the temporary copy removed, and the verification rerun. The rerun matched 31 existing records, four online events and four offline events after a clean restart. The persisted checkpoint was 13,540 bytes and the final comparison matched 39/39 records in order with no extra records. Collector memory was 4.727 MiB and CPU 0.04%; OpenCanary used 44.35 MiB and 0.01% CPU.
 
 The existing disposable Linux-volume fixture passed whitespace, field order, Unicode, timestamp and rotation checks, including one late write to the rotated file. A 300,016-byte line was skipped and the subsequent record was collected. The fixture uses the Cowrie Tail configuration, which was compared to the OpenCanary configuration and found identical apart from the tag and input path. Temporary fixture resources were removed. This demonstrates the shared Tail settings rather than an actual OpenCanary rotation.
+
+## Stage 3.4 Dual-honeypot ingestion
+
+The `dual-ingestion` profile adds a second HTTPS collector for OpenCanary. It uses the pinned Fluent Bit image, a read-only `opencanary_logs` mount, UID/GID 65532, supplementary groups 65534 and 999, dropped capabilities, no-new-privileges, a read-only root filesystem, 128 MiB memory including swap and 0.25 CPU. Its only network is the internal `ingestion_lab` bridge. Cowrie and OpenCanary remain on their own internal honeypot bridges. Each collector mounts its own source log and generated output credential read-only. Both use the public laboratory CA and verify the server certificate and hostname. No host ports are published.
+
+The separate `fluent_bit_opencanary_ingest_state` volume holds the OpenCanary HTTPS collector's checkpoint and buffer. It is independent of the Cowrie ingestion and both verification state volumes. The optional [dual Compose override](compose.dual.yaml) changes the backend's source-registry bind to the generated dual registry. The base Compose file retains the Cowrie-only configuration. Neither collector trusts identity fields in the event payload. Authentication associates `cowrie-lab` with `cowrie` and `opencanary-lab` with `opencanary`.
+
+Prepare the existing Cowrie credentials once if absent, then extend them. The second generator preserves the original Cowrie credentials and TLS files. It creates a distinct OpenCanary output file and a separate registry under the ignored `ingestion/secrets` directory. Its rerun verifies that those files agree. Keep those files private.
+
+```powershell
+# Run only if the existing secret directory is empty.
+python infrastructure/ingestion/generate_secrets.py
+python infrastructure/ingestion/generate_opencanary_credentials.py
+docker compose -f infrastructure/compose.yaml --profile opencanary-verification stop fluent-bit-opencanary
+docker compose -f infrastructure/compose.yaml --profile verification stop fluent-bit
+docker compose -f infrastructure/compose.yaml --profile opencanary up -d --pull never cowrie opencanary
+docker compose -f infrastructure/compose.yaml -f infrastructure/compose.dual.yaml --profile ingestion --profile dual-ingestion config --quiet
+docker compose -f infrastructure/compose.yaml -f infrastructure/compose.dual.yaml --profile ingestion --profile dual-ingestion up -d --pull never --no-build --no-deps backend-ingestion fluent-bit-ingestion fluent-bit-opencanary-ingestion
+```
+
+The laboratory backend image must already have been built using the Stage 2.5 instructions. Switching the backend between the base and dual registry overrides recreates it and clears its process-local sink. Do not delete the named volumes. Stop the collectors before the backend and honeypots.
+
+```powershell
+docker compose -f infrastructure/compose.yaml -f infrastructure/compose.dual.yaml --profile ingestion --profile dual-ingestion stop fluent-bit-ingestion fluent-bit-opencanary-ingestion
+docker compose -f infrastructure/compose.yaml -f infrastructure/compose.dual.yaml --profile ingestion --profile dual-ingestion stop backend-ingestion
+docker compose -f infrastructure/compose.yaml --profile opencanary stop cowrie opencanary
+```
+
+### Controlled verification – 22 December 2026
+
+The OpenCanary collector's fresh ingestion checkpoint replayed 39/39 active records with exact fingerprints and trusted OpenCanary attribution. The earlier Cowrie ingestion checkpoint had already advanced while its process-local backend receipts were lost. A temporary collector with a separate anonymous state volume replayed 26/26 existing Cowrie records without modifying that checkpoint, and was removed afterward. Cowrie's first new request caused its normal daily rotation. Its 26 earlier records remained in the dated archive and the collector discovered the new active file.
+
+With both collectors running, controlled requests verified two new Cowrie and four new OpenCanary event fingerprints. Stopping each collector in turn confirmed the other source continued delivering events, and the stopped collector recovered its offline records on restart. Pausing the backend caused the OpenCanary collector to report a retry, followed by successful delivery of four exact records after unpausing. The controlled comparison found 34 Cowrie and 55 OpenCanary receipts with expected trusted attribution and timestamps. A further synthetic payload containing spoofed Cowrie identity fields was accepted using OpenCanary credentials and appeared with the OpenCanary identity and its original fingerprint. An incorrect OpenCanary token returned 401.
+
+Trusted HTTPS succeeded. Untrusted CA and incorrect hostname were rejected by the HTTPS client and disposable Fluent Bit probes. The backend report rejected a non-loopback request. Network inspection confirmed the backend and two ingestion collectors on the ingestion network, and the honeypots on their distinct networks, with no published ports. The temporary probes and replay collector were removed. Backend typecheck, build and 56 tests passed. The collectors and backend were observed at 4.832 MiB / 0.03% CPU for Cowrie Fluent Bit, 5.383 MiB / 0.04% for OpenCanary Fluent Bit, and 68.68 MiB / 0.00% for the backend. Cowrie used 50.13 MiB / 0.00% and OpenCanary 44.24 MiB / 0.01%. Measurements are idle snapshots.
+
+The existing synthetic CA and server certificate validate in the configured Node and Fluent Bit clients. A separate Python 3.13 probe rejected the existing certificate because it lacks an Authority Key Identifier. A future certificate rotation should address compatibility with strict clients while preserving the established trust configuration. The test did not change certificate verification settings.
+
+The laboratory sink retains at most 256 events and 8 MiB in process memory. Restarting the backend loses its receipts while collector offsets remain advanced. Controlled replay requires separate disposable state and careful accounting to avoid duplicate receipts. The collectors skip oversized source lines and do not backfill archived logs automatically. Queues are bounded and retry exhaustion, partial batch failure, outages and rotation may cause loss or duplicates. These tests do not establish durable or exactly-once delivery. Direct OpenCanary webhook forwarding remains an earlier alternative; the shared Fluent Bit approach keeps honeypots off the ingestion network and preserves raw source lines.
