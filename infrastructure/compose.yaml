@@ -45,6 +45,42 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  opencanary:
+    profiles: [opencanary]
+    image: thinkst/opencanary:0.9.10@sha256:4e51338e3b6e349652b0604be656d9b8fc1cde2cd40409b2e956f1da3eb673a1
+    hostname: opencanary-lab
+    # The packaged launcher invokes sudo for non-root callers. Run its
+    # underlying Twisted application directly in the foreground.
+    entrypoint: ["/opencanary/.venv/bin/twistd"]
+    command: ["--nodaemon", "--no_save", "--pidfile=", "--python=/opencanary/.venv/bin/opencanary.tac"]
+    user: "65534:65534" # Debian nobody:nogroup.
+    environment:
+      TZ: UTC
+      PYTHONDONTWRITEBYTECODE: "1"
+    networks: [opencanary_lab]
+    dns: [127.0.0.1]
+    restart: "no"
+    privileged: false
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.25
+    pids_limit: 64
+    tmpfs: ["/tmp:size=8m,mode=1777,noexec,nosuid,nodev"]
+    volumes:
+      # The image's /var/tmp has mode 1777, allowing non-root log creation.
+      - opencanary_logs:/var/tmp
+      - type: bind
+        source: ./opencanary/opencanary.conf
+        target: /etc/opencanaryd/opencanary.conf
+        read_only: true
+        bind: {create_host_path: false}
+    logging:
+      driver: local
+      options: {max-size: "10m", max-file: "3"}
+
   fluent-bit:
     profiles:
       - verification
@@ -175,6 +211,13 @@ services:
       options: {max-size: "10m", max-file: "3"}
 
 networks:
+  opencanary_lab:
+    driver: bridge
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.enable_ip_masquerade: "false"
   cowrie_lab:
     driver: bridge
     internal: true
@@ -191,6 +234,7 @@ networks:
       com.docker.network.bridge.enable_ip_masquerade: "false"
 
 volumes:
+  opencanary_logs:
   cowrie_etc:
   cowrie_state:
   cowrie_logs:

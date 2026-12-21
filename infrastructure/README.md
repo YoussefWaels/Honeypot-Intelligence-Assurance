@@ -1,6 +1,8 @@
-# Cowrie and Fluent Bit laboratory – Phase 2, Stages 2.1–2.3
+# Honeypot laboratory infrastructure
 
 This configuration prepares one Cowrie SSH honeypot on Docker Desktop for local laboratory use. The honeypot uses the simulated Linux shell and filesystem, with JSON audit events retained in Docker volumes. Run the PowerShell commands below from the repository root. Stage 2.1 covers configuration and pre-start validation. [Stage 2.2](#stage-22-runtime-and-event-verification) covers the repeatable SSH authentication and log persistence test. [Stage 2.3](#stage-23-fluent-bit-log-collection) adds isolated Fluent Bit log collection and local verification of exact raw event lines.
+
+[Stage 2.5](#stage-25-end-to-end-cowrie-to-backend-integration) describes the verified Cowrie HTTPS pipeline. [Stage 3.1](#stage-31-opencanary-honeypot-configuration) describes the opt-in OpenCanary configuration and its pre-start review.
 
 ## Configuration and image
 
@@ -418,3 +420,110 @@ docker compose -f infrastructure/compose.yaml stop cowrie
 | Regression tests | 56 backend tests passed, including the 50 from Stage 2.4; type check and production build passed |
 
 Post-retry resource measurements from `docker stats` were 25.92 MiB / 0.00% CPU for backend, 5.926 MiB / 0.04% CPU for ingestion Fluent Bit and 45.48 MiB / 0.00% CPU for Cowrie. The redundant Stage 2.3 collector was stopped with its verification volume retained. Combined configured memory limits are 896 MiB and CPU limits 1.25 logical CPUs. Controlled retry recovery establishes neither durable delivery nor exactly-once processing. All 26 accepted events remain in the current backend process only.
+
+## Stage 3.1 OpenCanary honeypot configuration
+
+### Image and simulated services
+
+The `opencanary` profile explicitly opts in to the additional laboratory service under the existing Compose project `hia-cowrie-lab`. The official stable [OpenCanary 0.9.10 release](https://github.com/thinkst/opencanary/releases/tag/v0.9.10) is available on [Thinkst's Docker Hub repository](https://hub.docker.com/r/thinkst/opencanary/tags). The image tag and index digest are pinned together in [compose.yaml](compose.yaml).
+
+| Setting | Value |
+| --- | --- |
+| Official image | `thinkst/opencanary:0.9.10` |
+| OCI index digest | `sha256:4e51338e3b6e349652b0604be656d9b8fc1cde2cd40409b2e956f1da3eb673a1` |
+| Linux amd64 manifest | `sha256:02371e9960b59c06a8d8cb89c7439d28f90db401937a054c607cd25b309802ab` |
+| Node ID and hostname | `opencanary-lab` |
+| HTTP | TCP 8080, bundled `nasLogin` skin |
+| FTP | TCP 2121, simulated login denial |
+| Runtime account | `65534:65534` (nobody:nogroup) |
+| Network | `hia-cowrie-lab_opencanary_lab` |
+| Event volume | `hia-cowrie-lab_opencanary_logs` |
+
+The index supports Linux amd64 and arm64. The locally downloaded Linux amd64 image reports an image size of about 1.72 GB and package version 0.9.10. Its default `opencanaryd --dev` launcher calls `sudo` when invoked by a non-root user. The Compose entry point instead invokes the same packaged Twisted application directly with `/opencanary/.venv/bin/twistd`, in the foreground, with PID-file creation and shutdown state serialization disabled. Both executable paths and the relevant Twisted options were confirmed in the downloaded image. Running under UID/GID 65534 from process creation permits all capabilities to be dropped. The direct Twisted invocation avoids the launcher's privilege and PID-file requirements, so a custom image build is unnecessary for this configuration. Runtime startup remains to be verified. See the [release launcher source](https://github.com/thinkst/opencanary/blob/v0.9.10/bin/opencanaryd).
+
+[opencanary.conf](opencanary/opencanary.conf) is mounted read-only at `/etc/opencanaryd/opencanary.conf`, the release's first configuration search location. Only HTTP and FTP are enabled. The HTTP skin simulates a login page and logs requests and submitted credentials, while FTP logs login attempts and denies access. Port scanning, SSH, HTTPS, proxying, SMB, SNMP, LLMNR and all other optional services are disabled. Use invented test credentials such as username `hia-lab-only` and password `synthetic-lab-only` in future controlled tests. Neither protocol requires any of the Cowrie or ingestion credentials.
+
+### Pre-start isolation and resource review
+
+| Control | Configuration |
+| --- | --- |
+| Network | Dedicated `opencanary_lab` bridge, `internal: true`, IPv4 isolated gateway mode, masquerading and IPv6 disabled |
+| DNS | `127.0.0.1` upstream DNS in the container namespace |
+| Port publication | No host port bindings or host network mode |
+| Privileges | Non-root from startup, `privileged: false`, all capabilities dropped, `no-new-privileges` |
+| Filesystem | Read-only root and configuration, dedicated log volume, 8 MiB `/tmp` tmpfs with `noexec`, `nosuid`, `nodev` |
+| Mounts | Only configuration and log volume, no Docker socket or device mounts |
+| Lifecycle | Manual startup and shutdown, `restart: "no"` |
+| RAM and swap | 256 MiB hard memory and memory-plus-swap limits |
+| CPU and processes | 0.25 logical CPU, 64 processes/threads |
+| Docker diagnostic output | Local logging driver, 3 files of 10 MiB each |
+
+This network has no attachment to Cowrie, the ingestion collector or the backend. Internal networking and isolated gateway mode prevent external runtime routes. The configured upstream DNS and absence of remote event handlers further constrain external communication. Docker Desktop runs Linux containers inside a VM. No host network mode is needed for this isolated test environment. Thinkst recommends host networking for accurate network observations on Linux Docker hosts. With this bridge, event addresses describe internal laboratory peers, and Docker Desktop's VM-level bridge cannot be treated as a directly reachable Windows host interface. Use a trusted laboratory client attached only to `opencanary_lab` during the authorized runtime stage. Portscan depends on Linux packet-filtering rules and is disabled. See [OpenCanary Docker guidance](https://github.com/thinkst/opencanary/wiki/Using-Dockerised-OpenCanary) and [Docker gateway modes](https://docs.docker.com/engine/network/port-publishing/#gateway-modes).
+
+With the Phase 2 ingestion services and OpenCanary running together in a future stage, configured hard memory limits total 1,152 MiB and CPU limits total 1.5 logical CPUs, excluding the optional verification collector. The installed Docker Desktop engine reports about 1.86 GiB memory and two logical CPUs. Observe future idle and controlled-test resource usage before considering adjustments.
+
+### Persistent event logging
+
+The `PyLogger` file handler writes UTF-8 JSON events to `/var/tmp/opencanary.json` on the dedicated named volume. The image's `/var/tmp` directory is owned by root and has mode `1777`, verified in the downloaded filesystem. Docker initializes a new named volume with that directory's permissions so the non-root process can create and rotate its logs. The handler appends to the active file and rotates at 10 MiB, keeping three numbered backups (approximately 40 MiB total, subject to individual record size). Container recreation or stopping retains the volume. Actual mounted-volume writes and persistence require runtime verification.
+
+Normal event records are one JSON object per line containing `node_id`, `logtype`, `logdata`, source and destination host/port fields, `utc_time`, `local_time` and `local_time_adjusted`. The expected numeric types include FTP login attempt `2000`, HTTP GET `3000`, HTTP login POST `3001` and HTTP redirect `3003`. OpenCanary also records internal status events, and its separate error path may produce diagnostic text. A future collector needs to account for these cases. Logs can contain submitted passwords in clear text. Keep them local and use synthetic values only. See the [release logger source](https://github.com/thinkst/opencanary/blob/v0.9.10/opencanary/logger.py).
+
+### Validation before startup
+
+Run from the repository root in PowerShell. These commands do not start the service.
+
+```powershell
+docker compose -f infrastructure/compose.yaml config --quiet
+docker compose -f infrastructure/compose.yaml --profile opencanary --profile ingestion --profile verification config --quiet
+docker buildx imagetools inspect thinkst/opencanary:0.9.10
+docker compose -f infrastructure/compose.yaml --profile opencanary pull opencanary
+$canaryImage = 'thinkst/opencanary:0.9.10@sha256:4e51338e3b6e349652b0604be656d9b8fc1cde2cd40409b2e956f1da3eb673a1'
+docker image inspect $canaryImage --format '{{.Os}}/{{.Architecture}} {{json .Config}}'
+docker compose -f infrastructure/compose.yaml --profile opencanary config
+docker ps -a --filter label=com.docker.compose.service=opencanary
+```
+
+### Future startup and shutdown
+
+When the next laboratory stage authorizes startup, target the service explicitly using the already verified image.
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile opencanary up -d --pull never --no-deps opencanary
+docker compose -f infrastructure/compose.yaml --profile opencanary logs --tail 50 opencanary
+$canaryId = docker compose -f infrastructure/compose.yaml --profile opencanary ps -q opencanary
+docker inspect $canaryId
+docker network inspect hia-cowrie-lab_opencanary_lab
+docker stats --no-stream $canaryId
+```
+
+Verify only the expected network is attached, no host bindings exist, the non-root account and filesystem restrictions are in place, and HTTP and FTP listen only inside the lab. Future controlled client requests must demonstrate the expected event types, external connectivity denial and log persistence across recreation. Copy logs only when they exist, using the ignored local export directory.
+
+```powershell
+New-Item -ItemType Directory -Force infrastructure/opencanary/logs
+docker compose -f infrastructure/compose.yaml --profile opencanary cp opencanary:/var/tmp/opencanary.json infrastructure/opencanary/logs/opencanary.json
+Get-Content infrastructure/opencanary/logs/opencanary.json -Tail 20
+```
+
+Stop only OpenCanary, preserving the shared project and all volumes.
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile opencanary stop opencanary
+docker compose -f infrastructure/compose.yaml --profile opencanary ps -a opencanary
+```
+
+For a later authorized container recreation, `docker compose -f infrastructure/compose.yaml --profile opencanary rm -f opencanary` removes the stopped service container while retaining its named volume. Keep the shared project volumes and existing ingestion secrets.
+
+### Stage 3.1 validation results – 21 December 2026
+
+| Check | Result |
+| --- | --- |
+| Baseline | Local main synchronized with origin/main at `24dea99` |
+| Image | Stable 0.9.10 index and Linux amd64 manifest verified, digest-matched pull passed |
+| Filesystem inspection | Packaged Twisted binaries, nobody/nogroup account, `/var/tmp` mode `1777`, and required HTTP templates confirmed in never-started inspection containers |
+| Application configuration | Packaged configuration validator passed on the host, only HTTP and FTP enabled |
+| JSON event format | Host-side packaged logger definitions emitted and rotated two synthetic JSON records with expected event types and fields using temporary files |
+| Compose configuration | Default and all-profile configuration validation passed. Rendered Phase 2 service, network and volume definitions match the `24dea99` baseline; default startup still selects only Cowrie. OpenCanary's rendered isolation and resource controls passed. |
+| Regression checks | Backend typecheck, all 56 tests and production build passed |
+| Runtime | OpenCanary has not been started. Live service behavior, mounted-volume permissions, egress denial, persistence and resource measurements are deferred. |
+
+The packaged `basicLogin` skin lacks `redirect.html`, which the release's root redirect attempts to read. The selected bundled `nasLogin` skin contains all required templates. The temporary filesystem inspection containers were removed without starting them. Final Docker inspection found no OpenCanary Compose container, project network or log volume. Stage 3.1 introduces no event forwarding configuration.

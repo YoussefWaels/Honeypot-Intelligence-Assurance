@@ -1,6 +1,6 @@
 # Honeypot Intelligence & Assurance Workbench
 
-A university cybersecurity project for honeypot integration, attack intelligence and security assurance. Phase 1 establishes the project foundation. Phase 2 configures and verifies an isolated Cowrie laboratory in Stages 2.1 and 2.2, adds Fluent Bit raw-event collection in Stage 2.3, and implements the authenticated event ingestion API in Stage 2.4.
+A university cybersecurity project for honeypot integration, attack intelligence and security assurance. Phase 1 establishes the project foundation. Phase 2 configures and verifies an isolated Cowrie laboratory, Fluent Bit raw-event collection and authenticated HTTPS ingestion. Phase 3 begins with isolated OpenCanary configuration in Stage 3.1.
 
 ## Project structure
 
@@ -17,9 +17,10 @@ A university cybersecurity project for honeypot integration, attack intelligence
 │   ├── .env.example
 │   └── package.json
 ├── frontend/              # Reserved for the future React/Vite application
-├── infrastructure/        # Local Cowrie laboratory
+├── infrastructure/        # Local honeypot laboratory
 │   ├── compose.yaml       # Pinned images, network and volumes
 │   ├── cowrie/            # Lab configuration and synthetic user database
+│   ├── opencanary/        # HTTP and FTP lab configuration
 │   ├── fluent-bit/        # Raw-event collection and verification
 │   └── README.md          # Deployment and validation procedures
 └── docs/
@@ -127,3 +128,16 @@ See the [event ingestion API contract](docs/event-ingestion.md) for configuratio
 The `ingestion` Compose profile runs the containerized backend and a dedicated Fluent Bit collector on an internal ingestion network. The collector reads Cowrie's log volume read-only, sends authenticated HTTPS JSON batches, and maintains separate ingestion offsets and buffers. The backend uses the explicitly enabled laboratory sink and a TLS-only, loopback-restricted fingerprint report for verification.
 
 See the [end-to-end deployment and verification guide](infrastructure/README.md#stage-25-end-to-end-cowrie-to-backend-integration) for local certificate and credential generation, startup, shutdown, test commands, results and limitations. The Phase 1 localhost development workflow is still available.
+
+## Phase 3, Stage 3.1 – OpenCanary laboratory
+
+The opt-in `opencanary` Compose profile configures the official OpenCanary 0.9.10 image with a pinned digest, simulated HTTP on TCP 8080 and FTP on TCP 2121, and persistent rotating JSON event logs. It runs as UID/GID 65534 with a 256 MiB RAM limit and 0.25 CPU on its own isolated internal bridge, with no published ports.
+
+Validate and obtain the image from the repository root in PowerShell.
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile opencanary config --quiet
+docker compose -f infrastructure/compose.yaml --profile opencanary pull opencanary
+```
+
+Stage 3.1 ends before startup. See the [OpenCanary infrastructure guide](infrastructure/README.md#stage-31-opencanary-honeypot-configuration) for configuration, pre-start validation, future startup and shutdown, log retention and Docker Desktop limitations. Runtime verification and event forwarding are deferred to later stages.

@@ -23,6 +23,7 @@ The application factory (`backend/src/app.ts`) constructs Express independently 
 | Web application (future) | React and Vite |
 | Local service orchestration | Docker Compose |
 | SSH honeypot (Phase 2, Stage 2.1) | Cowrie simulated shell |
+| HTTP and FTP honeypot (Phase 3, Stage 3.1) | OpenCanary simulated services |
 | Log collection (Phase 2, Stage 2.3) | Fluent Bit Tail input |
 | Event ingestion (Phase 2, Stage 2.4) | Express route, Zod validation and asynchronous sink interface |
 | Automated testing | Vitest and Supertest |
@@ -55,6 +56,8 @@ The `ingestion` Compose profile runs the backend on HTTPS port 8443 using a veri
 
 Only the backend receives its server certificate, private key and source digest registry. Only the collector receives the public CA and its generated HTTP output credential configuration. The laboratory sink retains accepted events in process memory and provides an explicitly enabled HTTPS fingerprint report restricted to the backend container's loopback interface. Future durable sinks will implement the existing asynchronous ingestion sink interface; checkpoint advancement and a successful HTTP response in this stage establish only laboratory acceptance. See the [event ingestion API contract](event-ingestion.md) and [end-to-end laboratory guide](../infrastructure/README.md#stage-25-end-to-end-cowrie-to-backend-integration).
 
-## OpenCanary integration decision
+## OpenCanary laboratory (Phase 3, Stage 3.1)
 
-OpenCanary is a planned honeypot integration. The team still needs to confirm its event forwarding method, including the transport and event format. That decision will inform the design of the ingestion boundary and worker processing in a later phase.
+The opt-in `opencanary` profile prepares OpenCanary on its own internal IPv4 bridge, `opencanary_lab`, with isolated gateway mode, masquerading disabled and no published ports. Its only services are simulated HTTP (TCP 8080) and FTP (TCP 2121). The process runs as an unprivileged user with a read-only root filesystem, all capabilities dropped and no-new-privileges. The `opencanary_logs` volume retains newline-delimited JSON events independently of Cowrie's logs and state. See the [infrastructure guide](../infrastructure/README.md#stage-31-opencanary-honeypot-configuration) for the configuration and offline validation.
+
+Stage 3.1 prepares the honeypot without starting it. Subsequent stages will verify runtime isolation, protocol events, log persistence and resource usage. The event forwarding method, transport and event format at the ingestion boundary remain future integration decisions.

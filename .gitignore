@@ -22,6 +22,7 @@ pids
 /infrastructure/cowrie/userdb.txt
 /infrastructure/**/cowrie.json*
 /infrastructure/**/cowrie.log*
+/infrastructure/**/opencanary.json*
 /infrastructure/**/ssh_host_*_key*
 /infrastructure/**/secrets/
 /infrastructure/ingestion/secrets/
