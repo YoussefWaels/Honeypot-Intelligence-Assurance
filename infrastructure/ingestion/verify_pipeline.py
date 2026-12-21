@@ -14,7 +14,7 @@ from verify_collection import source_rows, harmless_connection, wait_for_connect
 from verify_runtime import COMPOSE, docker, require, container_details, check_isolation, volume_names
 
 INGESTION = [*COMPOSE, '--profile', 'ingestion']
-CA = (LAB / 'secrets' / 'ca.pem').read_text()
+CA = (LAB / 'secrets' / 'tls-v2' / 'ca.pem').read_text()
 
 
 def service(name):
@@ -122,7 +122,7 @@ def verify_collector_tls(backend, collector, address):
                        '-p', f'host={host}', '-p', 'port=8443', '-p', 'uri=/api/v1/ingestion/events',
                        '-p', 'format=json', '-p', 'tls=on', '-p', 'tls.verify=on', '-p', 'tls.verify_hostname=on', '-p', 'retry_limit=1', '-f', '1']
             if trusted:
-                arguments += ['--mount', f'type=bind,source={LAB / "secrets" / "ca.pem"},target=/run/ca.pem,readonly']
+                arguments += ['--mount', f'type=bind,source={LAB / "secrets" / "tls-v2" / "ca.pem"},target=/run/ca.pem,readonly']
                 options += ['-p', 'tls.ca_file=/run/ca.pem']
             try:
                 identifier = docker(*arguments, image, *options).decode().strip()

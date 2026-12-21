@@ -1,6 +1,6 @@
 # Honeypot Intelligence & Assurance Workbench
 
-A university cybersecurity project for honeypot integration, attack intelligence and security assurance. Phase 1 establishes the project foundation. Phase 2 configures and verifies an isolated Cowrie laboratory in Stages 2.1 and 2.2, adds Fluent Bit raw-event collection in Stage 2.3, and implements the authenticated event ingestion API in Stage 2.4.
+A university cybersecurity project for honeypot integration, attack intelligence and security assurance. Phase 1 establishes the project foundation. Phase 2 configures and verifies an isolated Cowrie laboratory, Fluent Bit raw-event collection and authenticated HTTPS ingestion. Phase 3 configures the isolated OpenCanary laboratory in Stage 3.1 and verifies its runtime behavior in Stage 3.2.
 
 ## Project structure
 
@@ -17,9 +17,10 @@ A university cybersecurity project for honeypot integration, attack intelligence
 │   ├── .env.example
 │   └── package.json
 ├── frontend/              # Reserved for the future React/Vite application
-├── infrastructure/        # Local Cowrie laboratory
+├── infrastructure/        # Local honeypot laboratory
 │   ├── compose.yaml       # Pinned images, network and volumes
 │   ├── cowrie/            # Lab configuration and synthetic user database
+│   ├── opencanary/        # HTTP and FTP lab configuration and runtime verifier
 │   ├── fluent-bit/        # Raw-event collection and verification
 │   └── README.md          # Deployment and validation procedures
 └── docs/
@@ -127,3 +128,34 @@ See the [event ingestion API contract](docs/event-ingestion.md) for configuratio
 The `ingestion` Compose profile runs the containerized backend and a dedicated Fluent Bit collector on an internal ingestion network. The collector reads Cowrie's log volume read-only, sends authenticated HTTPS JSON batches, and maintains separate ingestion offsets and buffers. The backend uses the explicitly enabled laboratory sink and a TLS-only, loopback-restricted fingerprint report for verification.
 
 See the [end-to-end deployment and verification guide](infrastructure/README.md#stage-25-end-to-end-cowrie-to-backend-integration) for local certificate and credential generation, startup, shutdown, test commands, results and limitations. The Phase 1 localhost development workflow is still available.
+
+## Phase 3, Stage 3.1 – OpenCanary laboratory
+
+The opt-in `opencanary` Compose profile configures the official OpenCanary 0.9.10 image with a pinned digest, simulated HTTP on TCP 8080 and FTP on TCP 2121, and persistent rotating JSON event logs. It runs as UID/GID 65534 with a 256 MiB RAM limit and 0.25 CPU on its own isolated internal bridge, with no published ports.
+
+Validate and obtain the image from the repository root in PowerShell.
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile opencanary config --quiet
+docker compose -f infrastructure/compose.yaml --profile opencanary pull opencanary
+```
+
+Stage 3.1 covered configuration before startup. See the [OpenCanary infrastructure guide](infrastructure/README.md#stage-31-opencanary-honeypot-configuration) for configuration, startup and shutdown, log retention and Docker Desktop limitations.
+
+## Phase 3, Stage 3.2 – OpenCanary runtime verification
+
+With OpenCanary running and no other clients active on its laboratory network, run the repeatable verification from the repository root.
+
+```powershell
+python infrastructure/opencanary/verify_runtime.py
+```
+
+The verifier reuses the pinned OpenCanary image and Python standard library to generate four synthetic HTTP/FTP events both before and after recreating only OpenCanary. It checks the exact retained JSON log bytes, three additional startup events, runtime isolation, listener addresses and resource usage. The existing named volumes are retained and both temporary clients are removed. OpenCanary remains running at the end. See the [runtime verification procedure and results](infrastructure/README.md#stage-32-opencanary-runtime-verification).
+
+## Phase 3, Stage 3.3 – OpenCanary log collection
+
+The opt-in `opencanary-verification` profile runs a network-disabled Fluent Bit collector with a read-only OpenCanary log mount and separate persistent state. It writes original lines in `raw_event` to local Docker logs. See the [collection guide](infrastructure/README.md#stage-33-opencanary-log-collection) for startup, verification and retention limits.
+
+## Phase 3, Stage 3.4 – Dual-honeypot ingestion
+
+The dual-ingestion profile adds a dedicated OpenCanary collector with its own credentials and checkpoint. Both collectors use authenticated HTTPS to the existing backend while the honeypots remain on separate internal networks. See the [dual-honeypot guide](infrastructure/README.md#stage-34-dual-honeypot-ingestion) for credential preparation, startup, shutdown, verification and limitations.

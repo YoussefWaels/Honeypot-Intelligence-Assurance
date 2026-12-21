@@ -1,6 +1,8 @@
-# Cowrie and Fluent Bit laboratory – Phase 2, Stages 2.1–2.3
+# Honeypot laboratory infrastructure
 
 This configuration prepares one Cowrie SSH honeypot on Docker Desktop for local laboratory use. The honeypot uses the simulated Linux shell and filesystem, with JSON audit events retained in Docker volumes. Run the PowerShell commands below from the repository root. Stage 2.1 covers configuration and pre-start validation. [Stage 2.2](#stage-22-runtime-and-event-verification) covers the repeatable SSH authentication and log persistence test. [Stage 2.3](#stage-23-fluent-bit-log-collection) adds isolated Fluent Bit log collection and local verification of exact raw event lines.
+
+[Stage 2.5](#stage-25-end-to-end-cowrie-to-backend-integration) describes the verified Cowrie HTTPS pipeline. [Stage 3.1](#stage-31-opencanary-honeypot-configuration) describes the opt-in OpenCanary configuration and its pre-start review. [Stage 3.2](#stage-32-opencanary-runtime-verification) covers its repeatable HTTP/FTP runtime and persistence verification.
 
 ## Configuration and image
 
@@ -365,7 +367,7 @@ The [backend Dockerfile](../backend/Dockerfile) uses the official Node.js 24.24.
 
 ### Local certificates and credentials
 
-From the repository root, generate the laboratory material once. The [generator](ingestion/generate_secrets.py) uses the Python cryptography library already present in the pinned Cowrie image inside an automatically removed, network-disabled container, without installing packages. It writes a 30-day RSA laboratory CA certificate and a server certificate with DNS SAN `backend-ingestion`, with the server private key, a random 32-byte integration token in a generated Fluent Bit output include and its SHA-256 digest registry for the backend. The CA private key is ephemeral and is discarded. The generator refuses to overwrite an existing secret directory. All generated files are in the ignored `infrastructure/ingestion/secrets/` directory; do not display, export or commit their contents.
+From the repository root, generate the laboratory material once. The [generator](ingestion/generate_secrets.py) uses the Python cryptography library already present in the pinned Cowrie image inside an automatically removed, network-disabled container, without installing packages. It writes a 30-day RSA laboratory CA certificate and a server certificate with DNS SAN `backend-ingestion`, with the server private key, a random 32-byte integration token in a generated Fluent Bit output include and its SHA-256 digest registry for the backend. TLS files are stored in `secrets/tls-v2`, and the CA private key is ephemeral and discarded. The generator refuses to overwrite an existing secret directory. All generated files are in the ignored `infrastructure/ingestion/secrets/` directory; do not display, export or commit their contents.
 
 ```powershell
 python infrastructure/ingestion/generate_secrets.py
@@ -418,3 +420,241 @@ docker compose -f infrastructure/compose.yaml stop cowrie
 | Regression tests | 56 backend tests passed, including the 50 from Stage 2.4; type check and production build passed |
 
 Post-retry resource measurements from `docker stats` were 25.92 MiB / 0.00% CPU for backend, 5.926 MiB / 0.04% CPU for ingestion Fluent Bit and 45.48 MiB / 0.00% CPU for Cowrie. The redundant Stage 2.3 collector was stopped with its verification volume retained. Combined configured memory limits are 896 MiB and CPU limits 1.25 logical CPUs. Controlled retry recovery establishes neither durable delivery nor exactly-once processing. All 26 accepted events remain in the current backend process only.
+
+## Stage 3.1 OpenCanary honeypot configuration
+
+### Image and simulated services
+
+The `opencanary` profile explicitly opts in to the additional laboratory service under the existing Compose project `hia-cowrie-lab`. The official stable [OpenCanary 0.9.10 release](https://github.com/thinkst/opencanary/releases/tag/v0.9.10) is available on [Thinkst's Docker Hub repository](https://hub.docker.com/r/thinkst/opencanary/tags). The image tag and index digest are pinned together in [compose.yaml](compose.yaml).
+
+| Setting | Value |
+| --- | --- |
+| Official image | `thinkst/opencanary:0.9.10` |
+| OCI index digest | `sha256:4e51338e3b6e349652b0604be656d9b8fc1cde2cd40409b2e956f1da3eb673a1` |
+| Linux amd64 manifest | `sha256:02371e9960b59c06a8d8cb89c7439d28f90db401937a054c607cd25b309802ab` |
+| Node ID and hostname | `opencanary-lab` |
+| HTTP | TCP 8080, bundled `nasLogin` skin |
+| FTP | TCP 2121, simulated login denial |
+| Runtime account | `65534:65534` (nobody:nogroup) |
+| Network | `hia-cowrie-lab_opencanary_lab` |
+| Event volume | `hia-cowrie-lab_opencanary_logs` |
+
+The index supports Linux amd64 and arm64. The locally downloaded Linux amd64 image reports an image size of about 1.72 GB and package version 0.9.10. Its default `opencanaryd --dev` launcher calls `sudo` when invoked by a non-root user. The Compose entry point instead invokes the same packaged Twisted application directly with `/opencanary/.venv/bin/twistd`, in the foreground, with PID-file creation and shutdown state serialization disabled. Both executable paths and the relevant Twisted options were confirmed in the downloaded image. Running under UID/GID 65534 from process creation permits all capabilities to be dropped. The direct Twisted invocation avoids the launcher's privilege and PID-file requirements, so a custom image build is unnecessary for this configuration. Runtime startup remains to be verified. See the [release launcher source](https://github.com/thinkst/opencanary/blob/v0.9.10/bin/opencanaryd).
+
+[opencanary.conf](opencanary/opencanary.conf) is mounted read-only at `/etc/opencanaryd/opencanary.conf`, the release's first configuration search location. Only HTTP and FTP are enabled. The HTTP skin simulates a login page and logs requests and submitted credentials, while FTP logs login attempts and denies access. Port scanning, SSH, HTTPS, proxying, SMB, SNMP, LLMNR and all other optional services are disabled. Use invented test credentials such as username `hia-lab-only` and password `synthetic-lab-only` in future controlled tests. Neither protocol requires any of the Cowrie or ingestion credentials.
+
+### Pre-start isolation and resource review
+
+| Control | Configuration |
+| --- | --- |
+| Network | Dedicated `opencanary_lab` bridge, `internal: true`, IPv4 isolated gateway mode, masquerading and IPv6 disabled |
+| DNS | `127.0.0.1` upstream DNS in the container namespace |
+| Port publication | No host port bindings or host network mode |
+| Privileges | Non-root from startup, `privileged: false`, all capabilities dropped, `no-new-privileges` |
+| Filesystem | Read-only root and configuration, dedicated log volume, 8 MiB `/tmp` tmpfs with `noexec`, `nosuid`, `nodev` |
+| Mounts | Only configuration and log volume, no Docker socket or device mounts |
+| Lifecycle | Manual startup and shutdown, `restart: "no"` |
+| RAM and swap | 256 MiB hard memory and memory-plus-swap limits |
+| CPU and processes | 0.25 logical CPU, 64 processes/threads |
+| Docker diagnostic output | Local logging driver, 3 files of 10 MiB each |
+
+This network has no attachment to Cowrie, the ingestion collector or the backend. Internal networking and isolated gateway mode prevent external runtime routes. The configured upstream DNS and absence of remote event handlers further constrain external communication. Docker Desktop runs Linux containers inside a VM. No host network mode is needed for this isolated test environment. Thinkst recommends host networking for accurate network observations on Linux Docker hosts. With this bridge, event addresses describe internal laboratory peers, and Docker Desktop's VM-level bridge cannot be treated as a directly reachable Windows host interface. Use a trusted laboratory client attached only to `opencanary_lab` during the authorized runtime stage. Portscan depends on Linux packet-filtering rules and is disabled. See [OpenCanary Docker guidance](https://github.com/thinkst/opencanary/wiki/Using-Dockerised-OpenCanary) and [Docker gateway modes](https://docs.docker.com/engine/network/port-publishing/#gateway-modes).
+
+With the Phase 2 ingestion services and OpenCanary running together in a future stage, configured hard memory limits total 1,152 MiB and CPU limits total 1.5 logical CPUs, excluding the optional verification collector. The installed Docker Desktop engine reports about 1.86 GiB memory and two logical CPUs. Observe future idle and controlled-test resource usage before considering adjustments.
+
+### Persistent event logging
+
+The `PyLogger` file handler writes UTF-8 JSON events to `/var/tmp/opencanary.json` on the dedicated named volume. The image's `/var/tmp` directory is owned by root and has mode `1777`, verified in the downloaded filesystem. Docker initializes a new named volume with that directory's permissions so the non-root process can create and rotate its logs. The handler appends to the active file and rotates at 10 MiB, keeping three numbered backups (approximately 40 MiB total, subject to individual record size). Container recreation or stopping retains the volume. Actual mounted-volume writes and persistence require runtime verification.
+
+Normal event records are one JSON object per line containing `node_id`, `logtype`, `logdata`, source and destination host/port fields, `utc_time`, `local_time` and `local_time_adjusted`. The expected numeric types include FTP login attempt `2000`, HTTP GET `3000`, HTTP login POST `3001` and HTTP redirect `3003`. OpenCanary also records internal status events, and its separate error path may produce diagnostic text. A future collector needs to account for these cases. Logs can contain submitted passwords in clear text. Keep them local and use synthetic values only. See the [release logger source](https://github.com/thinkst/opencanary/blob/v0.9.10/opencanary/logger.py).
+
+### Validation before startup
+
+Run from the repository root in PowerShell. These commands do not start the service.
+
+```powershell
+docker compose -f infrastructure/compose.yaml config --quiet
+docker compose -f infrastructure/compose.yaml --profile opencanary --profile ingestion --profile verification config --quiet
+docker buildx imagetools inspect thinkst/opencanary:0.9.10
+docker compose -f infrastructure/compose.yaml --profile opencanary pull opencanary
+$canaryImage = 'thinkst/opencanary:0.9.10@sha256:4e51338e3b6e349652b0604be656d9b8fc1cde2cd40409b2e956f1da3eb673a1'
+docker image inspect $canaryImage --format '{{.Os}}/{{.Architecture}} {{json .Config}}'
+docker compose -f infrastructure/compose.yaml --profile opencanary config
+docker ps -a --filter label=com.docker.compose.service=opencanary
+```
+
+### Future startup and shutdown
+
+When the next laboratory stage authorizes startup, target the service explicitly using the already verified image.
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile opencanary up -d --pull never --no-deps opencanary
+docker compose -f infrastructure/compose.yaml --profile opencanary logs --tail 50 opencanary
+$canaryId = docker compose -f infrastructure/compose.yaml --profile opencanary ps -q opencanary
+docker inspect $canaryId
+docker network inspect hia-cowrie-lab_opencanary_lab
+docker stats --no-stream $canaryId
+```
+
+Verify only the expected network is attached, no host bindings exist, the non-root account and filesystem restrictions are in place, and HTTP and FTP listen only inside the lab. Future controlled client requests must demonstrate the expected event types, external connectivity denial and log persistence across recreation. Copy logs only when they exist, using the ignored local export directory.
+
+```powershell
+New-Item -ItemType Directory -Force infrastructure/opencanary/logs
+docker compose -f infrastructure/compose.yaml --profile opencanary cp opencanary:/var/tmp/opencanary.json infrastructure/opencanary/logs/opencanary.json
+Get-Content infrastructure/opencanary/logs/opencanary.json -Tail 20
+```
+
+Stop only OpenCanary, preserving the shared project and all volumes.
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile opencanary stop opencanary
+docker compose -f infrastructure/compose.yaml --profile opencanary ps -a opencanary
+```
+
+For a later authorized container recreation, `docker compose -f infrastructure/compose.yaml --profile opencanary rm -f opencanary` removes the stopped service container while retaining its named volume. Keep the shared project volumes and existing ingestion secrets.
+
+### Stage 3.1 validation results – 21 December 2026
+
+| Check | Result |
+| --- | --- |
+| Baseline | Local main synchronized with origin/main at `24dea99` |
+| Image | Stable 0.9.10 index and Linux amd64 manifest verified, digest-matched pull passed |
+| Filesystem inspection | Packaged Twisted binaries, nobody/nogroup account, `/var/tmp` mode `1777`, and required HTTP templates confirmed in never-started inspection containers |
+| Application configuration | Packaged configuration validator passed on the host, only HTTP and FTP enabled |
+| JSON event format | Host-side packaged logger definitions emitted and rotated two synthetic JSON records with expected event types and fields using temporary files |
+| Compose configuration | Default and all-profile configuration validation passed. Rendered Phase 2 service, network and volume definitions match the `24dea99` baseline; default startup still selects only Cowrie. OpenCanary's rendered isolation and resource controls passed. |
+| Regression checks | Backend typecheck, all 56 tests and production build passed |
+| Runtime | OpenCanary has not been started. Live service behavior, mounted-volume permissions, egress denial, persistence and resource measurements are deferred. |
+
+The packaged `basicLogin` skin lacks `redirect.html`, which the release's root redirect attempts to read. The selected bundled `nasLogin` skin contains all required templates. The temporary filesystem inspection containers were removed without starting them. Final Docker inspection found no OpenCanary Compose container, project network or log volume. Stage 3.1 introduces no event forwarding configuration.
+
+## Stage 3.2 OpenCanary runtime verification
+
+### Test procedure
+
+The runtime verifier uses the existing Docker Desktop Linux engine, the already downloaded pinned OpenCanary 0.9.10 image and the local Python standard library. Start OpenCanary using the [Stage 3.1 startup instructions](#future-startup-and-shutdown) if it is stopped. Leave the laboratory idle with no other clients attached to `hia-cowrie-lab_opencanary_lab`. Run from the repository root in PowerShell.
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile opencanary config --quiet
+python infrastructure/opencanary/verify_runtime.py
+```
+
+[verify_runtime.py](opencanary/verify_runtime.py) runs [lab_client.py](opencanary/lab_client.py) inside temporary containers using the pinned image's existing Python interpreter. Each client attaches only to the OpenCanary network, uses UID/GID 65534, has a read-only filesystem, no capabilities, no-new-privileges, loopback upstream DNS, and limits of 64 MiB memory including swap, 0.25 CPU and 32 processes/threads. The client receives its script over stdin and has no volume or host filesystem mounts. No packages are installed. Each connection has a five-second timeout, and HTTP responses are limited to 64 KiB. The temporary containers are automatically removed, with an explicit cleanup check and fallback on failure.
+
+Each test uses a unique synthetic marker in the HTTP user agent and login credentials. It performs the following requests before and after recreation.
+
+| Request | Expected response | Event type |
+| --- | --- | --- |
+| HTTP `GET /` | 302 redirect to `/index.html` | 3003 |
+| HTTP `GET /index.html` | 200 OK | 3000 |
+| HTTP `POST /index.html` with synthetic login fields | 200 simulated login page | 3001 |
+| FTP connect and one synthetic login attempt | 220 greeting, 530 login denial | 2000 |
+
+The verifier compares the four new events in order to the actual client's IPv4 addresses and ephemeral TCP source ports, OpenCanary's destination address and the expected destination ports. It checks the node ID, HTTP paths and marker, synthetic login data, and all three timestamp fields against the UTC request window. Existing raw records are retained in order, including any rotated files.
+
+After the first set of requests it recreates only the `opencanary` service with `--force-recreate --pull never --no-deps`. The original named log volume and network remain in place. It checks that the container ID changed, waits for both listeners, then verifies every pre-recreation record byte-for-byte in its original order. It expects three new `1001` events for the FTP service, HTTP service and startup completion, with valid timestamps and empty peer addresses. The second test set verifies both protocols still produce events after recreation.
+
+Before and after recreation, the verifier checks the pinned image, runtime user, capabilities, no-new-privileges, exact mounts, internal isolated bridge, absence of host port publication, DNS and resource limits using Docker inspection. It also checks the actual PID 1 credentials, mounted configuration and kernel socket tables for exactly TCP 8080 and 2121, allowing Docker's root-owned embedded DNS listeners on loopback. The IPv4 route table has no default route, and a socket route-selection check to the reserved documentation address `192.0.2.1` must fail without transmitting application data. It samples `docker stats` and checks the service is running without an OOM kill. Finally it confirms the existing project container identities and states, named volumes and network identities remain the same apart from the recreated OpenCanary container. OpenCanary remains running.
+
+### Scope and limitations
+
+The test assumes a quiet, bounded laboratory and the pinned version's known startup messages and HTTP skin. It expects complete newline-delimited JSON records, reports invalid diagnostic lines as verification failures, and checks the active log plus three numbered backups. When all backups exist and the active log is within 64 KiB of its rotation limit, the verifier stops to avoid triggering eviction of existing records. Repeated runs add eight protocol events and three startup events each. It does not exercise sustained traffic, forced rotation, disk exhaustion, unexpected termination or external packet delivery. Resource measurements are idle snapshots following the bounded requests. Docker Desktop bridge addresses represent laboratory peers and the local route check establishes the selected isolation behavior within that namespace. FTP and HTTP test credentials are synthetic; the procedure does not transfer files or use any real accounts.
+
+### Verification results – 22 December 2026
+
+Manual testing established five initial records (three startup events, one HTTP redirect and one FTP denial), with 50.38 MiB RAM and 0.01% CPU reported. The automated verifier passed twice on the same laboratory volume.
+
+| Verification | First run | Repeat run |
+| --- | --- | --- |
+| Initial records | 5 | 16 |
+| HTTP/FTP events before recreation | 4/4 | 4/4 |
+| Pre-recreation records retained byte-for-byte | 9/9 | 20/20 |
+| Additional startup events | 3/3 | 3/3 |
+| HTTP/FTP events after recreation | 4/4 | 4/4 |
+| Final records | 16 | 27 |
+| Container IDs | `c0732650cfe5` → `2dce261930d7` | `2dce261930d7` → `21cab1b2e8e0` |
+| OpenCanary RAM before / after recreation | 58.68 / 46.68 MiB | 46.73 / 44.19 MiB |
+| OpenCanary CPU before / after recreation | 0.01% / 0.01% | 0.01% / 0.02% |
+| Temporary client peak RSS before / after recreation | 17.60 / 17.46 MiB | 17.71 / 17.29 MiB |
+
+The final 27 records contain nine `1001` startup events, five `2000` FTP login attempts, four `3000` HTTP page requests, four `3001` HTTP login attempts and five `3003` HTTP redirects. Both clients in each run generated the expected source/destination addresses (`172.20.0.2` to `172.20.0.1`), exact socket ports and timestamp fields. Both runs verified non-root privileges, no published ports, the expected internal network and listener set, no external default route and route denial, and preservation of the original named volume. The service reported one process and remained within the 256 MiB / 0.25 CPU limits with no OOM kill. All four temporary client containers were removed. Other project containers, volumes and networks retained their identities and states, and configuration validation, backend typecheck, production build and all 56 backend tests passed. No resource adjustment was necessary.
+
+## Stage 3.3 OpenCanary log collection
+
+The `opencanary-verification` profile runs the previously pinned Fluent Bit 5.2.2 image as UID/GID 65532 with supplemental group 65534. It mounts `opencanary_logs` read-only at `/opencanary-logs` and tails `opencanary.json` without a parser. Each accepted source line is emitted as a `raw_event` string to local Docker logs, retaining its original content. The collector has no network, a read-only root filesystem, dropped capabilities and no-new-privileges. Its memory and CPU limits are 128 MiB and 0.25 CPU. `fluent_bit_opencanary_verify_state` holds its own SQLite offset and filesystem buffer, independent of both Cowrie state volumes.
+
+The configuration uses 32 MB bounded output buffering, a 256 KiB maximum line buffer and `Skip_Long_Lines On`. Lines exceeding the buffer are skipped. Existing rotated archives are not backfilled by the active-file Tail path. Rotation while the collector is running follows the old file for 30 seconds and discovers the new active file. Docker's local stdout retention is limited to three 10 MiB files. The controlled verification assumes the complete active log and collector stdout history fit within these bounds. Buffer exhaustion, rotation during outages and abrupt failure need further delivery testing. Future ingestion must use a fresh independent checkpoint and an archive backfill strategy.
+
+The proposed common collection architecture uses separate Fluent Bit inputs and isolated state for Cowrie and OpenCanary. Direct OpenCanary webhook forwarding was an earlier architectural possibility. File collection allows OpenCanary to remain solely on its isolated lab network and keeps its original lines at the existing collector boundary. Stage 3.4 will address forwarding and authenticated source attribution.
+
+With OpenCanary running and its lab network idle, run from the repository root in PowerShell.
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile opencanary-verification config --quiet
+docker compose -f infrastructure/compose.yaml --profile opencanary-verification up -d --pull never --no-deps fluent-bit-opencanary
+python infrastructure/fluent-bit/verify_opencanary.py
+docker compose -f infrastructure/compose.yaml --profile opencanary-verification stop fluent-bit-opencanary
+```
+
+The verifier expects a freshly started collector whose output history and checkpoint cover the full active file. It compares all current source lines with collector output, generates four synthetic HTTP/FTP events online and four while the collector is stopped, checks the committed byte offset, and checks complete output equality after restarting the same container. Keep the verification container and its state for repeat runs. A recreated collector or expired Docker log history requires a separate fresh verification state to compare the complete active file. The client scripts use only the isolated OpenCanary network and synthetic credentials.
+
+On 22 December 2026, the collector matched 27 existing startup and protocol records and four online events. An initial verification run exposed a Windows SQLite handle cleanup issue after checking the 11,908-byte offset. The handle was closed explicitly, the temporary copy removed, and the verification rerun. The rerun matched 31 existing records, four online events and four offline events after a clean restart. The persisted checkpoint was 13,540 bytes and the final comparison matched 39/39 records in order with no extra records. Collector memory was 4.727 MiB and CPU 0.04%; OpenCanary used 44.35 MiB and 0.01% CPU.
+
+The existing disposable Linux-volume fixture passed whitespace, field order, Unicode, timestamp and rotation checks, including one late write to the rotated file. A 300,016-byte line was skipped and the subsequent record was collected. The fixture uses the Cowrie Tail configuration, which was compared to the OpenCanary configuration and found identical apart from the tag and input path. Temporary fixture resources were removed. This demonstrates the shared Tail settings rather than an actual OpenCanary rotation.
+
+## Stage 3.4 Dual-honeypot ingestion
+
+The `dual-ingestion` profile adds a second HTTPS collector for OpenCanary. It uses the pinned Fluent Bit image, a read-only `opencanary_logs` mount, UID/GID 65532, supplementary groups 65534 and 999, dropped capabilities, no-new-privileges, a read-only root filesystem, 128 MiB memory including swap and 0.25 CPU. Its only network is the internal `ingestion_lab` bridge. Cowrie and OpenCanary remain on their own internal honeypot bridges. Each collector mounts its own source log and generated output credential read-only. Both use the public laboratory CA and verify the server certificate and hostname. No host ports are published.
+
+The separate `fluent_bit_opencanary_ingest_state` volume holds the OpenCanary HTTPS collector's checkpoint and buffer. It is independent of the Cowrie ingestion and both verification state volumes. The optional [dual Compose override](compose.dual.yaml) changes the backend's source-registry bind to the generated dual registry. The base Compose file retains the Cowrie-only configuration. Neither collector trusts identity fields in the event payload. Authentication associates `cowrie-lab` with `cowrie` and `opencanary-lab` with `opencanary`.
+
+Prepare the existing Cowrie credentials once if absent, then extend them. The second generator preserves the original Cowrie credentials and TLS files. It creates a distinct OpenCanary output file and a separate registry under the ignored `ingestion/secrets` directory. Its rerun verifies that those files agree. Keep those files private.
+
+```powershell
+# Run only if the existing secret directory is empty.
+python infrastructure/ingestion/generate_secrets.py
+python infrastructure/ingestion/generate_opencanary_credentials.py
+docker compose -f infrastructure/compose.yaml --profile opencanary-verification stop fluent-bit-opencanary
+docker compose -f infrastructure/compose.yaml --profile verification stop fluent-bit
+docker compose -f infrastructure/compose.yaml --profile opencanary up -d --pull never cowrie opencanary
+docker compose -f infrastructure/compose.yaml -f infrastructure/compose.dual.yaml --profile ingestion --profile dual-ingestion config --quiet
+docker compose -f infrastructure/compose.yaml -f infrastructure/compose.dual.yaml --profile ingestion --profile dual-ingestion up -d --pull never --no-build --no-deps backend-ingestion fluent-bit-ingestion fluent-bit-opencanary-ingestion
+```
+
+The laboratory backend image must already have been built using the Stage 2.5 instructions. Switching the backend between the base and dual registry overrides recreates it and clears its process-local sink. Do not delete the named volumes. Stop the collectors before the backend and honeypots.
+
+```powershell
+docker compose -f infrastructure/compose.yaml -f infrastructure/compose.dual.yaml --profile ingestion --profile dual-ingestion stop fluent-bit-ingestion fluent-bit-opencanary-ingestion
+docker compose -f infrastructure/compose.yaml -f infrastructure/compose.dual.yaml --profile ingestion --profile dual-ingestion stop backend-ingestion
+docker compose -f infrastructure/compose.yaml --profile opencanary stop cowrie opencanary
+```
+
+### Controlled verification – 22 December 2026
+
+The OpenCanary collector's fresh ingestion checkpoint replayed 39/39 active records with exact fingerprints and trusted OpenCanary attribution. The earlier Cowrie ingestion checkpoint had already advanced while its process-local backend receipts were lost. A temporary collector with a separate anonymous state volume replayed 26/26 existing Cowrie records without modifying that checkpoint, and was removed afterward. Cowrie's first new request caused its normal daily rotation. Its 26 earlier records remained in the dated archive and the collector discovered the new active file.
+
+With both collectors running, controlled requests verified two new Cowrie and four new OpenCanary event fingerprints. Stopping each collector in turn confirmed the other source continued delivering events, and the stopped collector recovered its offline records on restart. Pausing the backend caused the OpenCanary collector to report a retry, followed by successful delivery of four exact records after unpausing. The controlled comparison found 34 Cowrie and 55 OpenCanary receipts with expected trusted attribution and timestamps. A further synthetic payload containing spoofed Cowrie identity fields was accepted using OpenCanary credentials and appeared with the OpenCanary identity and its original fingerprint. An incorrect OpenCanary token returned 401.
+
+Trusted HTTPS succeeded. Untrusted CA and incorrect hostname were rejected by the HTTPS client and disposable Fluent Bit probes. The backend report rejected a non-loopback request. Network inspection confirmed the backend and two ingestion collectors on the ingestion network, and the honeypots on their distinct networks, with no published ports. The temporary probes and replay collector were removed. Backend typecheck, build and 56 tests passed. The collectors and backend were observed at 4.832 MiB / 0.03% CPU for Cowrie Fluent Bit, 5.383 MiB / 0.04% for OpenCanary Fluent Bit, and 68.68 MiB / 0.00% for the backend. Cowrie used 50.13 MiB / 0.00% and OpenCanary 44.24 MiB / 0.01%. Measurements are idle snapshots.
+
+The original synthetic certificate passed the configured Node and Fluent Bit checks but Python 3.13 strict validation rejected it because it lacked an Authority Key Identifier. The subsequent corrected TLS chain and verification procedure are documented below.
+
+The laboratory sink retains at most 256 events and 8 MiB in process memory. Restarting the backend loses its receipts while collector offsets remain advanced. Controlled replay requires separate disposable state and careful accounting to avoid duplicate receipts. The collectors skip oversized source lines and do not backfill archived logs automatically. Queues are bounded and retry exhaustion, partial batch failure, outages and rotation may cause loss or duplicates. These tests do not establish durable or exactly-once delivery. Direct OpenCanary webhook forwarding remains an earlier alternative; the shared Fluent Bit approach keeps honeypots off the ingestion network and preserves raw source lines.
+
+### Strict TLS certificate correction
+
+The corrected CA and server certificate have Subject Key Identifier and Authority Key Identifier extensions. The CA has critical CA basic constraints and certificate-signing and CRL-signing key usage. The server has critical non-CA basic constraints and digital-signature and key-encipherment usage, server-auth extended key usage, and DNS SAN `backend-ingestion`. The generator creates a new CA because the original CA private key was discarded. The new private key remains in the ignored TLS directory and the CA private key is discarded.
+
+For an existing installation with the earlier TLS files, generate the replacement chain once without changing source credentials. The command creates `secrets/tls-v2` and refuses to overwrite an existing replacement directory. Stop the two collectors before recreating the backend, then recreate both collectors so their CA file mounts are updated. Existing source registry files, tokens, event logs and named state volumes remain in place. Backend recreation clears the process-local laboratory receipts. Offsets persist, so historical replay requires separate disposable state as described above.
+
+```powershell
+python infrastructure/ingestion/generate_secrets.py --tls-only
+docker compose -f infrastructure/compose.yaml -f infrastructure/compose.dual.yaml --profile ingestion --profile dual-ingestion stop fluent-bit-ingestion fluent-bit-opencanary-ingestion
+docker compose -f infrastructure/compose.yaml -f infrastructure/compose.dual.yaml --profile ingestion --profile dual-ingestion up -d --pull never --no-build --no-deps backend-ingestion
+docker compose -f infrastructure/compose.yaml -f infrastructure/compose.dual.yaml --profile ingestion --profile dual-ingestion up -d --pull never --no-build --no-deps fluent-bit-ingestion fluent-bit-opencanary-ingestion
+python infrastructure/ingestion/verify_python_tls.py
+```
+
+The Python verifier uses the existing Cowrie image as a temporary non-root client attached only to the ingestion network. It explicitly enables strict X.509 checks, verifies the trusted health endpoint, and confirms that an untrusted CA and incorrect hostname are rejected. It does not attach either honeypot to the backend network. The old TLS files remain in the ignored secrets directory for controlled recovery. The `--tls-only` option is a one-time migration to `tls-v2`, and certificate renewal requires a separate coordinated rotation procedure.
+
+On 22 December 2026, offline inspection confirmed the certificate signatures, server private-key match and all listed extensions. Python 3.13.5 strict verification passed the trusted HTTPS request and rejected both negative cases. Node.js and disposable Fluent Bit probes also rejected an untrusted CA and hostname mismatch. With the corrected chain, both real collectors delivered two new Cowrie and four new OpenCanary records with exact fingerprints and authenticated attribution. The four credential and registry files matched their pre-rotation fingerprints, and all named volumes remained present. Backend typecheck, build and all 56 tests passed. The old backend report could not be read with the new CA immediately before recreation, so its final receipt count was not independently captured at rotation time.

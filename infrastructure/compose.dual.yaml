@@ -1,0 +1,8 @@
+services:
+  backend-ingestion:
+    volumes:
+      - type: bind
+        source: ./ingestion/secrets/sources-dual.json
+        target: /run/ingestion/sources.json
+        read_only: true
+        bind: {create_host_path: false}

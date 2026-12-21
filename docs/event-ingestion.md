@@ -175,6 +175,8 @@ The client will send JSON arrays without compression and verify the server certi
 
 Stage 2.5 implements this transport in the `ingestion` Compose profile. The server additionally accepts `TLS_CERT_FILE`, `TLS_KEY_FILE` and `INGESTION_SOURCES_FILE` (the latter instead of the inline registry), with a complete certificate/key pair required for a non-loopback laboratory listener. The optional `INGESTION_LAB_REPORT=enabled` setting requires the laboratory sink and TLS. `GET /api/v1/laboratory/report` is reachable only over TLS from the backend's own loopback address and exposes a count, SHA-256 fingerprints of the accepted original UTF-8 event strings, trusted source IDs/types and receipt timestamps. It returns 404 to other clients. The ordinary HTTP development listener, including its loopback-only laboratory sink, remains supported. See the [actual configuration and verification results](../infrastructure/README.md#stage-25-end-to-end-cowrie-to-backend-integration).
 
+Stage 3.4 uses the same endpoint and unchanged request format for OpenCanary. A distinct `opencanary-lab` credential maps to source type `opencanary`. The authenticated registry, rather than identity fields in the submitted payload, determines attribution. Separate OpenCanary ingestion and verification offsets prevent verification activity from advancing ingestion. See the [dual-honeypot guide](../infrastructure/README.md#stage-34-dual-honeypot-ingestion) for the laboratory setup and replay limitations.
+
 ## Automated verification
 
 Run from `backend/` in PowerShell. HTTP tests start temporary servers bound to `127.0.0.1` and use synthetic fixtures and the laboratory sink. Docker services are independent of these tests.

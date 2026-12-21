@@ -45,6 +45,72 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  opencanary:
+    profiles: [opencanary]
+    image: thinkst/opencanary:0.9.10@sha256:4e51338e3b6e349652b0604be656d9b8fc1cde2cd40409b2e956f1da3eb673a1
+    hostname: opencanary-lab
+    # The packaged launcher invokes sudo for non-root callers. Run its
+    # underlying Twisted application directly in the foreground.
+    entrypoint: ["/opencanary/.venv/bin/twistd"]
+    command: ["--nodaemon", "--no_save", "--pidfile=", "--python=/opencanary/.venv/bin/opencanary.tac"]
+    user: "65534:65534" # Debian nobody:nogroup.
+    environment:
+      TZ: UTC
+      PYTHONDONTWRITEBYTECODE: "1"
+    networks: [opencanary_lab]
+    dns: [127.0.0.1]
+    restart: "no"
+    privileged: false
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.25
+    pids_limit: 64
+    tmpfs: ["/tmp:size=8m,mode=1777,noexec,nosuid,nodev"]
+    volumes:
+      # The image's /var/tmp has mode 1777, allowing non-root log creation.
+      - opencanary_logs:/var/tmp
+      - type: bind
+        source: ./opencanary/opencanary.conf
+        target: /etc/opencanaryd/opencanary.conf
+        read_only: true
+        bind: {create_host_path: false}
+    logging:
+      driver: local
+      options: {max-size: "10m", max-file: "3"}
+
+  fluent-bit-opencanary:
+    profiles: [opencanary-verification]
+    image: fluent/fluent-bit:5.2.2@sha256:eea52a2acac36efb36a1c19b14adce3b739ac2fe75aaa1a2cb6947a314db4caa
+    command: ["-c", "/fluent-bit/etc/opencanary-verification.conf"]
+    user: "65532:65532"
+    group_add: ["65534"]
+    network_mode: none
+    restart: "no"
+    privileged: false
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
+    stop_grace_period: 15s
+    tmpfs: ["/tmp:size=8m,mode=1777,noexec,nosuid,nodev"]
+    volumes:
+      - opencanary_logs:/opencanary-logs:ro
+      - fluent_bit_opencanary_verify_state:/home/nonroot
+      - type: bind
+        source: ./fluent-bit/opencanary-verification.conf
+        target: /fluent-bit/etc/opencanary-verification.conf
+        read_only: true
+        bind: {create_host_path: false}
+    logging:
+      driver: local
+      options: {max-size: "10m", max-file: "3"}
+
   fluent-bit:
     profiles:
       - verification
@@ -120,12 +186,12 @@ services:
         read_only: true
         bind: {create_host_path: false}
       - type: bind
-        source: ./ingestion/secrets/server.pem
+        source: ./ingestion/secrets/tls-v2/server.pem
         target: /run/ingestion/server.pem
         read_only: true
         bind: {create_host_path: false}
       - type: bind
-        source: ./ingestion/secrets/server-key.pem
+        source: ./ingestion/secrets/tls-v2/server-key.pem
         target: /run/ingestion/server-key.pem
         read_only: true
         bind: {create_host_path: false}
@@ -166,7 +232,48 @@ services:
         read_only: true
         bind: {create_host_path: false}
       - type: bind
-        source: ./ingestion/secrets/ca.pem
+        source: ./ingestion/secrets/tls-v2/ca.pem
+        target: /run/ingestion/ca.pem
+        read_only: true
+        bind: {create_host_path: false}
+    logging:
+      driver: local
+      options: {max-size: "10m", max-file: "3"}
+
+  fluent-bit-opencanary-ingestion:
+    profiles: [dual-ingestion]
+    image: fluent/fluent-bit:5.2.2@sha256:eea52a2acac36efb36a1c19b14adce3b739ac2fe75aaa1a2cb6947a314db4caa
+    command: ["-c", "/fluent-bit/etc/opencanary-ingestion.conf"]
+    user: "65532:65532"
+    group_add: ["65534", "999"]
+    networks: [ingestion_lab]
+    dns: [127.0.0.1]
+    restart: "no"
+    read_only: true
+    privileged: false
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
+    stop_grace_period: 15s
+    tmpfs: ["/tmp:size=8m,mode=1777,noexec,nosuid,nodev"]
+    volumes:
+      - opencanary_logs:/opencanary-logs:ro
+      - fluent_bit_opencanary_ingest_state:/home/nonroot
+      - type: bind
+        source: ./fluent-bit/opencanary-ingestion.conf
+        target: /fluent-bit/etc/opencanary-ingestion.conf
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./ingestion/secrets/opencanary-http-output.conf
+        target: /run/ingestion/http-output.conf
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./ingestion/secrets/tls-v2/ca.pem
         target: /run/ingestion/ca.pem
         read_only: true
         bind: {create_host_path: false}
@@ -175,6 +282,13 @@ services:
       options: {max-size: "10m", max-file: "3"}
 
 networks:
+  opencanary_lab:
+    driver: bridge
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.enable_ip_masquerade: "false"
   cowrie_lab:
     driver: bridge
     internal: true
@@ -191,6 +305,9 @@ networks:
       com.docker.network.bridge.enable_ip_masquerade: "false"
 
 volumes:
+  opencanary_logs:
+  fluent_bit_opencanary_verify_state:
+  fluent_bit_opencanary_ingest_state:
   cowrie_etc:
   cowrie_state:
   cowrie_logs:

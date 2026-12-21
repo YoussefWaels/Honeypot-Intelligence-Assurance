@@ -23,6 +23,7 @@ The application factory (`backend/src/app.ts`) constructs Express independently 
 | Web application (future) | React and Vite |
 | Local service orchestration | Docker Compose |
 | SSH honeypot (Phase 2, Stage 2.1) | Cowrie simulated shell |
+| HTTP and FTP honeypot (Phase 3, Stage 3.1) | OpenCanary simulated services |
 | Log collection (Phase 2, Stage 2.3) | Fluent Bit Tail input |
 | Event ingestion (Phase 2, Stage 2.4) | Express route, Zod validation and asynchronous sink interface |
 | Automated testing | Vitest and Supertest |
@@ -55,6 +56,16 @@ The `ingestion` Compose profile runs the backend on HTTPS port 8443 using a veri
 
 Only the backend receives its server certificate, private key and source digest registry. Only the collector receives the public CA and its generated HTTP output credential configuration. The laboratory sink retains accepted events in process memory and provides an explicitly enabled HTTPS fingerprint report restricted to the backend container's loopback interface. Future durable sinks will implement the existing asynchronous ingestion sink interface; checkpoint advancement and a successful HTTP response in this stage establish only laboratory acceptance. See the [event ingestion API contract](event-ingestion.md) and [end-to-end laboratory guide](../infrastructure/README.md#stage-25-end-to-end-cowrie-to-backend-integration).
 
-## OpenCanary integration decision
+## OpenCanary laboratory (Phase 3, Stage 3.1)
 
-OpenCanary is a planned honeypot integration. The team still needs to confirm its event forwarding method, including the transport and event format. That decision will inform the design of the ingestion boundary and worker processing in a later phase.
+The opt-in `opencanary` profile prepares OpenCanary on its own internal IPv4 bridge, `opencanary_lab`, with isolated gateway mode, masquerading disabled and no published ports. Its only services are simulated HTTP (TCP 8080) and FTP (TCP 2121). The process runs as an unprivileged user with a read-only root filesystem, all capabilities dropped and no-new-privileges. The `opencanary_logs` volume retains newline-delimited JSON events independently of Cowrie's logs and state. See the [infrastructure guide](../infrastructure/README.md#stage-31-opencanary-honeypot-configuration) for the configuration and offline validation.
+
+Stage 3.1 prepared the honeypot before startup. Stage 3.2 verifies HTTP redirect, page and login events and FTP login denial using temporary clients on the isolated bridge. It verifies actual runtime privileges, listener and routing restrictions, exact ordered JSON record retention across container recreation and the additional startup events, with resource measurements. The verifier reuses the pinned image and leaves the existing project volumes and Phase 2 services intact. See the [runtime verification procedure](../infrastructure/README.md#stage-32-opencanary-runtime-verification). The event forwarding method, transport and event format at the ingestion boundary remain future integration decisions.
+
+## OpenCanary collection (Phase 3, Stage 3.3)
+
+The shared collection approach uses Fluent Bit Tail for both Cowrie and OpenCanary, with distinct source volumes and checkpoints. OpenCanary's verification collector has no network and emits unparsed source lines as `raw_event` to local stdout. An earlier architectural possibility was direct OpenCanary webhook forwarding. That would require a network path from the honeypot and a different delivery boundary. The file-based approach preserves the isolated honeypot network and uses the existing collector boundary. HTTPS delivery and source-specific ingestion state remain for Stage 3.4. See the [collection verification guide](../infrastructure/README.md#stage-33-opencanary-log-collection).
+
+## Dual-honeypot ingestion (Phase 3, Stage 3.4)
+
+The opt-in dual Compose override supplies a source registry containing distinct Cowrie and OpenCanary identities. Each ingestion collector mounts only its own honeypot log volume and HTTP credential, plus the public CA. Both communicate with the backend on `ingestion_lab`, while each honeypot remains on its separate internal network. The OpenCanary ingestion collector has a separate checkpoint and buffer volume from the other three collector states. Both send unparsed `raw_event` strings using HTTPS with CA and hostname verification. The backend authenticates the collector and supplies trusted source identity and receipt time. The laboratory sink remains bounded and process-local. See the [dual-honeypot guide](../infrastructure/README.md#stage-34-dual-honeypot-ingestion).
