@@ -151,3 +151,7 @@ python infrastructure/opencanary/verify_runtime.py
 ```
 
 The verifier reuses the pinned OpenCanary image and Python standard library to generate four synthetic HTTP/FTP events both before and after recreating only OpenCanary. It checks the exact retained JSON log bytes, three additional startup events, runtime isolation, listener addresses and resource usage. The existing named volumes are retained and both temporary clients are removed. OpenCanary remains running at the end. See the [runtime verification procedure and results](infrastructure/README.md#stage-32-opencanary-runtime-verification).
+
+## Phase 3, Stage 3.3 – OpenCanary log collection
+
+The opt-in `opencanary-verification` profile runs a network-disabled Fluent Bit collector with a read-only OpenCanary log mount and separate persistent state. It writes original lines in `raw_event` to local Docker logs. See the [collection guide](infrastructure/README.md#stage-33-opencanary-log-collection) for startup, verification and retention limits.

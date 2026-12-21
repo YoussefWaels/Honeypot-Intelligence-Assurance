@@ -578,3 +578,26 @@ Manual testing established five initial records (three startup events, one HTTP 
 | Temporary client peak RSS before / after recreation | 17.60 / 17.46 MiB | 17.71 / 17.29 MiB |
 
 The final 27 records contain nine `1001` startup events, five `2000` FTP login attempts, four `3000` HTTP page requests, four `3001` HTTP login attempts and five `3003` HTTP redirects. Both clients in each run generated the expected source/destination addresses (`172.20.0.2` to `172.20.0.1`), exact socket ports and timestamp fields. Both runs verified non-root privileges, no published ports, the expected internal network and listener set, no external default route and route denial, and preservation of the original named volume. The service reported one process and remained within the 256 MiB / 0.25 CPU limits with no OOM kill. All four temporary client containers were removed. Other project containers, volumes and networks retained their identities and states, and configuration validation, backend typecheck, production build and all 56 backend tests passed. No resource adjustment was necessary.
+
+## Stage 3.3 OpenCanary log collection
+
+The `opencanary-verification` profile runs the previously pinned Fluent Bit 5.2.2 image as UID/GID 65532 with supplemental group 65534. It mounts `opencanary_logs` read-only at `/opencanary-logs` and tails `opencanary.json` without a parser. Each accepted source line is emitted as a `raw_event` string to local Docker logs, retaining its original content. The collector has no network, a read-only root filesystem, dropped capabilities and no-new-privileges. Its memory and CPU limits are 128 MiB and 0.25 CPU. `fluent_bit_opencanary_verify_state` holds its own SQLite offset and filesystem buffer, independent of both Cowrie state volumes.
+
+The configuration uses 32 MB bounded output buffering, a 256 KiB maximum line buffer and `Skip_Long_Lines On`. Lines exceeding the buffer are skipped. Existing rotated archives are not backfilled by the active-file Tail path. Rotation while the collector is running follows the old file for 30 seconds and discovers the new active file. Docker's local stdout retention is limited to three 10 MiB files. The controlled verification assumes the complete active log and collector stdout history fit within these bounds. Buffer exhaustion, rotation during outages and abrupt failure need further delivery testing. Future ingestion must use a fresh independent checkpoint and an archive backfill strategy.
+
+The proposed common collection architecture uses separate Fluent Bit inputs and isolated state for Cowrie and OpenCanary. Direct OpenCanary webhook forwarding was an earlier architectural possibility. File collection allows OpenCanary to remain solely on its isolated lab network and keeps its original lines at the existing collector boundary. Stage 3.4 will address forwarding and authenticated source attribution.
+
+With OpenCanary running and its lab network idle, run from the repository root in PowerShell.
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile opencanary-verification config --quiet
+docker compose -f infrastructure/compose.yaml --profile opencanary-verification up -d --pull never --no-deps fluent-bit-opencanary
+python infrastructure/fluent-bit/verify_opencanary.py
+docker compose -f infrastructure/compose.yaml --profile opencanary-verification stop fluent-bit-opencanary
+```
+
+The verifier expects a freshly started collector whose output history and checkpoint cover the full active file. It compares all current source lines with collector output, generates four synthetic HTTP/FTP events online and four while the collector is stopped, checks the committed byte offset, and checks complete output equality after restarting the same container. Keep the verification container and its state for repeat runs. A recreated collector or expired Docker log history requires a separate fresh verification state to compare the complete active file. The client scripts use only the isolated OpenCanary network and synthetic credentials.
+
+On 22 December 2026, the collector matched 27 existing startup and protocol records and four online events. An initial verification run exposed a Windows SQLite handle cleanup issue after checking the 11,908-byte offset. The handle was closed explicitly, the temporary copy removed, and the verification rerun. The rerun matched 31 existing records, four online events and four offline events after a clean restart. The persisted checkpoint was 13,540 bytes and the final comparison matched 39/39 records in order with no extra records. Collector memory was 4.727 MiB and CPU 0.04%; OpenCanary used 44.35 MiB and 0.01% CPU.
+
+The existing disposable Linux-volume fixture passed whitespace, field order, Unicode, timestamp and rotation checks, including one late write to the rotated file. A 300,016-byte line was skipped and the subsequent record was collected. The fixture uses the Cowrie Tail configuration, which was compared to the OpenCanary configuration and found identical apart from the tag and input path. Temporary fixture resources were removed. This demonstrates the shared Tail settings rather than an actual OpenCanary rotation.
