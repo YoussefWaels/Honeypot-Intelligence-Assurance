@@ -1,6 +1,6 @@
 # Honeypot Intelligence & Assurance Workbench
 
-A university cybersecurity project for honeypot integration, attack intelligence and security assurance. Phase 1 establishes the project foundation. Phase 2 configures and verifies an isolated Cowrie laboratory, Fluent Bit raw-event collection and authenticated HTTPS ingestion. Phase 3 begins with isolated OpenCanary configuration in Stage 3.1.
+A university cybersecurity project for honeypot integration, attack intelligence and security assurance. Phase 1 establishes the project foundation. Phase 2 configures and verifies an isolated Cowrie laboratory, Fluent Bit raw-event collection and authenticated HTTPS ingestion. Phase 3 configures the isolated OpenCanary laboratory in Stage 3.1 and verifies its runtime behavior in Stage 3.2.
 
 ## Project structure
 
@@ -20,7 +20,7 @@ A university cybersecurity project for honeypot integration, attack intelligence
 ├── infrastructure/        # Local honeypot laboratory
 │   ├── compose.yaml       # Pinned images, network and volumes
 │   ├── cowrie/            # Lab configuration and synthetic user database
-│   ├── opencanary/        # HTTP and FTP lab configuration
+│   ├── opencanary/        # HTTP and FTP lab configuration and runtime verifier
 │   ├── fluent-bit/        # Raw-event collection and verification
 │   └── README.md          # Deployment and validation procedures
 └── docs/
@@ -140,4 +140,14 @@ docker compose -f infrastructure/compose.yaml --profile opencanary config --quie
 docker compose -f infrastructure/compose.yaml --profile opencanary pull opencanary
 ```
 
-Stage 3.1 ends before startup. See the [OpenCanary infrastructure guide](infrastructure/README.md#stage-31-opencanary-honeypot-configuration) for configuration, pre-start validation, future startup and shutdown, log retention and Docker Desktop limitations. Runtime verification and event forwarding are deferred to later stages.
+Stage 3.1 covered configuration before startup. See the [OpenCanary infrastructure guide](infrastructure/README.md#stage-31-opencanary-honeypot-configuration) for configuration, startup and shutdown, log retention and Docker Desktop limitations.
+
+## Phase 3, Stage 3.2 – OpenCanary runtime verification
+
+With OpenCanary running and no other clients active on its laboratory network, run the repeatable verification from the repository root.
+
+```powershell
+python infrastructure/opencanary/verify_runtime.py
+```
+
+The verifier reuses the pinned OpenCanary image and Python standard library to generate four synthetic HTTP/FTP events both before and after recreating only OpenCanary. It checks the exact retained JSON log bytes, three additional startup events, runtime isolation, listener addresses and resource usage. The existing named volumes are retained and both temporary clients are removed. OpenCanary remains running at the end. See the [runtime verification procedure and results](infrastructure/README.md#stage-32-opencanary-runtime-verification).

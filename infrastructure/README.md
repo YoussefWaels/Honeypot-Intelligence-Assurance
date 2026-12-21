@@ -2,7 +2,7 @@
 
 This configuration prepares one Cowrie SSH honeypot on Docker Desktop for local laboratory use. The honeypot uses the simulated Linux shell and filesystem, with JSON audit events retained in Docker volumes. Run the PowerShell commands below from the repository root. Stage 2.1 covers configuration and pre-start validation. [Stage 2.2](#stage-22-runtime-and-event-verification) covers the repeatable SSH authentication and log persistence test. [Stage 2.3](#stage-23-fluent-bit-log-collection) adds isolated Fluent Bit log collection and local verification of exact raw event lines.
 
-[Stage 2.5](#stage-25-end-to-end-cowrie-to-backend-integration) describes the verified Cowrie HTTPS pipeline. [Stage 3.1](#stage-31-opencanary-honeypot-configuration) describes the opt-in OpenCanary configuration and its pre-start review.
+[Stage 2.5](#stage-25-end-to-end-cowrie-to-backend-integration) describes the verified Cowrie HTTPS pipeline. [Stage 3.1](#stage-31-opencanary-honeypot-configuration) describes the opt-in OpenCanary configuration and its pre-start review. [Stage 3.2](#stage-32-opencanary-runtime-verification) covers its repeatable HTTP/FTP runtime and persistence verification.
 
 ## Configuration and image
 
@@ -527,3 +527,54 @@ For a later authorized container recreation, `docker compose -f infrastructure/c
 | Runtime | OpenCanary has not been started. Live service behavior, mounted-volume permissions, egress denial, persistence and resource measurements are deferred. |
 
 The packaged `basicLogin` skin lacks `redirect.html`, which the release's root redirect attempts to read. The selected bundled `nasLogin` skin contains all required templates. The temporary filesystem inspection containers were removed without starting them. Final Docker inspection found no OpenCanary Compose container, project network or log volume. Stage 3.1 introduces no event forwarding configuration.
+
+## Stage 3.2 OpenCanary runtime verification
+
+### Test procedure
+
+The runtime verifier uses the existing Docker Desktop Linux engine, the already downloaded pinned OpenCanary 0.9.10 image and the local Python standard library. Start OpenCanary using the [Stage 3.1 startup instructions](#future-startup-and-shutdown) if it is stopped. Leave the laboratory idle with no other clients attached to `hia-cowrie-lab_opencanary_lab`. Run from the repository root in PowerShell.
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile opencanary config --quiet
+python infrastructure/opencanary/verify_runtime.py
+```
+
+[verify_runtime.py](opencanary/verify_runtime.py) runs [lab_client.py](opencanary/lab_client.py) inside temporary containers using the pinned image's existing Python interpreter. Each client attaches only to the OpenCanary network, uses UID/GID 65534, has a read-only filesystem, no capabilities, no-new-privileges, loopback upstream DNS, and limits of 64 MiB memory including swap, 0.25 CPU and 32 processes/threads. The client receives its script over stdin and has no volume or host filesystem mounts. No packages are installed. Each connection has a five-second timeout, and HTTP responses are limited to 64 KiB. The temporary containers are automatically removed, with an explicit cleanup check and fallback on failure.
+
+Each test uses a unique synthetic marker in the HTTP user agent and login credentials. It performs the following requests before and after recreation.
+
+| Request | Expected response | Event type |
+| --- | --- | --- |
+| HTTP `GET /` | 302 redirect to `/index.html` | 3003 |
+| HTTP `GET /index.html` | 200 OK | 3000 |
+| HTTP `POST /index.html` with synthetic login fields | 200 simulated login page | 3001 |
+| FTP connect and one synthetic login attempt | 220 greeting, 530 login denial | 2000 |
+
+The verifier compares the four new events in order to the actual client's IPv4 addresses and ephemeral TCP source ports, OpenCanary's destination address and the expected destination ports. It checks the node ID, HTTP paths and marker, synthetic login data, and all three timestamp fields against the UTC request window. Existing raw records are retained in order, including any rotated files.
+
+After the first set of requests it recreates only the `opencanary` service with `--force-recreate --pull never --no-deps`. The original named log volume and network remain in place. It checks that the container ID changed, waits for both listeners, then verifies every pre-recreation record byte-for-byte in its original order. It expects three new `1001` events for the FTP service, HTTP service and startup completion, with valid timestamps and empty peer addresses. The second test set verifies both protocols still produce events after recreation.
+
+Before and after recreation, the verifier checks the pinned image, runtime user, capabilities, no-new-privileges, exact mounts, internal isolated bridge, absence of host port publication, DNS and resource limits using Docker inspection. It also checks the actual PID 1 credentials, mounted configuration and kernel socket tables for exactly TCP 8080 and 2121, allowing Docker's root-owned embedded DNS listeners on loopback. The IPv4 route table has no default route, and a socket route-selection check to the reserved documentation address `192.0.2.1` must fail without transmitting application data. It samples `docker stats` and checks the service is running without an OOM kill. Finally it confirms the existing project container identities and states, named volumes and network identities remain the same apart from the recreated OpenCanary container. OpenCanary remains running.
+
+### Scope and limitations
+
+The test assumes a quiet, bounded laboratory and the pinned version's known startup messages and HTTP skin. It expects complete newline-delimited JSON records, reports invalid diagnostic lines as verification failures, and checks the active log plus three numbered backups. When all backups exist and the active log is within 64 KiB of its rotation limit, the verifier stops to avoid triggering eviction of existing records. Repeated runs add eight protocol events and three startup events each. It does not exercise sustained traffic, forced rotation, disk exhaustion, unexpected termination or external packet delivery. Resource measurements are idle snapshots following the bounded requests. Docker Desktop bridge addresses represent laboratory peers and the local route check establishes the selected isolation behavior within that namespace. FTP and HTTP test credentials are synthetic; the procedure does not transfer files or use any real accounts.
+
+### Verification results – 22 December 2026
+
+Manual testing established five initial records (three startup events, one HTTP redirect and one FTP denial), with 50.38 MiB RAM and 0.01% CPU reported. The automated verifier passed twice on the same laboratory volume.
+
+| Verification | First run | Repeat run |
+| --- | --- | --- |
+| Initial records | 5 | 16 |
+| HTTP/FTP events before recreation | 4/4 | 4/4 |
+| Pre-recreation records retained byte-for-byte | 9/9 | 20/20 |
+| Additional startup events | 3/3 | 3/3 |
+| HTTP/FTP events after recreation | 4/4 | 4/4 |
+| Final records | 16 | 27 |
+| Container IDs | `c0732650cfe5` → `2dce261930d7` | `2dce261930d7` → `21cab1b2e8e0` |
+| OpenCanary RAM before / after recreation | 58.68 / 46.68 MiB | 46.73 / 44.19 MiB |
+| OpenCanary CPU before / after recreation | 0.01% / 0.01% | 0.01% / 0.02% |
+| Temporary client peak RSS before / after recreation | 17.60 / 17.46 MiB | 17.71 / 17.29 MiB |
+
+The final 27 records contain nine `1001` startup events, five `2000` FTP login attempts, four `3000` HTTP page requests, four `3001` HTTP login attempts and five `3003` HTTP redirects. Both clients in each run generated the expected source/destination addresses (`172.20.0.2` to `172.20.0.1`), exact socket ports and timestamp fields. Both runs verified non-root privileges, no published ports, the expected internal network and listener set, no external default route and route denial, and preservation of the original named volume. The service reported one process and remained within the 256 MiB / 0.25 CPU limits with no OOM kill. All four temporary client containers were removed. Other project containers, volumes and networks retained their identities and states, and configuration validation, backend typecheck, production build and all 56 backend tests passed. No resource adjustment was necessary.
