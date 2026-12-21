@@ -186,12 +186,12 @@ services:
         read_only: true
         bind: {create_host_path: false}
       - type: bind
-        source: ./ingestion/secrets/server.pem
+        source: ./ingestion/secrets/tls-v2/server.pem
         target: /run/ingestion/server.pem
         read_only: true
         bind: {create_host_path: false}
       - type: bind
-        source: ./ingestion/secrets/server-key.pem
+        source: ./ingestion/secrets/tls-v2/server-key.pem
         target: /run/ingestion/server-key.pem
         read_only: true
         bind: {create_host_path: false}
@@ -232,7 +232,7 @@ services:
         read_only: true
         bind: {create_host_path: false}
       - type: bind
-        source: ./ingestion/secrets/ca.pem
+        source: ./ingestion/secrets/tls-v2/ca.pem
         target: /run/ingestion/ca.pem
         read_only: true
         bind: {create_host_path: false}
@@ -273,7 +273,7 @@ services:
         read_only: true
         bind: {create_host_path: false}
       - type: bind
-        source: ./ingestion/secrets/ca.pem
+        source: ./ingestion/secrets/tls-v2/ca.pem
         target: /run/ingestion/ca.pem
         read_only: true
         bind: {create_host_path: false}
