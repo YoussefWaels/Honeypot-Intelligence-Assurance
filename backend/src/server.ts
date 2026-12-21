@@ -1,6 +1,11 @@
 import { createApp } from './app.js';
 import { validateEnvironment } from './config/env.js';
 import { createLogger } from './logger.js';
+import { LaboratoryIngestionSink } from './modules/ingestion/sink.js';
+import { ingestionSourcesSchema } from './modules/ingestion/sources.js';
+import { readFileSync } from 'node:fs';
+import { createServer as createHttpsServer } from 'node:https';
+import { createServer as createHttpServer } from 'node:http';
 
 function startServer(): void {
   const result = validateEnvironment(process.env);
@@ -14,16 +19,31 @@ function startServer(): void {
     return;
   }
 
-  const { HOST, PORT, LOG_LEVEL } = result.data;
+  const { HOST, PORT, LOG_LEVEL, INGESTION_SINK, INGESTION_SOURCES, INGESTION_SOURCES_FILE,
+    TLS_CERT_FILE, TLS_KEY_FILE, INGESTION_LAB_REPORT } = result.data;
   const logger = createLogger(LOG_LEVEL);
-  const server = createApp().listen(PORT, HOST, () => {
-    logger.info({ host: HOST, port: PORT }, 'HTTP server listening');
-  });
+  const sink = INGESTION_SINK === 'laboratory' ? new LaboratoryIngestionSink() : undefined;
+  try {
+    const sources = INGESTION_SOURCES_FILE
+      ? ingestionSourcesSchema.parse(JSON.parse(readFileSync(INGESTION_SOURCES_FILE, 'utf8')))
+      : INGESTION_SOURCES ?? [];
+    if (sink && !sources.length) throw new Error('Empty registry');
+    const app = createApp({ ingestion: { sources, sink }, laboratoryReport: INGESTION_LAB_REPORT ? sink : undefined });
+    const server = TLS_CERT_FILE && TLS_KEY_FILE
+      ? createHttpsServer({ cert: readFileSync(TLS_CERT_FILE), key: readFileSync(TLS_KEY_FILE), minVersion: 'TLSv1.2' }, app)
+      : createHttpServer(app);
+    server.listen(PORT, HOST, () => {
+      logger.info({ host: HOST, port: PORT }, TLS_CERT_FILE ? 'HTTPS server listening' : 'HTTP server listening');
+    });
 
-  server.on('error', (error: NodeJS.ErrnoException) => {
-    logger.error({ code: error.code }, 'HTTP server error');
+    server.on('error', (error: NodeJS.ErrnoException) => {
+      logger.error({ code: error.code }, 'HTTP server error');
+      process.exitCode = 1;
+    });
+  } catch {
+    logger.error('Invalid TLS or ingestion source configuration');
     process.exitCode = 1;
-  });
+  }
 }
 
 startServer();

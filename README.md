@@ -1,6 +1,6 @@
 # Honeypot Intelligence & Assurance Workbench
 
-A university cybersecurity project for honeypot integration, attack intelligence and security assurance. Phase 1 establishes the project foundation.
+A university cybersecurity project for honeypot integration, attack intelligence and security assurance. Phase 1 establishes the project foundation. Phase 2 configures and verifies an isolated Cowrie laboratory in Stages 2.1 and 2.2, adds Fluent Bit raw-event collection in Stage 2.3, and implements the authenticated event ingestion API in Stage 2.4.
 
 ## Project structure
 
@@ -11,14 +11,20 @@ A university cybersecurity project for honeypot integration, attack intelligence
 │   │   ├── app.ts         # Express application factory
 │   │   ├── server.ts      # HTTP server entry point
 │   │   ├── config/        # Zod environment validation
+│   │   ├── modules/ingestion/ # Authenticated ingestion and sink interface
 │   │   └── logger.ts      # Pino structured logging
 │   ├── tests/             # Vitest and Supertest
 │   ├── .env.example
 │   └── package.json
 ├── frontend/              # Reserved for the future React/Vite application
-├── infrastructure/        # Reserved for future Docker Compose configuration
+├── infrastructure/        # Local Cowrie laboratory
+│   ├── compose.yaml       # Pinned images, network and volumes
+│   ├── cowrie/            # Lab configuration and synthetic user database
+│   ├── fluent-bit/        # Raw-event collection and verification
+│   └── README.md          # Deployment and validation procedures
 └── docs/
-    └── architecture.md
+    ├── architecture.md
+    └── event-ingestion.md # Stage 2.4 API contract and local testing
 ```
 
 ## Installation
@@ -55,6 +61,8 @@ To run the compiled backend in production mode, set `NODE_ENV=production` in the
 | `HOST` | `127.0.0.1` | Network interface on which the API listens. |
 | `PORT` | `3000` | Integer TCP port from 1 to 65535. |
 | `LOG_LEVEL` | `info` | Pino log level (`fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent`). |
+| `INGESTION_SOURCES` | Unset | JSON registry of per-instance source IDs, types and SHA-256 token digests. |
+| `INGESTION_SINK` | Disabled | Set to `laboratory` for explicitly enabled, bounded local testing. |
 
 The development API listens on the local loopback interface by default. Invalid environment configuration prevents startup. The application emits structured JSON logs and reports invalid configuration by variable name. Keep local `.env` files out of Git.
 
@@ -71,3 +79,51 @@ curl.exe http://127.0.0.1:3000/health
 ## Architecture
 
 The project follows a modular monolith architecture with planned separate API and background worker entry points sharing the backend TypeScript codebase. See the [architecture document](docs/architecture.md) for the Phase 1 boundaries, future technology responsibilities and the outstanding OpenCanary forwarding decision.
+
+## Phase 2, Stages 2.1 and 2.2 – Cowrie laboratory
+
+The Compose configuration uses Cowrie 3.1.12 in simulated shell mode with SSH on container port `2222`, persistent JSON logs and an isolated internal Docker network. It publishes no host ports. The service has limits of 512 MiB RAM and 0.5 CPU. Telnet is disabled pending a later laboratory test.
+
+With Docker Desktop running Linux containers, validate the configuration and obtain the pinned image from the repository root in PowerShell.
+
+```powershell
+docker compose -f infrastructure/compose.yaml config --quiet
+docker compose -f infrastructure/compose.yaml pull cowrie
+```
+
+See the [Cowrie infrastructure guide](infrastructure/README.md) for the pre-start isolation review, startup and shutdown commands, log access, resource budget and Telnet configuration. Use only the synthetic lab login and benign simulated commands. Stage 2.1 validation ends before service startup.
+
+With Cowrie running, repeat the Stage 2.2 authentication and persistence verification using the locally installed Python and Docker CLI.
+
+```powershell
+python infrastructure/cowrie/verify_runtime.py
+```
+
+This test uses the pinned image's existing SSH client library in a temporary container on the isolated network, verifies the failed and successful login events, and recreates Cowrie while retaining all named volumes. See the [runtime verification procedure and results](infrastructure/README.md#stage-22-runtime-and-event-verification) before running the test.
+
+## Phase 2, Stage 2.3 – Fluent Bit log collection
+
+Fluent Bit 5.2.2 reads the dedicated Cowrie log volume in read-only mode and retains each original JSON line as a string in `raw_event`. The `verification` Compose profile starts an isolated collector with only loopback networking, a 128 MiB RAM limit, 0.25 CPU, persisted offsets and bounded filesystem buffering. Its temporary output is local Docker logs, and its state volume is reserved for verification.
+
+With Cowrie running, validate and launch the collector and run the repeatable verification from the repository root in PowerShell.
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile verification config --quiet
+docker compose -f infrastructure/compose.yaml --profile verification pull fluent-bit
+docker compose -f infrastructure/compose.yaml --profile verification up -d --pull never --no-deps fluent-bit
+python infrastructure/fluent-bit/verify_collection.py
+```
+
+See the [Fluent Bit configuration, test procedure and results](infrastructure/README.md#stage-23-fluent-bit-log-collection) for the initial collection, exact raw-event comparison, rotation and record-size behavior, checkpoint recovery and isolation checks.
+
+## Phase 2, Stage 2.4 – Backend event ingestion API
+
+`POST /api/v1/ingestion/events` accepts authenticated JSON arrays of records with a `raw_event` string. The ingestion module derives source identity and honeypot type from the configured per-instance Basic credentials, validates the request and individual records, retains the original raw string and associates each accepted record with a server receipt time. The sink interface currently supports an explicitly enabled, bounded in-memory laboratory sink that is available only for loopback testing in development/test mode.
+
+See the [event ingestion API contract](docs/event-ingestion.md) for configuration, authentication, request and response examples, limits, laboratory testing and the future HTTPS forwarding contract. The existing `GET /health` endpoint continues to work independently of ingestion configuration.
+
+## Phase 2, Stage 2.5 – End-to-end ingestion
+
+The `ingestion` Compose profile runs the containerized backend and a dedicated Fluent Bit collector on an internal ingestion network. The collector reads Cowrie's log volume read-only, sends authenticated HTTPS JSON batches, and maintains separate ingestion offsets and buffers. The backend uses the explicitly enabled laboratory sink and a TLS-only, loopback-restricted fingerprint report for verification.
+
+See the [end-to-end deployment and verification guide](infrastructure/README.md#stage-25-end-to-end-cowrie-to-backend-integration) for local certificate and credential generation, startup, shutdown, test commands, results and limitations. The Phase 1 localhost development workflow is still available.

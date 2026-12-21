@@ -1,0 +1,349 @@
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { type Server } from 'node:http';
+import { gzipSync } from 'node:zlib';
+import request from 'supertest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createApp } from '../src/app.js';
+import { INGESTION_LIMITS } from '../src/modules/ingestion/validation.js';
+import {
+  LaboratoryIngestionSink,
+  LABORATORY_SINK_LIMITS,
+  type IngestedEvent,
+  type IngestionSink,
+} from '../src/modules/ingestion/sink.js';
+
+const endpoint = '/api/v1/ingestion/events';
+const alphaToken = 'synthetic-alpha-token-for-tests-only';
+const betaToken = 'synthetic-beta-token-for-tests-only';
+const sources = [
+  { id: 'cowrie-alpha', type: 'cowrie', tokenSha256: createHash('sha256').update(alphaToken).digest('hex') },
+  { id: 'lab-beta', type: 'synthetic-lab', tokenSha256: createHash('sha256').update(betaToken).digest('hex') },
+];
+const event = '{"eventid":"cowrie.session.connect","timestamp":"2001-01-01T00:00:00Z"}';
+
+describe('ingestion API', () => {
+  const servers: Server[] = [];
+  let sink: LaboratoryIngestionSink;
+  let server: Server;
+
+  async function listen(ingestionSink: IngestionSink | undefined): Promise<Server> {
+    const instance = createApp({ ingestion: { sources, sink: ingestionSink } }).listen(0, '127.0.0.1');
+    servers.push(instance);
+    await once(instance, 'listening');
+    return instance;
+  }
+
+  beforeEach(async () => {
+    sink = new LaboratoryIngestionSink();
+    server = await listen(sink);
+  });
+
+  afterEach(async () => {
+    await Promise.all(servers.splice(0).map((instance) => instance[Symbol.asyncDispose]()));
+    vi.restoreAllMocks();
+  });
+
+  function authenticatedPost(target = server) {
+    return request(target).post(endpoint).auth('cowrie-alpha', alphaToken);
+  }
+
+  function postBytes(body: Buffer, contentType: string, contentEncoding?: string) {
+    const address = server.address();
+    if (!address || typeof address === 'string') {
+      throw new Error('Expected a localhost test listener');
+    }
+    const headers: Record<string, string> = {
+      Authorization: `Basic ${Buffer.from(`cowrie-alpha:${alphaToken}`).toString('base64')}`,
+      'Content-Type': contentType,
+    };
+    if (contentEncoding) {
+      headers['Content-Encoding'] = contentEncoding;
+    }
+    return fetch(`http://127.0.0.1:${address.port}${endpoint}`, {
+      method: 'POST', headers, body: Uint8Array.from(body),
+    });
+  }
+
+  it('accepts a Fluent Bit JSON array with authenticated source and server receipt time', async () => {
+    const before = Date.now();
+    const response = await authenticatedPost().send([{ raw_event: event }, { raw_event: '{"ok":true}' }]);
+    const after = Date.now();
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ accepted: 2, rejected: [], failed: [] });
+    expect(response.headers['cache-control']).toBe('no-store');
+    const received = sink.snapshot();
+    expect(received).toHaveLength(2);
+    expect(received[0]).toMatchObject({ sourceId: 'cowrie-alpha', sourceType: 'cowrie', rawEvent: event });
+    expect(received[1]).toMatchObject({ sourceId: 'cowrie-alpha', sourceType: 'cowrie', rawEvent: '{"ok":true}' });
+    const receivedAt = Date.parse(received[0]!.receivedAt);
+    expect(receivedAt).toBeGreaterThanOrEqual(before);
+    expect(receivedAt).toBeLessThanOrEqual(after);
+    expect(received[1]?.receivedAt).toBe(received[0]?.receivedAt);
+  });
+
+  it('preserves original whitespace, field order, escaped characters and timestamps exactly', async () => {
+    const rawEvent = ' \t{ "z": 7, "timestamp": "2001-02-03T04:05:06.789Z", "a": "caf\\u00e9", "a": "café" } \r\n';
+    const response = await authenticatedPost().send([{ raw_event: rawEvent }]);
+
+    expect(response.body).toEqual({ accepted: 1, rejected: [], failed: [] });
+    expect(sink.snapshot()[0]?.rawEvent).toBe(rawEvent);
+    expect(Buffer.from(sink.snapshot()[0]!.rawEvent)).toEqual(Buffer.from(rawEvent));
+  });
+
+  it('attributes two different instances independently and ignores spoofed outer and inner identity fields', async () => {
+    const spoofed = '{"sourceId":"cowrie-alpha","sourceType":"spoofed","receivedAt":"1999-01-01T00:00:00Z"}';
+    const alpha = await authenticatedPost().send([{ raw_event: event }]);
+    const beta = await request(server).post(endpoint).auth('lab-beta', betaToken).send([{
+      raw_event: spoofed,
+      sourceId: 'cowrie-alpha',
+      sourceType: 'spoofed',
+      receivedAt: '1999-01-01T00:00:00Z',
+      date: 1234,
+    }]);
+
+    expect(alpha.status).toBe(200);
+    expect(beta.status).toBe(200);
+    expect(sink.snapshot()[0]).toMatchObject({ sourceId: 'cowrie-alpha', sourceType: 'cowrie' });
+    expect(sink.snapshot()[1]).toEqual({
+      sourceId: 'lab-beta',
+      sourceType: 'synthetic-lab',
+      receivedAt: expect.any(String),
+      rawEvent: spoofed,
+    });
+    expect(sink.snapshot()[1]?.receivedAt).not.toBe('1999-01-01T00:00:00Z');
+  });
+
+  it.each([
+    undefined,
+    'Bearer synthetic-token',
+    'Basic invalid-base64!',
+    `Basic ${Buffer.from('cowrie-alpha').toString('base64')}`,
+    `Basic ${Buffer.from('cowrie-alpha:').toString('base64')}`,
+    `Basic ${Buffer.from(`unknown:${alphaToken}`).toString('base64')}`,
+    `Basic ${Buffer.from(`cowrie-alpha:${betaToken}`).toString('base64')}`,
+    `Basic ${Buffer.from('cowrie-alpha:wrong').toString('base64')}`,
+  ])('rejects missing or invalid credentials without accepting events', async (authorization) => {
+    const post = request(server).post(endpoint);
+    if (authorization) {
+      post.set('Authorization', authorization);
+    }
+    const response = await post.send([{ raw_event: event }]);
+
+    expect(response.status).toBe(401);
+    expect(response.headers['www-authenticate']).toContain('Basic');
+    expect(response.body).toEqual({ error: 'unauthorized' });
+    expect(sink.snapshot()).toEqual([]);
+  });
+
+  it('authenticates before parsing an invalid request body', async () => {
+    const response = await request(server).post(endpoint).set('Content-Type', 'application/json').send('invalid{');
+
+    expect(response.status).toBe(401);
+    expect(response.body).toEqual({ error: 'unauthorized' });
+    expect(sink.snapshot()).toEqual([]);
+  });
+
+  it('rejects malformed outer JSON without returning or logging its contents', async () => {
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const response = await authenticatedPost().set('Content-Type', 'application/json')
+      .send('[{"raw_event":"synthetic-sensitive-payload"');
+
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual({ error: 'invalid_json_body' });
+    expect(response.text).not.toContain('synthetic-sensitive-payload');
+    expect(errorLog).not.toHaveBeenCalled();
+    expect(sink.snapshot()).toEqual([]);
+  });
+
+  it.each([{ body: {} }, { body: { raw_event: event } }, { body: [] }])('rejects non-array or empty batches', async ({ body }) => {
+    const response = await authenticatedPost().send(body);
+
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual({ error: 'invalid_batch' });
+    expect(sink.snapshot()).toEqual([]);
+  });
+
+  it('rejects unsupported media types and compressed JSON bodies', async () => {
+    const text = await authenticatedPost().set('Content-Type', 'text/plain').send(event);
+    const compressed = await postBytes(gzipSync(JSON.stringify([{ raw_event: event }])), 'application/json', 'gzip');
+
+    expect(text.status).toBe(415);
+    expect(text.body).toEqual({ error: 'unsupported_media_type' });
+    expect(compressed.status).toBe(415);
+    expect(await compressed.json()).toEqual({ error: 'unsupported_media_type' });
+    expect(sink.snapshot()).toEqual([]);
+  });
+
+  it('rejects unsupported charsets and malformed UTF-8 instead of silently replacing source characters', async () => {
+    const utf16 = Buffer.from(JSON.stringify([{ raw_event: event }]), 'utf16le');
+    const invalidUtf8 = Buffer.concat([
+      Buffer.from('[{"raw_event":"'), Buffer.from([0xc3, 0x28]), Buffer.from('"}]'),
+    ]);
+    const unsupported = await postBytes(utf16, 'application/json; charset=utf-16le');
+    const malformed = await postBytes(invalidUtf8, 'application/json');
+
+    expect(unsupported.status).toBe(415);
+    expect(await unsupported.json()).toEqual({ error: 'unsupported_media_type' });
+    expect(malformed.status).toBe(400);
+    expect(await malformed.json()).toEqual({ error: 'invalid_json_body' });
+    expect(sink.snapshot()).toEqual([]);
+  });
+
+  it('isolates malformed records and accepts the valid records before and after them', async () => {
+    const response = await authenticatedPost().send([
+      { raw_event: event },
+      null,
+      {},
+      { raw_event: 123 },
+      { raw_event: '' },
+      { raw_event: '{invalid' },
+      { raw_event: '{"later":true}' },
+    ]);
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({
+      accepted: 2,
+      rejected: [
+        { index: 1, code: 'invalid_record' },
+        { index: 2, code: 'invalid_record' },
+        { index: 3, code: 'invalid_record' },
+        { index: 4, code: 'invalid_json' },
+        { index: 5, code: 'invalid_json' },
+      ],
+      failed: [],
+    });
+    expect(sink.snapshot().map((record) => record.rawEvent)).toEqual([event, '{"later":true}']);
+  });
+
+  it('reports an entirely malformed batch without accepting records', async () => {
+    const response = await authenticatedPost().send([{ raw_event: 'invalid' }, { raw_event: false }]);
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({
+      accepted: 0,
+      rejected: [{ index: 0, code: 'invalid_json' }, { index: 1, code: 'invalid_record' }],
+      failed: [],
+    });
+    expect(sink.snapshot()).toEqual([]);
+  });
+
+  it('accepts syntactically valid raw JSON without imposing a honeypot-specific event schema', async () => {
+    const rawEvent = ' \t[1, null, "value"] ';
+    const response = await authenticatedPost().send([{ raw_event: rawEvent }]);
+
+    expect(response.body).toEqual({ accepted: 1, rejected: [], failed: [] });
+    expect(sink.snapshot()[0]?.rawEvent).toBe(rawEvent);
+  });
+
+  it('rejects a request larger than the byte limit before accepting any events', async () => {
+    const response = await authenticatedPost().send([{ raw_event: 'x'.repeat(INGESTION_LIMITS.requestBytes) }]);
+
+    expect(response.status).toBe(413);
+    expect(response.body).toEqual({ error: 'request_too_large' });
+    expect(sink.snapshot()).toEqual([]);
+  });
+
+  it('rejects an oversized batch before accepting any events', async () => {
+    const batch = Array.from({ length: INGESTION_LIMITS.batchRecords + 1 }, () => ({ raw_event: event }));
+    const response = await authenticatedPost().send(batch);
+
+    expect(response.status).toBe(413);
+    expect(response.body).toEqual({ error: 'batch_too_large' });
+    expect(sink.snapshot()).toEqual([]);
+  });
+
+  it('enforces the per-event UTF-8 byte limit independently of other records', async () => {
+    const prefix = '{"x":"';
+    const suffix = '"}';
+    const repeated = 'é'.repeat((INGESTION_LIMITS.eventBytes - Buffer.byteLength(prefix + suffix)) / 2);
+    const atLimit = prefix + repeated + suffix;
+    const aboveLimit = prefix + repeated + 'é' + suffix;
+
+    expect(Buffer.byteLength(atLimit)).toBe(INGESTION_LIMITS.eventBytes);
+    const response = await authenticatedPost().send([
+      { raw_event: atLimit },
+      { raw_event: aboveLimit },
+      { raw_event: event },
+    ]);
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ accepted: 2, rejected: [{ index: 1, code: 'event_too_large' }], failed: [] });
+    expect(sink.snapshot().map((record) => record.rawEvent)).toEqual([atLimit, event]);
+  });
+
+  it('fails safely with no configured sink and keeps the health endpoint available', async () => {
+    const unavailable = await listen(undefined);
+    const response = await authenticatedPost(unavailable).send([{ raw_event: event }]);
+    const health = await request(unavailable).get('/health');
+
+    expect(response.status).toBe(503);
+    expect(response.body).toEqual({ error: 'ingestion_unavailable' });
+    expect(health.body).toEqual({ status: 'ok' });
+  });
+
+  it('reports sink failures, continues independent records, and hides error details', async () => {
+    const retained: IngestedEvent[] = [];
+    const failure = 'synthetic-secret-error-payload';
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warnLog = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const infoLog = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const intermittentSink: IngestionSink = {
+      async accept(record) {
+        if (record.rawEvent === '{"fail":true}') {
+          throw new Error(`${failure} ${alphaToken} ${record.rawEvent}`);
+        }
+        retained.push(record);
+      },
+    };
+    const target = await listen(intermittentSink);
+    const response = await authenticatedPost(target).send([
+      { raw_event: event },
+      { raw_event: '{"fail":true}' },
+      { raw_event: 'invalid' },
+      { raw_event: '{"after_failure":true}' },
+    ]);
+
+    expect(response.status).toBe(503);
+    expect(response.body).toEqual({
+      accepted: 2,
+      rejected: [{ index: 2, code: 'invalid_json' }],
+      failed: [{ index: 1, code: 'sink_unavailable' }],
+    });
+    expect(retained.map((record) => record.rawEvent)).toEqual([event, '{"after_failure":true}']);
+    expect(response.text).not.toContain(failure);
+    expect(response.text).not.toContain(alphaToken);
+    expect(response.text).not.toContain('after_failure');
+    expect(errorLog).not.toHaveBeenCalled();
+    expect(warnLog).not.toHaveBeenCalled();
+    expect(infoLog).not.toHaveBeenCalled();
+  });
+
+  it('reports exhausted laboratory sink capacity without evicting earlier events', async () => {
+    const batch = Array.from({ length: LABORATORY_SINK_LIMITS.records + 1 }, (_, index) => ({
+      raw_event: JSON.stringify({ index }),
+    }));
+    const response = await authenticatedPost().send(batch);
+
+    expect(response.status).toBe(503);
+    expect(response.body).toEqual({
+      accepted: LABORATORY_SINK_LIMITS.records,
+      rejected: [],
+      failed: [{ index: LABORATORY_SINK_LIMITS.records, code: 'sink_unavailable' }],
+    });
+    expect(sink.snapshot().map((record) => record.rawEvent)).toEqual(batch.slice(0, -1).map((record) => record.raw_event));
+  });
+
+  it('enforces the laboratory sink total raw-event byte capacity', async () => {
+    const rawEvent = '"' + 'x'.repeat(INGESTION_LIMITS.eventBytes - 2) + '"';
+    const record = { sourceId: 'cowrie-alpha', sourceType: 'cowrie', receivedAt: new Date().toISOString(), rawEvent };
+    const count = LABORATORY_SINK_LIMITS.rawEventBytes / INGESTION_LIMITS.eventBytes;
+
+    for (let index = 0; index < count; index += 1) {
+      await sink.accept(record);
+    }
+    await expect(sink.accept({ ...record, rawEvent: event })).rejects.toThrow('capacity exhausted');
+    expect(sink.snapshot()).toHaveLength(count);
+  });
+});

@@ -1,0 +1,20 @@
+[OUTPUT]
+    Name                      http
+    Match                     cowrie.raw
+    Host                      backend-ingestion
+    Port                      8443
+    URI                       /api/v1/ingestion/events
+    HTTP_Method               POST
+    Format                    json
+    Json_Date_Key             false
+    HTTP_User                 cowrie-lab
+    HTTP_Passwd               @TOKEN@
+    TLS                       On
+    TLS.Verify                On
+    TLS.Verify_Hostname       On
+    TLS.CA_File               /run/ingestion/ca.pem
+    HTTP.Response_Timeout     4s
+    Retry_Limit               10
+    Workers                   1
+    Log_Response_Payload      Off
+    Storage.Total_Limit_Size  32M

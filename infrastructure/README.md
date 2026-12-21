@@ -1,0 +1,420 @@
+# Cowrie and Fluent Bit laboratory – Phase 2, Stages 2.1–2.3
+
+This configuration prepares one Cowrie SSH honeypot on Docker Desktop for local laboratory use. The honeypot uses the simulated Linux shell and filesystem, with JSON audit events retained in Docker volumes. Run the PowerShell commands below from the repository root. Stage 2.1 covers configuration and pre-start validation. [Stage 2.2](#stage-22-runtime-and-event-verification) covers the repeatable SSH authentication and log persistence test. [Stage 2.3](#stage-23-fluent-bit-log-collection) adds isolated Fluent Bit log collection and local verification of exact raw event lines.
+
+## Configuration and image
+
+| Setting | Value |
+| --- | --- |
+| Compose project and service | `hia-cowrie-lab` / `cowrie` |
+| Official image | `cowrie/cowrie:3.1.12` |
+| Image index digest | `sha256:c1eb55a0c1786fb7e29dad77b51974c50ddc8363c6fbcc876cdcfbd79bedf284` |
+| Shell backend | `shell` (simulated commands and filesystem) |
+| SSH listener | TCP 2222 inside the lab network |
+| Telnet listener | Disabled (TCP 2223 when enabled later) |
+| Authentication | `UserDB` with one synthetic root login |
+| Hostname | `cowrie-lab` |
+| Runtime user and group | `999:999` |
+
+The stable release was published on 14 December 2026. The version and digest are pinned together in [compose.yaml](compose.yaml), so later changes to the registry tag cannot silently change the image. The pinned index includes both Linux amd64 and arm64 manifests. Use the official [Cowrie release](https://github.com/cowrie/cowrie/releases/tag/v3.1.12) and [Docker Hub repository](https://hub.docker.com/r/cowrie/cowrie/tags) when reviewing future upgrades.
+
+The configuration and synthetic user database in `cowrie/` are mounted individually and read-only into the image's existing `etc` directory. [cowrie.cfg](cowrie/cowrie.cfg) overrides the bundled defaults, and [userdb.lab.txt](cowrie/userdb.lab.txt) supplies the fake login `root` with password `hia-cowrie-lab-only`. This is a public, synthetic test value for the emulated shell. Use only invented credentials and benign commands during laboratory sessions. The application runs as the image's dedicated UID/GID, independently of the fake shell login. See the [Cowrie configuration and installation guide](https://docs.cowrie.org/en/stable/INSTALL.html).
+
+## Pre-start isolation review
+
+Check the rendered configuration before any future deployment.
+
+| Control | Configuration and reason |
+| --- | --- |
+| Network attachment | Only `cowrie_lab`, with `driver: bridge` and `internal: true`. Docker prevents connections to other networks and provides no external default route. |
+| Docker host gateway | IPv4 gateway mode `isolated` leaves the bridge without a host gateway address. Masquerading and IPv6 are disabled. The installed Docker Engine 29.10.2 supports isolated gateway mode. |
+| Host port publication | No `ports` or host network mode. The image declares TCP 2222 and 2223 as metadata, which does not publish either port. |
+| DNS | Upstream DNS is set to `127.0.0.1` in the container namespace, where no external DNS resolver is configured. Docker's embedded service discovery remains available on the lab network. |
+| Privileges | `privileged: false`, UID/GID `999:999`, all Linux capabilities dropped, `no-new-privileges` enabled. |
+| Filesystem | Read-only root filesystem and configuration binds, named writable volumes for Cowrie data, a 16 MiB temporary filesystem with `noexec`, `nosuid` and `nodev`. There are no Docker socket or device mounts. |
+| Application | Simulated shell, SSH forwarding/redirect/tunneling and SFTP disabled, JSON output enabled. Remote output plugins use their disabled defaults. |
+| Lifecycle | Manual startup and shutdown (`restart: "no"`). |
+
+The network and gateway behavior are described in Docker's [internal networking](https://docs.docker.com/compose/how-tos/networking/#internal-networks), [gateway modes](https://docs.docker.com/engine/network/port-publishing/#gateway-modes) and [DNS configuration](https://docs.docker.com/engine/network/#dns-services) documentation. Keep Cowrie exclusively on this network, and use only trusted, isolated laboratory clients for future tests. The shell emulates download commands, but the network prevents connections to external download targets. Do not use real credentials, upload malicious samples or request malicious downloads.
+
+## Persistent files and log access
+
+Cowrie 3.1.12's image metadata declares `/cowrie/cowrie-git` as its working directory and declares `etc` and `var` volumes. Inspection of the downloaded image layers confirmed that the following directories exist and are owned by UID/GID 999. The bundled `cowrie.cfg.dist` defines the relative JSON location `var/log/cowrie/cowrie.json`, consistent with the [Cowrie file reference](https://docs.cowrie.org/en/stable/README.html#files-of-interest).
+
+| Compose volume | Container path | Purpose |
+| --- | --- | --- |
+| `cowrie_logs` | `/cowrie/cowrie-git/var/log/cowrie` | `cowrie.json` and rotated event logs |
+| `cowrie_state` | `/cowrie/cowrie-git/var` | SSH host keys, session logs and runtime data |
+| `cowrie_etc` | `/cowrie/cowrie-git/etc` | Image configuration directory with the read-only lab file mounts |
+
+Docker populates new named volumes from their corresponding image directories, preserving the initial directory ownership needed by the non-root process. The separate log volume is mounted within the state directory. The full Docker volume names have the `hia-cowrie-lab_` prefix. For details, see [Docker volumes](https://docs.docker.com/engine/storage/volumes/).
+
+The JSON output is newline-delimited JSON, with UTC timestamps and one event per line. The official image starts Twisted in the foreground with a stdout logger. Use `docker compose logs` for process diagnostics and `cowrie.json` for audit events. Session recordings are stored in `var/lib/cowrie/tty`, generated SSH host keys in `var/lib/cowrie`, and any captured files in `var/lib/cowrie/downloads`, under the state volume. Logs may contain the supplied test credentials and session input. Keep exports and runtime data local and out of Git.
+
+After a future startup, copy the current JSON file from the container when it exists.
+
+```powershell
+New-Item -ItemType Directory -Force infrastructure/cowrie/logs
+docker compose -f infrastructure/compose.yaml cp cowrie:/cowrie/cowrie-git/var/log/cowrie/cowrie.json infrastructure/cowrie/logs/cowrie.json
+Get-Content infrastructure/cowrie/logs/cowrie.json -Tail 20
+```
+
+For the structured contents of the last 20 events, use the following command after events have been recorded.
+
+```powershell
+Get-Content infrastructure/cowrie/logs/cowrie.json -Tail 20 | ForEach-Object { $_ | ConvertFrom-Json }
+```
+
+## Resource budget
+
+| Resource | Initial setting |
+| --- | --- |
+| Container RAM | 512 MiB hard limit (536,870,912 bytes) |
+| Memory plus swap | 512 MiB, disabling additional container swap |
+| CPU | 0.5 logical CPU |
+| Process/thread limit | 128 |
+| Temporary filesystem | Up to 16 MiB, subject to the container memory limit |
+| Docker stdout/stderr retention | 3 rotating files, each 10 MiB |
+
+The laptop has 8 GB physical RAM and Docker Desktop is configured for 2 GB RAM and two logical CPUs. The engine reported 1,998,585,856 bytes (about 1.86 GiB) of available memory and two CPUs during validation. Cowrie's initial limits leave most of that budget available for Docker overhead and other development work. Simulated shell mode avoids the virtual machines required by a backend pool. No resource limit adjustment was necessary in either Stage 2.1 or Stage 2.2. Manual testing reported approximately 52 MiB of idle RAM usage. The Stage 2.2 runtime measurements are recorded below.
+
+The image's reported local size is about 389 MiB. The separate persistent JSON and session logs can grow with activity. Monitor volume usage periodically with `docker system df -v`; the Docker logging driver limits apply to process output only. Monitor memory, CPU and `OOMKilled` during benign tests before considering a limit increase.
+
+## Validation before startup
+
+Run these commands to validate without creating or starting a Cowrie container.
+
+```powershell
+docker version
+docker compose version
+docker compose -f infrastructure/compose.yaml config --quiet
+docker compose -f infrastructure/compose.yaml config
+docker buildx imagetools inspect cowrie/cowrie:3.1.12
+docker compose -f infrastructure/compose.yaml pull cowrie
+$cowrieImage = 'cowrie/cowrie:3.1.12@sha256:c1eb55a0c1786fb7e29dad77b51974c50ddc8363c6fbcc876cdcfbd79bedf284'
+docker image inspect $cowrieImage --format '{{json .Config}}'
+docker ps -a --filter label=com.docker.compose.service=cowrie
+```
+
+The manifest has the pinned index digest and an amd64 child manifest `sha256:2b99ade777711b59968144b65c2e51b2da0b79734faeec93b16d9cea11872248`. The local image inspection reports version `v3.1.12`, source revision `484021d30e339b248421a1d68073534256a218c6`, Linux amd64 and the expected non-root configuration. Review the resolved network, security settings and mounts in `docker compose config` against the table above.
+
+Stage 2.1 validation on 20 December 2026 used Docker Desktop 4.103.0, Engine 29.10.2 and Compose v5.8.1. The registry manifest and downloaded image matched the digest, Compose configuration validation succeeded, and the INI settings and synthetic user database passed static checks. Inspection of the image archive confirmed that all overrides are recognized by the packaged configuration and `output_jsonlog` is the sole enabled output plugin. Phase 1 backend typecheck, build and all 11 existing tests passed. Final Docker inspection confirmed that no Cowrie container, lab network or project volume had been created. Runtime startup, SSH authentication, actual JSON event generation, filesystem permissions under mounted volumes, egress checks and observed resource use remain for a later authorized laboratory run.
+
+## Startup
+
+After completing the pre-start review, launch Cowrie using the locally verified image.
+
+```powershell
+docker compose -f infrastructure/compose.yaml up -d --pull never cowrie
+docker compose -f infrastructure/compose.yaml ps
+docker compose -f infrastructure/compose.yaml logs --tail 50 cowrie
+```
+
+Inspect the running container and network.
+
+```powershell
+$cowrieId = docker compose -f infrastructure/compose.yaml ps -q cowrie
+docker inspect --format '{{.Config.User}} privileged={{.HostConfig.Privileged}} readonly={{.HostConfig.ReadonlyRootfs}}' $cowrieId
+docker inspect --format 'cap_drop={{json .HostConfig.CapDrop}} security_opt={{json .HostConfig.SecurityOpt}} memory={{.HostConfig.Memory}} nano_cpus={{.HostConfig.NanoCpus}}' $cowrieId
+docker inspect --format '{{json .HostConfig.PortBindings}}' $cowrieId
+docker inspect --format '{{json .NetworkSettings.Networks}}' $cowrieId
+docker inspect --format '{{json .Mounts}}' $cowrieId
+docker network inspect hia-cowrie-lab_cowrie_lab
+docker stats --no-stream $cowrieId
+```
+
+Expect UID/GID 999, no published port bindings, the isolated internal network as the sole network, and the three named volumes plus two read-only file binds. Docker may display the image's exposed ports `2222/tcp` and `2223/tcp` in `ps` output without host port mappings. An external connection should be unavailable. Check that SSH listens on container port 2222, and use an isolated SSH laboratory client attached only to `hia-cowrie-lab_cowrie_lab` for future simulated sessions. A benign login and commands such as `pwd` and `whoami` should generate audit events including `cowrie.session.connect`, `cowrie.login.success`, `cowrie.command.input` and `cowrie.session.closed`. See the [Cowrie event reference](https://docs.cowrie.org/en/stable/OUTPUT.html).
+
+## Shutdown
+
+Stop Cowrie while retaining the stopped container and its volumes.
+
+```powershell
+docker compose -f infrastructure/compose.yaml stop cowrie
+docker compose -f infrastructure/compose.yaml ps -a
+```
+
+To remove the container and network while retaining the logs and state, use the following command. Keep the named volumes for subsequent runs.
+
+```powershell
+docker compose -f infrastructure/compose.yaml down
+```
+
+## Enabling Telnet later
+
+When Telnet testing is authorized, change `enabled = false` to `enabled = true` only under `[telnet]` in `cowrie/cowrie.cfg`. Its existing `listen_endpoints` setting uses container TCP port 2223. Review the rendered Compose configuration again and recreate the service using the following commands.
+
+```powershell
+docker compose -f infrastructure/compose.yaml config --quiet
+docker compose -f infrastructure/compose.yaml up -d --force-recreate --pull never cowrie
+```
+
+Continue to use only the isolated network for Telnet tests. The named volumes retain existing SSH audit data and the SSH listener stays enabled.
+
+## Stage 2.2 runtime and event verification
+
+### Test mechanism
+
+The laboratory verifier uses the existing pinned Cowrie image as a temporary SSH client with its entrypoint overridden to run [ssh_lab_client.py](cowrie/ssh_lab_client.py). The image already includes Python and Twisted Conch 26.10.0, which provides the SSH client protocol. Both Paramiko and AsyncSSH are absent. The host-side [verify_runtime.py](cowrie/verify_runtime.py) requires only the local Python standard library and Docker CLI. All operations use the local Docker engine and the previously downloaded image.
+
+The client runs as UID/GID 999 on the existing `hia-cowrie-lab_cowrie_lab` network, with its root filesystem read-only, capabilities dropped, privilege escalation disabled, and no host port publication. Temporary memory limits are 128 MiB RAM including swap, 0.25 CPU and 64 processes/threads. Read-only temporary mounts cover the image's declared data volume paths so the client has no access to Cowrie's persistent volumes. It receives the current Cowrie container's internal IPv4 address and public SSH host keys from Docker inspection and a local read of the public key files. The client validates the server's key before attempting authentication.
+
+The client reads the configured synthetic username and password from the verifier via standard input. It makes two password requests on one SSH connection, first using the configured test password with `-invalid` appended and then using the configured test password. After authentication succeeds, it closes the connection immediately. The client has a 20-second overall connection timeout and a fixed two-password sequence. No shell commands, file transfers, arbitrary destinations or additional authentication attempts are part of the test.
+
+### Repeatable procedure
+
+With Cowrie running and no other laboratory clients generating events, run from the repository root in PowerShell. Python is the existing local installation used to orchestrate Docker commands.
+
+```powershell
+docker compose -f infrastructure/compose.yaml ps
+python infrastructure/cowrie/verify_runtime.py
+```
+
+The verifier performs the following checks in order.
+
+1. Inspect the running container and existing internal network to verify the pinned image, security settings, resource limits and named volumes.
+2. Read and validate all current and rotated `cowrie.json` records and read the generated public host keys.
+3. Run the temporary client on the laboratory network with `--pull never` and `--rm`. Verify its removal after it exits, including cleanup if the client fails.
+4. Find the newly recorded SSH events, check the synthetic credentials against the expected failed and successful outcomes, and confirm that the connection, login attempts and closure share one session identifier and source IP in chronological order.
+5. Once event verification passes, recreate Cowrie with `docker compose up -d --force-recreate --pull never --no-deps cowrie`. Confirm its container ID changed, its three named volumes and public host keys are unchanged, its SSH listener returned and every pre-recreation NDJSON record is still present. The verifier compares the full raw JSON records, including duplicate occurrences, in current and rotated logs.
+6. Report the results and resource usage. Cowrie remains running. The script exits with a non-zero status if a check fails.
+
+Each run performs one failed and one successful login and briefly interrupts Cowrie during recreation. Run it only when the isolated laboratory is idle. The test retains all events and does not remove or reset any named volume. The verifier reads event records into memory and reports event IDs, session IDs and timestamps without writing the supplied passwords or raw records to host files.
+
+To inspect the final service and verify that the temporary client has been removed, run the following commands.
+
+```powershell
+docker compose -f infrastructure/compose.yaml ps
+docker network inspect hia-cowrie-lab_cowrie_lab
+docker ps -a --filter name=hia-cowrie-stage22-
+docker volume ls --filter label=com.docker.compose.project=hia-cowrie-lab
+```
+
+### Validation results – 20 December 2026
+
+| Check | Observed result |
+| --- | --- |
+| Initial JSON records | 2 existing manual-test records |
+| SSH password attempts | 2 total (one rejected, one accepted) |
+| Session correlation | All 6 new records used session `2fc009b99c5d`, source `172.18.0.2`, protocol `ssh` |
+| Record persistence | 8 of 8 complete NDJSON records retained after recreation, including both previous records |
+| Previous container ID | `5c965df5edbe` |
+| Recreated container ID | `a7ef8df8e1c5` |
+| Named volumes | `hia-cowrie-lab_cowrie_etc`, `hia-cowrie-lab_cowrie_state`, `hia-cowrie-lab_cowrie_logs` retained |
+| Server public host keys | All three retained |
+| Runtime isolation | Pinned image, internal isolated gateway, no host port bindings, non-root user, dropped capabilities, read-only root and file binds, DNS, temporary filesystem and resource controls verified after recreation |
+| Client cleanup | No `hia-cowrie-stage22-` container remains; Cowrie is the sole network member and only its three named volumes remain |
+| Image downloads | None |
+| Post-recreation SSH listener | Running on container TCP 2222; Cowrie was not OOM-killed |
+
+All six new events from the test session were observed in `cowrie.json`.
+
+| Timestamp (UTC) | Event ID |
+| --- | --- |
+| `18:13:43.991846` | `cowrie.session.connect` |
+| `18:13:43.992544` | `cowrie.client.version` |
+| `18:13:43.993140` | `cowrie.client.kex` |
+| `18:13:44.047966` | `cowrie.login.failed` |
+| `18:13:45.054985` | `cowrie.login.success` |
+| `18:13:45.057943` | `cowrie.session.closed` |
+
+The login event fields matched the expected synthetic username and intentionally invalid or configured password. The complete record comparison passed after the container replacement.
+
+| Resource observation | Measured value |
+| --- | --- |
+| Cowrie before the test (idle snapshot) | 58.39 MiB / 512 MiB |
+| Temporary client process peak RSS | 47.2 MiB |
+| Cowrie after recreation (idle snapshot) | 45.48 MiB / 512 MiB |
+| Cowrie after recreation (CPU snapshot) | 0.00% |
+
+The temporary client's peak RSS is its Python process measurement, while Cowrie's measurements come from `docker stats`. Both stayed comfortably within their configured memory limits. Stage 2.2 passed without resource adjustments.
+
+## Stage 2.3 Fluent Bit log collection
+
+### Image and isolation
+
+The official `fluent/fluent-bit:5.2.2` image was selected on 20 December 2026 from the stable 5.2 release series. The release was published on 15 December 2026. Docker Hub returned the OCI index digest `sha256:eea52a2acac36efb36a1c19b14adce3b739ac2fe75aaa1a2cb6947a314db4caa`, and the Linux amd64 manifest digest is `sha256:a89aaa408d1b7927778787ab1f503bc6fc21be218baf15cbe37ea364eacd13bf`. The local image inspection and executable version matched the selected release and digest. See the [official release](https://github.com/fluent/fluent-bit/releases/tag/v5.2.2) and [official container documentation](https://docs.fluentbit.io/manual/installation/downloads/docker).
+
+| Control | Configuration |
+| --- | --- |
+| Service / profile | `fluent-bit` / `verification` |
+| Network | `network_mode: none` (loopback only), no published host ports |
+| Execution account | Image's distroless `nonroot` account, UID/GID `65532:65532`, supplementary group `999` |
+| Privilege controls | Unprivileged, read-only root filesystem, all capabilities dropped, `no-new-privileges` |
+| Cowrie log mount | `cowrie_logs` at `/cowrie-logs`, read-only |
+| Collector state | `fluent_bit_verify_state` at `/home/nonroot`, writable |
+| Configuration mount | [verification.conf](fluent-bit/verification.conf) at `/fluent-bit/etc/verification.conf`, read-only |
+| Other mounts | 8 MiB temporary filesystem with `noexec`, `nosuid` and `nodev` |
+| Memory and CPU | 128 MiB RAM including swap, 0.25 CPU, 64 processes/threads |
+| Lifecycle | Manual startup/shutdown, 15-second Docker stop grace period |
+
+The image declares root as its default user, but inspection confirmed its `nonroot` account and `/home/nonroot` directory owned by UID/GID 65532 with mode `0700`. Docker initializes the new verification state volume from this directory, allowing Fluent Bit to create its SQLite database and filesystem buffer as the dedicated account. The Cowrie JSON file was owned by UID/GID 999 with mode `0664`. The supplementary group grants the collector targeted read access to group-readable logs without changing Cowrie's file modes or ownership. The source volume is read-only, and the collector receives neither the Cowrie state volume nor its configuration volume. No root initialization, permission broadening, privileged container or Docker socket mount is required.
+
+### Raw event collection and buffering
+
+Fluent Bit's Tail input watches the exact active file `/cowrie-logs/cowrie.json` in the shared log volume. With no parser or multiline processing configured, the input's `Key raw_event` setting stores each accepted line as a string. The consumed line delimiter is excluded. For example, an original line such as `{"eventid":"cowrie.session.connect", "timestamp":"2001-01-01T00:00:00Z"}` is emitted with that exact text as the value of `raw_event`. The stdout output encodes the outer record as JSON Lines and disables its additional output timestamp. JSON string quoting and escaping in that outer wrapper protect the original text, which must be compared after decoding the wrapper. The original event JSON is preserved without parsing or reserialization by the collector. See the [Tail](https://docs.fluentbit.io/manual/data-pipeline/inputs/tail) and [standard output](https://docs.fluentbit.io/manual/data-pipeline/outputs/standard-output) documentation.
+
+| Setting | Behavior |
+| --- | --- |
+| `Read_From_Head On` | Collect the existing active log on the first run, with no stored offset |
+| `Read_Newly_Discovered_Files_From_Head On` | Read a newly discovered active file from its beginning |
+| `DB /home/nonroot/tail.db` | Persist SQLite file identity and byte offsets across restarts |
+| `DB.Sync Full`, `DB.Journal_Mode WAL`, `DB.Locking On` | Synchronize checkpoint writes and use local exclusive database access |
+| `DB.Compare_Filename On` | Compare inode and filename when recovering offsets |
+| `Refresh_Interval 2`, `Rotate_Wait 30` | Discover active-file changes and retain a rotated open file briefly for late writes |
+| `Buffer_Chunk_Size 32768`, `Buffer_Max_Size 262144` | Limit the per-file read buffer to 256 KiB |
+| `Skip_Long_Lines On` | Skip an oversized line that cannot fit in the buffer, then continue collecting subsequent lines |
+| Static/event batch size | 1 MB per processing iteration for existing and newly appended data |
+| Filesystem buffering | `/home/nonroot/buffer`, full synchronization, checksum enabled, 8 up chunks, 8 MB backlog-memory limit |
+| `Storage.Total_Limit_Size 32M` | Limit the local output's logical filesystem queue to 32 MB; oldest queued chunks can be discarded at the limit |
+| Output and flush | Local stdout JSON Lines, one worker, 1-second flush interval |
+| Docker output retention | Three rotating 10 MB files, managed by the Docker local logging driver |
+
+The 8 up-chunk limit controls the buffering layer's memory residency, with the container memory limit providing the hard overall bound. The logical filesystem queue limit is independent of the Cowrie source file and SQLite database growth. A record that exceeds the Tail buffer capacity, including its delimiter and processing overhead, is skipped with a diagnostic rather than being divided into shorter events. Its original line remains in Cowrie's source log. The test confirmed that later records continue to be collected. See [Fluent Bit buffering](https://docs.fluentbit.io/manual/data-pipeline/buffering.md).
+
+The active-file-only path follows Fluent Bit's rotation guidance, avoiding matching renamed archives and rereading them as new files. Live rename-and-create rotation and a late write to the old inode were verified on a disposable Docker-managed volume. Rotation during a long collector outage may leave unread data in an archival file that the active-file path does not match. A separate deliberate archival backfill will be needed for such data, and any future production ingestion plan must address buffer overflow, oversized lines, rotation during outages, retries and abrupt failures. The controlled clean restart test demonstrates checkpoint recovery with zero extra records for this test window. It does not establish exactly-once delivery.
+
+### Verification state and lifecycle
+
+The `verification` profile enables the temporary collector explicitly, leaving Cowrie's normal startup command and isolation configuration intact. Its stdout output is retained by the Docker logging driver for local inspection. Because these records contain the original event text, keep the verification output local and handle it as log data.
+
+The state volume `hia-cowrie-lab_fluent_bit_verify_state` contains the Tail database, SQLite WAL-related files and buffered chunks. Future HTTP forwarding must use a separate, fresh ingestion volume and database, with `Read_From_Head On` for the then-current active log and an explicit strategy for archived files. Reusing the verification database would resume from offsets recorded for stdout and could skip events that have never reached the ingestion endpoint.
+
+With Cowrie running, execute the following commands from the repository root in PowerShell. The optional profile targets Fluent Bit explicitly and its startup uses the already verified image.
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile verification config --quiet
+docker compose -f infrastructure/compose.yaml --profile verification pull fluent-bit
+docker compose -f infrastructure/compose.yaml --profile verification up -d --pull never --no-deps fluent-bit
+docker compose -f infrastructure/compose.yaml --profile verification ps
+```
+
+Inspect the local output while the log data is needed for verification.
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile verification logs --tail 20 fluent-bit
+$collectorId = docker compose -f infrastructure/compose.yaml --profile verification ps -q fluent-bit
+docker inspect $collectorId
+docker stats --no-stream $collectorId
+```
+
+Stop or restart only the collector while retaining its verification state and Docker log history.
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile verification stop fluent-bit
+docker compose -f infrastructure/compose.yaml --profile verification start fluent-bit
+```
+
+### Repeatable runtime test
+
+Run [verify_collection.py](fluent-bit/verify_collection.py) with the existing local Python installation while both services are running and the laboratory is idle.
+
+```powershell
+python infrastructure/fluent-bit/verify_collection.py
+```
+
+The script uses a disposable Docker-managed volume, network-disabled collector and short-lived writer to test raw whitespace, unusual field order, UTF-8 text, the original timestamp, a deliberately oversized synthetic record and rename-and-create rotation. The fixture uses the same collector configuration and an anonymous state volume, and the actual Cowrie logs are untouched by fixture writes. The test removes its disposable containers and volumes when finished.
+
+The script then compares the complete active Cowrie source records to the decoded `raw_event` values byte-for-byte in order, verifies a temporary laboratory client can open and close an SSH connection without authenticating, and checks the two resulting events. It stops Fluent Bit gracefully, reads a temporary copy of its SQLite checkpoint and confirms the byte offset equals the complete source log size. A second harmless connection occurs while Fluent Bit is stopped. The script restarts the same collector container, waits for both offline records, and checks the updated output against the source line sequence and counts after additional flush cycles. Finally, it confirms Cowrie's container, named volumes, SSH listener and isolation settings have been preserved, then reports resource measurements. Both services remain running.
+
+Repeat the controlled test while the same verification collector and its output history are retained, the active source file has not rotated, and no other clients are writing events. Docker output retention and a previous rotation or collector recreation can prevent a later full-history stdout comparison. A fresh verification instance with a separate verification checkpoint is required for another full active-file backfill test in that situation. No production checkpoint may be reused or removed for verification.
+
+### Validation results – 20 December 2026
+
+| Check | Observed result |
+| --- | --- |
+| Image verification | Fluent Bit 5.2.2, manifest and local digest matched, Linux amd64 |
+| Configuration checks | Compose validation and Fluent Bit binary dry-run passed without warnings |
+| Initial collection | 8 existing Cowrie records, 8 exact `raw_event` matches |
+| Online harmless connection | Session `c4822027d4eb`, 2 exact matches (connect and close) |
+| Clean shutdown | Exit code 0; persisted SQLite offset 4,542 bytes, equal to complete source bytes at shutdown |
+| Connection while collector stopped | Session `8985521e17b9`, 2 new events collected after restart |
+| Final raw-event comparison | 12/12 records, 5,213 original content bytes, correct order and zero extra records |
+| Raw fixture | Whitespace, field order, UTF-8, escaped characters and original timestamps retained exactly |
+| Oversized fixture | A 300,016-byte record skipped; subsequent normal-sized record retained |
+| Rotation fixture | New active-file and late old-file records both collected once |
+| Isolation | Network mode `none`, no published ports, non-root user, dropped capabilities, read-only Cowrie log mount, verification-only state mount |
+| Cowrie continuity | Container `a7ef8df8e1c5` remained running, with original volumes and SSH isolation controls retained |
+| Collector continuity | Container `07ccd44eb1e9` resumed using the original verification state volume |
+| Temporary test resources | All disposable clients, fixture collector and fixture volumes removed |
+
+The first rotation fixture used a Windows host bind mount and did not pass the exact comparison after rotation. A disposable Linux Docker-managed volume was used for the successful test because it matches the actual Cowrie log volume's filesystem semantics. No writes were made to real Cowrie logs by the fixture.
+
+| Resource observation (post-restart idle snapshots) | Actual use | Configured limit |
+| --- | --- | --- |
+| Fluent Bit memory | 4.883 MiB | 128 MiB |
+| Fluent Bit CPU | 0.05% | 0.25 CPU |
+| Cowrie memory | 45.52 MiB | 512 MiB |
+| Cowrie CPU | 0.00% | 0.5 CPU |
+
+Neither service was OOM-killed. The combined hard memory budget remains 640 MiB and the CPU limit totals 0.75 logical CPU, within the Docker Desktop allocation of 2 GB RAM and two logical processors. Stage 2.3 passed without resource limit adjustments.
+
+## Stage 2.5 end-to-end Cowrie-to-backend integration
+
+### Network, image and resource boundaries
+
+The opt-in `ingestion` Compose profile adds `backend-ingestion` and `fluent-bit-ingestion`. They share only `hia-cowrie-lab_ingestion_lab`, an internal IPv4 bridge with isolated gateway mode and masquerading disabled. Cowrie stays on its original `cowrie_lab` network and its service configuration and resource limits are unchanged. The collector reads `cowrie_logs` read-only and has no direct Cowrie network attachment. All services use non-root accounts, read-only root filesystems, dropped capabilities and no-new-privileges. No host ports, privileged containers or Docker socket mounts are used.
+
+| Service | Account | Memory / CPU limits | Necessary mounts |
+| --- | --- | --- | --- |
+| Cowrie | 999:999 | 512 MiB / 0.5 CPU | Original three volumes and read-only configuration |
+| Backend ingestion | 1000:1000, group 999 | 256 MiB / 0.5 CPU | Server certificate, private key and source digest registry, read-only |
+| Fluent Bit ingestion | 65532:65532, group 999 | 128 MiB / 0.25 CPU | Cowrie logs read-only, ingestion state writable, CA and configuration read-only |
+
+The [backend Dockerfile](../backend/Dockerfile) uses the official Node.js 24.24.0 bookworm-slim LTS image, pinned to OCI index digest `sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202` (amd64 manifest `sha256:1e2a191da7ef812346099744c3eabe9206ad21fdde53e9c2f5d2eaa76aeb60e0`). The multi-stage build uses `npm ci` with the committed lockfile, compiles TypeScript, prunes development dependencies and copies only the built application and runtime dependencies. The backend build context excludes environment files and installed host dependencies. Build and image pulls require network access; the running ingestion services do not. See the [Node.js release](https://nodejs.org/en/blog/release/v24.24.0) and [official Node image](https://hub.docker.com/_/node/).
+
+### Local certificates and credentials
+
+From the repository root, generate the laboratory material once. The [generator](ingestion/generate_secrets.py) uses the Python cryptography library already present in the pinned Cowrie image inside an automatically removed, network-disabled container, without installing packages. It writes a 30-day RSA laboratory CA certificate and a server certificate with DNS SAN `backend-ingestion`, with the server private key, a random 32-byte integration token in a generated Fluent Bit output include and its SHA-256 digest registry for the backend. The CA private key is ephemeral and is discarded. The generator refuses to overwrite an existing secret directory. All generated files are in the ignored `infrastructure/ingestion/secrets/` directory; do not display, export or commit their contents.
+
+```powershell
+python infrastructure/ingestion/generate_secrets.py
+```
+
+Files are created with mode `0640`, owned by the helper UID/GID 999. The two non-root services are granted supplementary group 999 and receive only their required individual read-only file mounts. This preserves Cowrie's ownership and permissions. On the Windows Docker Desktop laboratory, initial mode `0600` prevented the non-root services from reading their files; targeted group access resolved the startup failure. Keep the local secret directory accessible only to authorized workstation users. Rotate expired material or compromised credentials as a separate controlled operation and keep the CA trust and server identity consistent.
+
+The [ingestion configuration](fluent-bit/ingestion.conf) uses the same unparsed Tail raw string behavior as Stage 2.3 and includes the generated HTTP output from [the template](fluent-bit/http-output.conf.template). The output sends JSON arrays to `https://backend-ingestion:8443/api/v1/ingestion/events`, with Basic credentials, TLS and CA/hostname verification enabled. The API listens only on HTTPS inside the ingestion container. TLS failures and incorrect authentication never authorize events. The backend report endpoint is enabled only for the HTTPS laboratory sink and is restricted by the actual loopback socket address. It returns SHA-256 fingerprints and trusted metadata, with no raw payloads or credentials.
+
+The new `hia-cowrie-lab_fluent_bit_ingest_state` volume contains its own Tail database and filesystem buffer. Verification state is separate. The collector uses a 4-second HTTP response timeout, ten retries, scheduler base/cap 1/5 seconds, 32 MB logical output queue and 256 KiB maximum Tail file buffer. The earlier oversize and rotation limitations still apply. Long outages or overflowing buffers may lose/retry records; the process-local sink is limited to 256 records and 8 MiB, with no durable acknowledgement or deduplication. Backend restarts lose the laboratory receipts even when collector offsets persist, so repeat a full backfill only with intentionally fresh ingestion state and an idle bounded test source.
+
+### Startup, testing and shutdown
+
+Run from the repository root in PowerShell. If the verification collector is running, stop it first, keeping all volumes. Start Cowrie if stopped, build the backend and start only the ingestion services.
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile verification stop fluent-bit
+docker compose -f infrastructure/compose.yaml up -d --pull never cowrie
+python infrastructure/ingestion/generate_secrets.py
+docker compose -f infrastructure/compose.yaml --profile ingestion config --quiet
+docker compose -f infrastructure/compose.yaml --profile ingestion build backend-ingestion
+docker compose -f infrastructure/compose.yaml --profile ingestion up -d --pull never --no-build --no-deps backend-ingestion fluent-bit-ingestion
+python infrastructure/ingestion/verify_pipeline.py
+```
+
+Generate secrets only when the directory is empty, and reuse the existing files for subsequent launches. The verifier expects the active Cowrie log to fit the bounded sink and a running pipeline whose receipts include all current source lines. It uses the existing Stage 2.3 harmless TCP connection helper, compares expected SHA-256 fingerprints and trusted source metadata from the backend's internal HTTPS report, then pauses and unpauses only the backend to exercise a temporary unavailability. The test stops the real ingestion collector temporarily and substitutes disposable network-restricted Fluent Bit probes for the untrusted-CA and hostname-mismatch cases; the original collector is resumed with its offsets intact. The incorrect Basic credential is sent only to the HTTPS listener. A test repeat on the same running pipeline adds four connection/closure records. Run with no other active laboratory clients. A backend process restart invalidates this full-history receipt comparison; do not reuse an advanced checkpoint as proof of receipt after its sink is emptied.
+
+Stop the collector first, followed by the backend and Cowrie when finished. Retain all named volumes and secret files.
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile ingestion stop fluent-bit-ingestion
+docker compose -f infrastructure/compose.yaml --profile ingestion stop backend-ingestion
+docker compose -f infrastructure/compose.yaml stop cowrie
+```
+
+### Results – 20 December 2026
+
+| Verification | Observed result |
+| --- | --- |
+| Backend image | Official pinned Node.js 24.24.0, lockfile build passed |
+| Existing infrastructure regressions | Stage 2.2 retained 18/18 records after recreation; Stage 2.3 matched 22/22 after restart |
+| Initial ingestion | 22 existing source fingerprints, 22 accepted, zero duplicates |
+| Live connection | 2 events from session `dce4527d50f2`, 24 accepted in total |
+| Temporary API unavailability | Collector logged a retry while paused; 2 events from session `6dde295bc733` accepted after unpause |
+| Final raw-event comparison | 26/26 original fingerprints matched, 26 accepted, zero duplicate receipts in the controlled test |
+| Trusted attribution | All accepted events attributed to `cowrie-lab`, type `cowrie`, with server receipt times |
+| TLS | Trusted CA and hostname accepted; untrusted CA and mismatched hostname rejected in HTTPS and actual Fluent Bit probes |
+| Authentication | Incorrect credential returned HTTP 401; non-loopback report returned 404 |
+| Runtime isolation | Original Cowrie isolation retained; ingestion network contained only backend and collector during operation |
+| Regression tests | 56 backend tests passed, including the 50 from Stage 2.4; type check and production build passed |
+
+Post-retry resource measurements from `docker stats` were 25.92 MiB / 0.00% CPU for backend, 5.926 MiB / 0.04% CPU for ingestion Fluent Bit and 45.48 MiB / 0.00% CPU for Cowrie. The redundant Stage 2.3 collector was stopped with its verification volume retained. Combined configured memory limits are 896 MiB and CPU limits 1.25 logical CPUs. Controlled retry recovery establishes neither durable delivery nor exactly-once processing. All 26 accepted events remain in the current backend process only.
