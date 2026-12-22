@@ -11,7 +11,7 @@
 
 ## Review workflow
 
-- Pull request #4 must not be merged while the oversized collector-chunk issue below remains unresolved.
+- The project owner accepted the unresolved oversized collector-chunk risk for the isolated, low-volume university MVP. The issue remains deferred reliability work, not a resolved defect.
 
 ## Stage 4.2 — validated
 
@@ -62,7 +62,7 @@
 - The final backend suite passed 71 tests, plus typecheck and build. A per-record Fluent Bit output experiment was rejected after it silently lost one synthetic record on a connection reset; the live collectors were restored to whole-chunk mode and their retry behavior was reverified.
 - Remaining limitations: finite collector buffers/retries may lose data in prolonged outages; whole-batch retry or disconnect can duplicate confirmed or ambiguous submissions; publication UUIDs are not stable idempotency keys. There is no exactly-once guarantee.
 
-## Oversized collector-chunk investigation (blocked)
+## Oversized collector-chunk investigation (deferred)
 
 - Restarted the existing six laboratory containers without recreating their volumes. The existing production queue retained 48 ready messages at the post-start check.
 - Reproduced the blocker in an isolated topology: a valid 9,003,591-byte synthetic HTTPS batch received HTTP 413; a separate actual oversized synthetic chunk sent by the pinned Fluent Bit image was classified as non-retryable. The synthetic queue and network were removed; application events were not consumed.
@@ -70,10 +70,11 @@
 - The candidate did not establish safe behavior above its new limit: the temporary Fluent Bit collector exited with code 139 during an oversized filesystem-buffer retention test before retry and restart recovery could be verified. No Docker OOM event was observed; the cause remains unconfirmed. Merely moving the limit with indefinite retries could leave an oversized chunk stuck until the finite buffer fills, so this is not a validated correction.
 - The checked-in backend, Compose configuration and backend image tag were restored; the unvalidated experimental diff is retained only as `infrastructure/ingestion/runtime/oversize-investigation-experimental.patch`, an ignored runtime file. The disposable test directory and labeled test volume were removed after verifying their identity; the temporary server, network and empty synthetic queue were also removed. Existing laboratory volumes and queued events were preserved.
 - The restored baseline passed 71 backend tests, typecheck, build and combined Compose validation. The six existing services remained running and RabbitMQ was healthy. No new live honeypot regression was attempted after the unresolved retention test failure; previous Phase 4 results above remain historical evidence.
-- PR #4 remains blocked and must stay draft. A reliable bounded streaming/spooling parser or a tested loss-safe chunk-splitting boundary is required, with controlled over-limit, restart, retry, exact-content and resource tests. Buffer exhaustion and invalid or individually oversized records must remain explicitly documented.
+- Future reliability work must establish a reliable bounded streaming/spooling parser or a tested loss-safe chunk-splitting boundary, with controlled over-limit, restart, retry, exact-content and resource tests. Buffer exhaustion and invalid or individually oversized records must remain explicitly documented.
 
 ## Isolated MVP risk assessment
 
 - The 8 MiB ingestion limit can reject a valid Fluent Bit chunk with HTTP 413, which the pinned output treats as non-retryable. A whole chunk can consequently be lost. The collector chunk target is not a hard request-size bound, and the largest previously observed normal request does not establish one. Finite retries and buffering can also cause loss during outages; retries can produce duplicates.
-- For a controlled, low-volume, isolated university demonstration, the project owner may explicitly accept this known limitation if complete event capture is not a requirement. Keep sessions bounded, monitor collector errors including HTTP 413 and non-retryable chunks, and preserve the source logs and volumes where possible; source log rotation and collector buffering still limit retention. Queue counts and the absence of observed errors do not prove completeness.
-- This risk is not appropriate for evidence collection or experiments that depend on complete event capture, nor for production use. Do not describe delivery as lossless or exactly once. PR #4 remains draft and is not ready to merge against the existing no-loss requirement; this assessment does not constitute approval or resolve the blocker.
+- The project owner explicitly accepted this known limitation for the isolated, low-volume university MVP. Keep sessions bounded, monitor collector errors including HTTP 413 and non-retryable chunks, and preserve the source logs and volumes where possible; source log rotation and collector buffering still limit retention. Queue counts and the absence of observed errors do not prove completeness.
+- This risk is not appropriate for evidence collection or experiments that depend on complete event capture, nor for production use. Do not describe delivery as lossless or exactly once.
+- Deferred reliability and assurance work: prevent loss from oversized valid chunks within bounded resources; verify recovery and exact content under resets, retries and buffer exhaustion; and design collection-gap reporting for rejected chunks, exhausted buffering and other observable loss. Reporting must communicate detection limits and must not imply that every gap can be detected.
