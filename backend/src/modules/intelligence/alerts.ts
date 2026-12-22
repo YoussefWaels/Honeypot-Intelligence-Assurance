@@ -48,10 +48,16 @@ export class AlertRepository {
    */
   async bursts(ids: readonly string[]): Promise<Record<string, Burst>> {
     if (!ids.length) return {};
-    const { rows } = await this.db.query(`WITH failures AS (
-        SELECT a.alert_id, a.observed_from, a.window_seconds, n.raw_event_id, CASE WHEN n.occurred_at > r.received_at + interval '300 seconds' THEN r.received_at ELSE COALESCE(n.occurred_at, r.received_at) END AS at
-        FROM hia.detection_alerts a JOIN hia.normalized_events n ON n.source_ip = a.source_ip JOIN hia.raw_events r ON r.publication_id = n.raw_event_id AND r.source_id = a.source_id AND r.honeypot_type = a.honeypot_type
-        WHERE a.alert_id = ANY($1::uuid[]) AND n.original_event_type = 'cowrie.login.failed' AND n.category = 'authentication' AND (a.scope = 'all' OR NOT ${knownTestSql('$2', '$3', '$4')})
+    // Whether an event is a known test costs far more than the rest, so it is asked once for each event and not again for every alert of one source.
+    const { rows } = await this.db.query(`WITH chosen AS MATERIALIZED (SELECT alert_id, source_id, honeypot_type, source_ip, scope, observed_from, window_seconds FROM hia.detection_alerts WHERE alert_id = ANY($1::uuid[])
+      ), streams AS (SELECT source_id, honeypot_type, source_ip, min(observed_from) AS earliest, max(observed_from) + interval '1 day' AS latest FROM chosen GROUP BY 1, 2, 3
+      ), logins AS MATERIALIZED (
+        SELECT s.source_id, s.honeypot_type, s.source_ip, n.raw_event_id, t.at, ${knownTestSql('$2', '$3', '$4')} AS test
+        FROM streams s JOIN hia.normalized_events n ON n.source_ip = s.source_ip JOIN hia.raw_events r ON r.publication_id = n.raw_event_id AND r.source_id = s.source_id AND r.honeypot_type = s.honeypot_type
+          CROSS JOIN LATERAL (SELECT CASE WHEN n.occurred_at > r.received_at + interval '300 seconds' THEN r.received_at ELSE COALESCE(n.occurred_at, r.received_at) END AS at) t
+        WHERE n.original_event_type = 'cowrie.login.failed' AND n.category = 'authentication' AND t.at >= s.earliest AND t.at < s.latest
+      ), failures AS (
+        SELECT a.alert_id, a.observed_from, a.window_seconds, l.raw_event_id, l.at FROM chosen a JOIN logins l USING (source_id, honeypot_type, source_ip) WHERE a.scope = 'all' OR NOT l.test
       ), following AS (
         SELECT *, at - lag(at) OVER w >= window_seconds * interval '1 second' AS paused, row_number() OVER w AS n FROM failures WHERE at >= observed_from AND at < observed_from + interval '1 day' WINDOW w AS (PARTITION BY alert_id ORDER BY at, raw_event_id)
       ), burst AS (SELECT *, count(*) FILTER (WHERE paused) OVER (PARTITION BY alert_id ORDER BY n) AS pauses FROM following WHERE n <= ${MAX_FAILURES})

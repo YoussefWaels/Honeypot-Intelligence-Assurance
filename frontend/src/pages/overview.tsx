@@ -12,7 +12,7 @@ import { Mark, TYPES } from '@/components/honeypot';
 import { HourComb } from '@/components/hour-comb';
 import { BarRow, Bars, PageHeader } from '@/components/page';
 import { EmptyState, LoadingState, QueryView } from '@/components/states';
-import { SeverityIcon, severityName, StatusIcon, StatusText, verdict, type Tone } from '@/components/status';
+import { honeypotHealth, SeverityIcon, severityName, StatusIcon, StatusText, verdict, type Tone } from '@/components/status';
 import { Time, useZone } from '@/components/time';
 import { Card, CardTitle } from '@/components/ui/card';
 import { eventTypeName, serviceName } from '@/lib/event-types';
@@ -79,7 +79,8 @@ function WorthALook({ alerts, honeypots, failed }: { alerts: Alert[] | undefined
       note={<>{severityName(alert.severity)} severity, <Time value={alert.detectedAt} short />{', '}<Captured value={alert.sourceIp} />{alert.includesTestActivity && <> <TestLabel /></>}</>} />),
     ...group(['Warning'], 'warning', (count, name) => `${name} has ${count === 1 ? 'a warning' : `${count} warnings`}`),
     ...unassessed.length < all.length ? unassessed.map(({ instanceId, name }) => <LookRow key={`none ${instanceId}`} icon={<StatusIcon tone="unknown" className="size-4.5" />} title={`${name} has not been assessed`} note="It is not known whether it works." link={about(instanceId)} />) : [],
-    ...group(['Not Assessed'], 'unknown', (count, name) => `${units(count, 'check')} of ${name} not assessed`)];
+    ...group(['Not Assessed'], 'unknown', (count, name) => `${units(count, 'check')} of ${name} not assessed`),
+    ...all.filter(({ checks, statusReason }) => checks && statusReason === 'outdated').map(({ instanceId, name }) => <LookRow key={`old ${instanceId}`} icon={<StatusIcon tone="unknown" className="size-4.5" />} title={`${name} was last assessed more than 24 hours ago`} note="Its current status is not known." link={about(instanceId)} />)];
   if (rows.length) return <ul>{rows.slice(0, LOOK)}</ul>;
   const unknown = unassessed.length === all.length;
   return <div className="px-5 pt-2 pb-6"><p className="flex items-center gap-2.5 font-semibold">{unknown ? <StatusIcon tone="unknown" className="size-4.5" /> : <Check aria-hidden strokeWidth={1.8} className="size-4.5 text-passed" />}{unknown ? 'Not checked yet' : 'Nothing needs you'}</p>
@@ -106,9 +107,11 @@ function Numbers({ data: { totals, from }, week, selection }: { data: Overview; 
     <div className="mt-1 flex items-end justify-between gap-3"><p className="font-display text-[38px] leading-[1.1] font-[650]">{link ? <Link {...link} aria-label={`${totals[key].toLocaleString()} ${label.toLowerCase()}, show them`} className="rounded hover:underline">{totals[key].toLocaleString()}</Link> : totals[key].toLocaleString()}</p>
       {week && <span title="The last 7 days"><Trend values={week.days.map((day) => day.available ? day[key] : null)} /></span>}</div><p className="mt-1.5 text-sm text-text-muted">{note}</p></div>)}</section>;
 }
-function Trust({ honeypot: { instanceId, name, latestAssessment } }: { honeypot: Honeypot }): ReactNode {
-  return <div className="row gap-3.5"><QueryView query={useLatestReport(instanceId)} loading="h-16">{({ report }) => { const cells = cellsOf(report); return <><CheckComb name={name} cells={cells} className="w-[116px] shrink-0" />
-    <div className="min-w-0"><Link to={{ pathname: '/assurance', search: new URLSearchParams({ honeypot: instanceId }).toString() }} className="row-link font-semibold [overflow-wrap:anywhere]">{name}</Link><p className="mt-1"><StatusText {...verdict(report ?? latestAssessment)} /></p><p className="mt-1 text-sm text-text-muted">{report ? score(cells) : 'No assessment yet'}</p></div></>; }}</QueryView></div>;
+/** An old result is not shown as if it were current. A failure stays visible until a newer assessment replaces it. */
+function Trust({ honeypot }: { honeypot: Honeypot }): ReactNode {
+  const { instanceId, name, latestAssessment, statusReason } = honeypot, outdated = statusReason === 'outdated';
+  return <div className="row gap-3.5"><QueryView query={useLatestReport(instanceId)} loading="h-16">{({ report }) => { const cells = cellsOf(report), result = verdict(report ?? latestAssessment); return <><CheckComb name={name} cells={cells} className="w-[116px] shrink-0" />
+    <div className="min-w-0"><Link to={{ pathname: '/assurance', search: new URLSearchParams({ honeypot: instanceId }).toString() }} className="row-link font-semibold [overflow-wrap:anywhere]">{name}</Link><p className="mt-1"><StatusText {...outdated && result.tone === 'success' ? honeypotHealth(honeypot) : result} /></p><p className="mt-1 text-sm text-text-muted">{report ? score(cells) : 'No assessment yet'}{report && outdated && <>. Assessed <Time value={report.completedAt} short />.</>}</p></div></>; }}</QueryView></div>;
 }
 
 const SHOWN = 5, MAX_FILTER_LENGTH = 200;

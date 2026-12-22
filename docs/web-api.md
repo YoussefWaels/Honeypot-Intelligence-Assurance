@@ -76,7 +76,7 @@ Event lists, details, alert evidence and exports mask credential-like values as 
 
 - fields named like a password, secret, token, key, cookie or authorization;
 - the password in Cowrie's login messages, and other copies of a password of four or more characters in the same event;
-- URL credentials, `password=` pairs, password options, authorization headers, private keys, and commands such as `chpasswd`;
+- URL credentials, `password=` pairs, password options, authorization headers, private keys, commands such as `chpasswd` or text piped to `passwd`, and the password options of `curl`, `mysql`, `useradd` and `usermod`;
 - text typed at a password prompt.
 
 Masking recognizes known formats, so an unusual secret in free text can remain visible. Only `GET /events/{id}/raw` returns the exact stored text. Show it only after a deliberate action.
@@ -188,7 +188,7 @@ Operational data is the default. `includeTestActivity=true` adds [known test act
 Values match the stored data, with these exceptions:
 
 1. Credentials are masked by the same rules as on the pages.
-2. A value that starts with `=`, `+`, `-`, `@`, a tab or a line break, also after spaces, gets an apostrophe in front, so that a spreadsheet does not run it as a formula.
+2. A value that starts with `=`, `+`, `-`, `@`, a tab or a line break, also after spaces, gets an apostrophe in front, so that a spreadsheet does not run it as a formula. The same applies after a semicolon, tab or line break inside a value, because Excel splits cells at semicolons in many regions.
 3. Hidden characters are written out, such as `\u{202e}`.
 
 The original record is never included.

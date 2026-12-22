@@ -212,6 +212,20 @@ async function main(): Promise<void> {
     await admin.query("UPDATE hia.assessments SET started_at = started_at - interval '3 days', completed_at = completed_at - interval '2 days'");
     assert.deepEqual(await call('GET', `/honeypots/${ssh.instanceId}`, 200).then((h) => [h.status, h.statusReason]), ['unknown', 'outdated']);
 
+    // One source that keeps coming back raises many alerts. Their failed logins must still be counted well within the query limit. The dates are after the test labels, as in real use.
+    await admin.query(`CREATE TEMP TABLE persistent AS SELECT gen_random_uuid() AS id, n, timestamptz '2030-01-10T00:00:00Z' + (n / 50) * interval '10 minutes' + (n % 50) * interval '1 second' AS at FROM generate_series(0, 4999) n;
+      INSERT INTO hia.raw_events(publication_id, source_id, honeypot_type, received_at, envelope_version, raw_event) SELECT id, '${ssh.sourceId}', 'cowrie', at, 1, '"x"' FROM persistent;
+      INSERT INTO hia.normalized_events(raw_event_id, original_event_type, category, occurred_at, source_ip, attributes, analysis_pending) SELECT id, 'cowrie.login.failed', 'authentication', at, '192.0.2.99', '{}', false FROM persistent;
+      INSERT INTO hia.detection_alerts(alert_id, rule_revision_id, rule_key, scope, threshold, window_seconds, severity, observed_from, observed_to, source_id, honeypot_type, source_ip, evidence_ids, description)
+        SELECT gen_random_uuid(), '${settings.revisionId as string}', 'repeated_failed_authentication', 'exclude-known-test', 5, 60, 'medium', min(at), max(at), '${ssh.sourceId}', 'cowrie', '192.0.2.99', array_agg(id ORDER BY at), 'x' FROM persistent WHERE n % 50 < 5 GROUP BY n / 50;
+      INSERT INTO hia.test_activities(activity_id, purpose, instance_id, source_ip, starts_at, ends_at) SELECT gen_random_uuid(), 'experiment', '${ssh.instanceId}', '192.0.2.249', at, at + interval '1 minute' FROM (SELECT timestamptz '2029-12-01T00:00:00Z' + n * interval '1 hour' AS at FROM generate_series(1, 30) n) labels;
+      ANALYZE`);
+    const asked = performance.now(), many = await call('GET', '/alerts?sourceIp=192.0.2.99&limit=100', 200);
+    const took = Math.round(performance.now() - asked);
+    console.log(`Alerts of a persistent source: ${took} ms`);
+    assert.ok(took < 5000, `Alerts of a persistent source took ${took} ms`);
+    assert.deepEqual([many.items.length, new Set(many.items.map((item: Json) => item.failedLogins.count))], [100, new Set([50])]);
+
     // Sessions end by signing out, idling, reaching the absolute limit, or a password change.
     await call('POST', '/auth/sign-out', 204); cookie = `hia_session=${token}`; await call('GET', '/auth/session', 401);
     for (const expire of ["last_seen_at = clock_timestamp() - interval '31 minutes'", "created_at = created_at - interval '13 hours', expires_at = clock_timestamp() - interval '1 second'"]) {

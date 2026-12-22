@@ -6,7 +6,13 @@ const MIN_REPEATED = 4;
 const secretKey = /pass(word|wd|phrase|code)?$|^pwd$|secret|token|credential|authorization|cookie|(api|private)[_-]?key/i;
 const userKey = /^user(name)?$/i;
 /** Commands that set or carry a password in forms that cannot be separated reliably from the rest of the text. */
-const passwordCommand = /\bchpasswd\b|\bsshpass\b|-----BEGIN [A-Z ]{0,30}PRIVATE KEY/;
+const passwordCommand = /\bchpasswd\b|\bsshpass\b|\|\s{0,5}(?:(?:sudo|busybox)\s{1,5}){0,2}(?:(?:\/usr)?\/bin\/)?passwd\b|\bpasswd\b[^|;&\n]{0,100}<<|-----BEGIN [A-Z ]{0,30}PRIVATE KEY/;
+/** Short options that carry a password only in these commands. */
+const commandOptions = [
+  [/\bcurl\b/, /(\s(?:-[uU]\s{0,5}|--(?:proxy-)?user[\s=]{1,5}))("[^"]*"|'[^']*'|\S+)/g],
+  [/\b(?:mysql|mariadb)/, /(\s-p)("[^"]*"|'[^']*'|\S+)/g],
+  [/\b(?:useradd|usermod)\b/, /(\s-p\s{0,5})("[^"]*"|'[^']*'|\S+)/g],
+] as const;
 
 /** Masks credential-like parts of untrusted text. Every pattern takes linear time. */
 function maskText(text: string, secrets: readonly string[]): string {
@@ -19,6 +25,7 @@ function maskText(text: string, secrets: readonly string[]): string {
     .replace(/\b(basic|bearer|digest)\s{1,5}[a-z0-9+/=._~-]{6,}/gi, `$1 ${MASK}`)
     .replace(/((?:pass(?:word|wd|phrase|code)?|pwd|secret|token|api[_-]?key)["']?\s{0,5}[=:]\s{0,5})("[^"]*"|'[^']*'|[^\s&;,]+)/gi, `$1${MASK}`)
     .replace(/(--?(?:pass(?:word|wd)?|token|secret)\s{1,5})\S+/gi, `$1${MASK}`);
+  for (const [command, option] of commandOptions) if (command.test(result)) result = result.replace(option, `$1${MASK}`);
   for (const secret of secrets) result = result.replaceAll(secret, MASK);
   return result;
 }

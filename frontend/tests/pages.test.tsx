@@ -5,7 +5,7 @@ import type { AssessmentSummary, CheckStatus } from '@/api/types';
 import { assessmentStatus, checkStatus, honeypotHealth, StatusBadge } from '@/components/status';
 import { visibleText } from '@/components/captured';
 import { fillBuckets, formatShort, periodStart } from '@/lib/time';
-import { alert, E1, details, event, events, honeypot, open, overview, signedIn, unassessed, week } from './server';
+import { alert, check, E1, details, event, events, honeypot, open, overview, report, signedIn, unassessed, week } from './server';
 
 const latest = honeypot().latestAssessment!;
 test('only a current, available honeypot that passed every check is healthy', () => {
@@ -45,6 +45,20 @@ test('the overview shows the API numbers and counts only healthy honeypots', asy
   expect(screen.getByText(/OpenCanary laboratory has not been assessed\./)).toBeInTheDocument();
   expect(screen.queryByText(/passed every check/)).toBeNull();
   expect(within(screen.getByRole('navigation', { name: 'Main' })).getAllByRole('link').map((link) => link.textContent)).toEqual(['Overview', 'Events', 'Alerts1, 1 alert in the last 7 days', 'Honeypots', 'Assurance', 'Report']);
+});
+test('an old assessment does not look like a current one', async () => {
+  const passed = { 'GET /overview': { body: overview([honeypot()], { recentAlerts: [] }) }, 'GET /honeypots/cowrie-lab/assessments/latest': { body: { report: report([check('one', 'Passed')]) } } };
+  signedIn({ ...passed, 'GET /honeypots': { body: { items: [honeypot()] } } });
+  const { unmount } = open();
+  expect(await screen.findByText('Nothing needs you')).toBeInTheDocument();
+  expect(await screen.findByText('All passed')).toBeInTheDocument();
+  unmount();
+  signedIn({ ...passed, 'GET /honeypots': { body: { items: [honeypot({ status: 'unknown', statusReason: 'outdated' })] } } });
+  open();
+  expect(await screen.findByRole('link', { name: 'Cowrie laboratory was last assessed more than 24 hours ago' })).toBeInTheDocument();
+  expect(await screen.findByText('Outdated')).toBeInTheDocument();
+  expect(screen.queryByText('Nothing needs you')).toBeNull();
+  expect(screen.queryByText('All passed')).toBeNull();
 });
 test('empty data gives explanations, not an empty chart', async () => {
   signedIn({ 'GET /overview': { body: overview([], { totals: { events: 0, uniqueSourceIps: 0, failedLogins: 0, honeypots: 0, alerts: 0 }, activity: { bucket: 'day', points: [] }, breakdown: { instances: [], categories: [], services: [], eventTypes: [], sources: [] }, recentAlerts: [] }) }, 'GET /honeypots': { body: { items: [] } }, 'GET /event-filters': { body: { instances: [], eventTypes: [], services: [] } }, 'GET /overview/week': { body: week({ hours: [], totals: { events: 0, uniqueSourceIps: 0, failedLogins: 0, alerts: 0 } }) } });

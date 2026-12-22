@@ -32,7 +32,8 @@ Choose the last 24 hours, the last 7 days or all time. "Last 24 hours" is the cu
 
 - **Title:** states the result. It says that everything passed only if every honeypot has a finished assessment without a failed, warning or not assessed check.
 - **When attackers came:** one row per day and one cell per hour. An empty cell means "None recorded", not that the honeypot was listening. Point at a cell or use the arrow keys to see its number. Screen readers get the same data as a table.
-- **Worth a look:** up to three rows, checks that need attention first, then the newest alerts.
+- **Worth a look:** up to three rows, checks that need attention first, then the newest alerts. An assessment older than 24 hours is listed as not current.
+- **Can you trust the honeypots?:** the latest assessment of each honeypot. A passed one older than 24 hours is shown as **Outdated**, with its time.
 - **Numbers:** compared with the week before only if something was delivered on every day of both weeks.
 - **Events by honeypot:** a period is zero only if a registered honeypot delivered something in it. Striped periods have no such record: it is not known whether they were quiet or not collected. **Show as table** gives the same numbers.
 - **Breakdowns:** the most frequent values. The rest is in one row, so the list adds up to the total.
@@ -189,6 +190,14 @@ On 23 December 2026, for the redesign, CSV export and report, these passed: 422 
 Two problems were found and fixed. The weekly summary was sometimes too slow because PostgreSQL [compiled its query](web-api.md#security-design). Two pages scrolled sideways on a phone.
 
 Two ingestion tests with deadlines of 50 and 60 ms each failed once while the laptop was busy, and passed in the repeats. That code was not changed. On Windows, start the tests from a folder path with a capital drive letter: with `c:`, Vitest can stop before any test runs.
+
+### Review before the pull request
+
+An independent review on the same day found and fixed four problems: the alert query exceeded its 10-second limit for one very persistent source, some common commands showed their password, a formula could follow a separator inside an exported value, and the overview showed an outdated assessment as current.
+
+After the fixes, 438 backend tests, 84 component tests, all 17 browser tests, both typechecks and builds, Compose validation and the API verifier on isolated PostgreSQL passed. One ingestion test with a 60 ms deadline failed in the first full run and passed in the repeats. The speed test and the page checks with different amounts of data were not repeated.
+
+The web API was then replaced again, on its own, and an assessment of each honeypot stored 8 more labelled test events.
 
 ### Speed
 
