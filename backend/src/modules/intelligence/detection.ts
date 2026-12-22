@@ -101,17 +101,23 @@ export async function evaluateInTransaction(client: QueryClient, input: Evaluati
 }
 
 export interface CurrentRule extends RuleSettings { revisionId: string; createdAt: string }
-/** The revision that automatic analysis uses. */
-async function currentRule(client: QueryClient): Promise<CurrentRule> {
+async function latestRules(client: QueryClient, limit: number): Promise<CurrentRule[]> {
   const result = await client.query(`SELECT revision_id::text AS "revisionId", enabled, threshold, window_seconds AS "windowSeconds",
       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt"
-    FROM hia.detection_rule_settings WHERE rule_key = $1 ORDER BY created_at DESC, revision_id DESC LIMIT 1`, [RULE_KEY]);
-  if (!result.rowCount) throw new Error('Rule settings unavailable');
-  return result.rows[0] as CurrentRule;
+    FROM hia.detection_rule_settings WHERE rule_key = $1 ORDER BY created_at DESC, revision_id DESC LIMIT $2`, [RULE_KEY, limit]);
+  return result.rows as CurrentRule[];
+}
+/** The revision that automatic analysis uses. */
+async function currentRule(client: QueryClient): Promise<CurrentRule> {
+  const [current] = await latestRules(client, 1);
+  if (!current) throw new Error('Rule settings unavailable');
+  return current;
 }
 export class DetectionSettingsRepository {
   constructor(private readonly pool: Pick<pg.Pool, 'connect' | 'query'>) {}
   current(): Promise<CurrentRule> { return currentRule(this.pool); }
+  /** Newest first, so the first one is in use. */
+  history(limit: number): Promise<CurrentRule[]> { return latestRules(this.pool, limit); }
   /** Adds a revision only if the caller saw the current one; null means someone changed it first. Equal settings add nothing. */
   async update(baseRevisionId: string, input: RuleSettings): Promise<CurrentRule | null> {
     const settings = ruleSettingsSchema.parse(input);

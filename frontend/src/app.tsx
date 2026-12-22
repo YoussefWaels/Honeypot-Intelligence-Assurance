@@ -5,8 +5,11 @@ import { PageHeader } from '@/components/page';
 import { LoadingState } from '@/components/states';
 import { ZoneProvider } from '@/components/time';
 import { Button } from '@/components/ui/button';
+import { AlertPage } from '@/pages/alert';
 import { AlertsPage } from '@/pages/alerts';
+import { ComparisonPage, HistoryPage, ReportPage } from '@/pages/assessments';
 import { AssurancePage } from '@/pages/assurance';
+import { DetectionSettingsPage } from '@/pages/detection-settings';
 import { EventsPage } from '@/pages/events';
 import { HoneypotPage, HoneypotsPage } from '@/pages/honeypots';
 import { OverviewPage } from '@/pages/overview';
@@ -27,11 +30,12 @@ function NotFound(): ReactNode { return <><PageHeader title="Page not found" sub
 
 /** Without a session there is only the sign-in page, whatever the address. */
 function Pages(): ReactNode {
-  const { state, check } = useSession(), { pathname, search } = useLocation();
+  const { state, check } = useSession(), { pathname } = useLocation();
   if (state.status === 'loading') return <main className="mx-auto max-w-sm p-8"><LoadingState /></main>;
   if (state.status === 'unavailable') return <Notice title="The server did not answer"><p className="text-sm text-subtle">Check that the web API is running, then try again.</p><Button onClick={() => { void check(); }}>Try again</Button></Notice>;
   if (state.status === 'signed-out') return <SignInPage ended={state.ended} />;
   return <Routes><Route element={<Layout />}><Route index element={<OverviewPage />} /><Route path="honeypots" element={<HoneypotsPage />} /><Route path="honeypots/:instanceId" element={<HoneypotPage key={pathname} />} />
-    <Route path="events" element={<EventsPage />} /><Route path="alerts" element={<AlertsPage key={search} />} /><Route path="assurance" element={<AssurancePage />} /><Route path="*" element={<NotFound />} /></Route></Routes>;
+    <Route path="events" element={<EventsPage />} /><Route path="alerts" element={<AlertsPage />} /><Route path="alerts/settings" element={<DetectionSettingsPage />} /><Route path="alerts/:alertId" element={<AlertPage key={pathname} />} />
+    <Route path="assurance" element={<AssurancePage />} /><Route path="assurance/history/:instanceId" element={<HistoryPage key={pathname} />} /><Route path="assurance/reports/:assessmentId" element={<ReportPage key={pathname} />} /><Route path="assurance/compare" element={<ComparisonPage />} /><Route path="*" element={<NotFound />} /></Route></Routes>;
 }
 export function App(): ReactNode { return <ErrorBoundary><SessionProvider><ZoneProvider><Pages /></ZoneProvider></SessionProvider></ErrorBoundary>; }

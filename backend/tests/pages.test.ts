@@ -12,7 +12,7 @@ beforeAll(() => {
   directory = mkdtempSync(join(tmpdir(), 'hia-pages-'));
   mkdirSync(join(directory, 'pages', 'assets'), { recursive: true });
   for (const [name, content] of [['pages/index.html', '<!doctype html><title>app</title>'], ['pages/assets/index-abc.js', 'export {}'], ['pages/assets/index-abc.js.map', '{}'], ['outside.html', 'outside']] as const) writeFileSync(join(directory, name), content);
-  app = createWebApp({ services: {} as never, users: { findForSignIn: vi.fn() }, sessions: { create: vi.fn(), use: vi.fn(async () => null), end: vi.fn() }, limiter: { begin: vi.fn(), succeeded: vi.fn() } as never,
+  app = createWebApp({ services: {} as never, users: { findForSignIn: vi.fn() }, sessions: { create: vi.fn(), peek: vi.fn(async () => null), use: vi.fn(async () => null), end: vi.fn() }, limiter: { begin: vi.fn(), succeeded: vi.fn() } as never,
     origins: [`http://${HOST}`], ready: async () => true, pages: loadPages(join(directory, 'pages')), log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } });
 });
 afterAll(() => { rmSync(directory, { recursive: true }); });

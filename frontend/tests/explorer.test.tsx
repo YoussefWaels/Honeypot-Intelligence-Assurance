@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, test } from 'vitest';
 import { eventsLink, readSearch } from '@/lib/search';
 import { formatDay, fromField, toField } from '@/lib/time';
-import { alert, details, E1, event, events, honeypot, open, overview, shown, signedIn } from './server';
+import { alert, alertDetails, details, E1, event, events, honeypot, open, overview, shown, signedIn } from './server';
 
 const PAGE = { 'GET /events': { body: events([event()]) } };
 const asked = (calls: ReturnType<typeof signedIn>['calls']) => Object.fromEntries(calls.findLast(({ key }) => key === 'GET /events')!.url.searchParams);
@@ -121,7 +121,7 @@ test('the raw event is loaded only on request, once, and forgotten when hidden',
 test('details link to alerts and related activity without the shared values', async () => {
   const { calls } = signedIn({ ...PAGE, [`GET /events/${E1}`]: { body: details({ sessionId: 'captured-session', alerts: [alert] }) } });
   open(`/events?event=${E1}`);
-  expect(await screen.findByRole('link', { name: 'Repeated failed logins' })).toHaveAttribute('href', '/alerts?period=all&alert=b1');
+  expect(await screen.findByRole('link', { name: 'Repeated failed logins' })).toHaveAttribute('href', '/alerts/b1');
   await userEvent.click(screen.getByRole('link', { name: 'Events in the same session' }));
   expect(await screen.findByText(/does not prove that the same attacker/)).toBeInTheDocument();
   expect(screen.queryByRole('dialog')).toBeNull();
@@ -129,14 +129,15 @@ test('details link to alerts and related activity without the shared values', as
   expect(shown.search + JSON.stringify(shown.state)).not.toContain('captured-session');
 });
 test('overview items open the matching page with the same period and test setting', async () => {
-  const { calls } = signedIn({ ...PAGE, 'GET /overview': { body: overview([honeypot()], { includesTestActivity: true }) }, 'GET /alerts': { body: { items: [], nextCursor: null } }, 'GET /alerts/b1': { body: alert } });
+  const { calls } = signedIn({ ...PAGE, 'GET /overview': { body: overview([honeypot()], { includesTestActivity: true }) }, 'GET /alerts/b1': { body: alertDetails() } });
   open('/?period=all&test=1');
   await userEvent.click(await screen.findByRole('link', { name: 'cowrie.login.failed' }));
   await waitFor(() => { expect(asked(calls)).toEqual({ includeTestActivity: 'true', order: 'newest', limit: '25', eventType: 'cowrie.login.failed' }); });
   expect(shown.search).not.toContain('cowrie.login');
   await userEvent.click(screen.getByRole('link', { name: 'Overview' }));
   await userEvent.click(await screen.findByRole('link', { name: 'Repeated failed logins' }));
-  expect(await within(await screen.findByRole('dialog')).findByText('Five failed sign-ins')).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'What was observed' })).toBeInTheDocument();
+  expect(shown.pathname).toBe('/alerts/b1');
 });
 test('breakdowns add up to the total and show missing values as not available', async () => {
   signedIn({ 'GET /overview': { body: overview([honeypot({ latestAssessment: null, status: 'unknown', statusReason: 'never_assessed' })], { breakdown: { instances: [], categories: [], services: [{ value: 'ssh', count: 30 }, { value: null, count: 2 }], eventTypes: Array.from({ length: 8 }, (_, n) => ({ value: `type-${n}`, count: 5 })) } }) } });

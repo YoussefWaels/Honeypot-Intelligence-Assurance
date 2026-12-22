@@ -59,3 +59,10 @@ export function formatBucket(start: string, unit: 'hour' | 'day', zone: Zone, lo
     : { ...long && { month: 'short', day: 'numeric' }, hour: '2-digit', minute: '2-digit', hourCycle: 'h23', ...zone === 'utc' && { timeZone: 'UTC' } }).format(new Date(start))
     + (long && (unit === 'day' || zone === 'utc') ? ' UTC' : '');
 }
+
+const units = (count: number, unit: string): string => `${count.toLocaleString()} ${unit}${count === 1 ? '' : 's'}`;
+/** Always in seconds, as the rule stores it, with whole minutes or hours beside it. */
+export function formatWindow(seconds: number): string {
+  const larger = seconds >= 3600 && seconds % 3600 === 0 ? units(seconds / 3600, 'hour') : seconds >= 60 && seconds % 60 === 0 ? units(seconds / 60, 'minute') : '';
+  return larger ? `${units(seconds, 'second')} (${larger})` : units(seconds, 'second');
+}

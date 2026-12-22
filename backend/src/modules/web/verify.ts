@@ -120,15 +120,15 @@ async function main(): Promise<void> {
     assert.equal(JSON.parse((await call('GET', `/events/${failures[0]}/raw`, 200)).rawEvent as string).password, CAPTURED);
     await call('GET', `/events/${broken}`, 404); await call('GET', `/events/${broken}/raw`, 200);
 
-    const alerts = await call('GET', '/alerts?sourceIp=192.0.2.50', 200);
-    assert.equal(alerts.items.length, 1);
+    const alerts = await call('GET', `/alerts?sourceIp=192.0.2.50&severity=medium&instanceId=${ssh.instanceId}`, 200);
+    assert.deepEqual([alerts.items.length, alerts.total], [1, 1]);
     const alert = await call('GET', `/alerts/${alerts.items[0].alertId}`, 200);
     assert.deepEqual([alert.severity, alert.rule.threshold, alert.evidence.map((e: Json) => e.eventId)], ['medium', 5, failures]);
     const related = await call('GET', `/alerts/${alert.alertId}/correlations`, 200);
     assert.deepEqual([related.total, related.items[0].eventCount, related.items[0].instances.length], [1, 6, 2]);
     assert.deepEqual((await call('GET', `/events/${failures[2]}`, 200)).alerts.map((a: Json) => a.alertId), [alert.alertId]);
     assert.deepEqual((await call('GET', `/events/${canary}`, 200)).alerts, []);
-    assert.equal((await call('GET', '/alerts?from=2030-01-01T00:00:00Z', 200)).items.length, 0);
+    assert.deepEqual(await call('GET', '/alerts?from=2030-01-01T00:00:00Z', 200).then((page) => [page.items.length, page.total]), [0, 0]);
 
     const settings = await call('GET', '/detection-settings', 200), change = { baseRevisionId: settings.revisionId as string, enabled: true, threshold: 7, windowSeconds: 90 };
     const changed = await call('PUT', '/detection-settings', 200, change);
@@ -136,10 +136,15 @@ async function main(): Promise<void> {
     await call('PUT', '/detection-settings', 409, change);
     assert.equal((await call('PUT', '/detection-settings', 200, { ...change, baseRevisionId: changed.revisionId })).revisionId, changed.revisionId);
     assert.equal(await count('detection_rule_settings'), 2);
+    assert.deepEqual((await call('GET', '/detection-settings/revisions', 200)).items.map((r: Json) => [r.revisionId, r.threshold]), [[changed.revisionId, 7], [settings.revisionId, 5]]);
 
+    const latestRequest = async (id: string): Promise<Json | null> => (await call('GET', `/honeypots/${id}/assessment-requests/latest`, 200)).request as Json | null;
+    assert.equal(await latestRequest(ssh.instanceId), null);
     const requested = await call('POST', `/honeypots/${ssh.instanceId}/assessment-requests`, 202);
     assert.equal((await call('POST', `/honeypots/${ssh.instanceId}/assessment-requests`, 202)).requestId, requested.requestId);
     assert.equal((await call('GET', `/assessment-requests/${requested.requestId}`, 200)).state, 'pending');
+    assert.equal((await latestRequest(ssh.instanceId))?.requestId, requested.requestId);
+    assert.equal(await latestRequest(http.instanceId), null);
     assert.equal((await call('GET', `/honeypots/${ssh.instanceId}/assessments/latest`, 200)).report, null);
     const finish = async (status: 'Passed' | 'Failed'): Promise<string> => {
       const id = await assurance.start(ssh.instanceId, 60_000), at = new Date().toISOString();
@@ -164,6 +169,14 @@ async function main(): Promise<void> {
       await signIn(); await call('GET', '/auth/session', 200);
       await admin.query(`UPDATE hia.web_sessions SET ${expire}`); await call('GET', '/auth/session', 401);
     }
+    // Repeated background requests do not extend a session, and stop working when it ends.
+    await signIn();
+    await admin.query("UPDATE hia.web_sessions SET last_seen_at = clock_timestamp() - interval '29 minutes'");
+    const seen = async (): Promise<string> => String((await admin.query('SELECT max(last_seen_at)::text AS at FROM hia.web_sessions')).rows[0].at), before = await seen();
+    const background = async (): Promise<number> => (await fetch(`${url}/api/v1/honeypots/${ssh.instanceId}/assessment-requests/latest`, { headers: { cookie, 'x-background': '1' } })).status;
+    assert.equal(await background(), 200); assert.equal(await seen(), before);
+    await admin.query("UPDATE hia.web_sessions SET last_seen_at = clock_timestamp() - interval '31 minutes'");
+    assert.equal(await background(), 401);
     await signIn(); assert.equal(await count('web_sessions'), 1); // Expired ones were removed.
     assert.equal(await users.changePassword('verifier', await hashPassword(`${PASSWORD}-2`)), true);
     await call('GET', '/auth/session', 401);

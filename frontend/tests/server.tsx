@@ -1,7 +1,7 @@
 import { render } from '@testing-library/react';
 import { MemoryRouter, useLocation, type Location } from 'react-router';
 import { vi } from 'vitest';
-import type { Alert, EventDetails, EventPage, EventSummary, Honeypot, HoneypotStatus, Overview, Session } from '@/api/types';
+import type { Alert, AlertDetails, AssessmentRequest, AssessmentSummary, Check, CheckStatus, DetectionSettings, EventDetails, EventPage, EventSummary, Honeypot, HoneypotStatus, Overview, Report, Session } from '@/api/types';
 import { App } from '@/app';
 
 export const E1 = '00000000-0000-4000-8000-000000000001';
@@ -15,6 +15,14 @@ export const event = (over: Partial<EventSummary> = {}): EventSummary => ({ even
 export const details = (over: Partial<EventDetails> = {}): EventDetails => ({ ...event(), occurredAt: '2026-01-14T08:15:00.123Z', originalTimestamp: null, destinationIp: null, attributes: {}, alerts: [], ...over });
 export const events = (items: EventSummary[], over: Partial<EventPage> = {}): EventPage => ({ items, nextCursor: null, includesTestActivity: false, total: items.length, totalIsMinimum: false, ...over });
 export const alert: Alert = { alertId: 'b1', severity: 'medium', detectedAt: '2026-01-14T08:15:04.000Z', observedFrom: '2026-01-14T08:15:00.000Z', observedTo: '2026-01-14T08:15:03.000Z', instanceId: 'cowrie-lab', honeypotType: 'cowrie', sourceIp: '192.0.2.10', description: 'Five failed sign-ins', includesTestActivity: false, rule: { key: 'k', title: 'Repeated failed logins', revisionId: 'r', threshold: 5, windowSeconds: 60 } };
+export const alertDetails = (over: Partial<AlertDetails> = {}): AlertDetails => ({ ...alert, rule: { ...alert.rule, explanation: 'Counts failed logins.' }, evidence: [event()], ...over });
+export const settings = (over: Partial<DetectionSettings> = {}): DetectionSettings => ({ revisionId: 'r1', enabled: true, threshold: 5, windowSeconds: 60, createdAt: '2026-01-01T00:00:00.000Z', rule: { key: 'k', title: 'Repeated failed logins', explanation: 'Counts failed logins.' }, ...over });
+export const check = (checkId: string, status: CheckStatus, over: Partial<Check> = {}): Check => ({ checkId, category: 'health', status, title: `Check ${checkId}`, explanation: 'Is it running?', startedAt: '2026-01-14T09:00:00.000Z', endedAt: '2026-01-14T09:00:01.000Z', findings: [], evidence: {}, recommendation: null, ...over });
+export const assessment = (assessmentId: string, over: Partial<AssessmentSummary> = {}): AssessmentSummary => ({ assessmentId, startedAt: '2026-01-14T09:00:00.000Z', completedAt: '2026-01-14T09:00:30.000Z', state: 'completed', overallResult: 'Passed', counts: PASSED, ...over });
+export const report = (checks: Check[], over: Partial<Report> = {}): Report => ({ ...assessment('a1'), counts: Object.fromEntries((['Passed', 'Failed', 'Warning', 'Not Assessed'] as const).map((status) => [status, checks.filter((one) => one.status === status).length])) as Report['counts'],
+  instanceId: 'cowrie-lab', instance: { instanceId: 'cowrie-lab', name: 'Cowrie laboratory', honeypotType: 'cowrie' }, notAssessed: [], notes: [], checks, ...over });
+export const requested = (state: AssessmentRequest['state'], over: Partial<AssessmentRequest> = {}): AssessmentRequest => ({ requestId: 'q1', instanceId: 'cowrie-lab', requestedAt: '2026-01-14T10:00:00.000Z', expiresAt: '2026-01-15T10:00:00.000Z', state,
+  ...state === 'pending' || state === 'expired' ? { assessmentId: null, startedAt: null } : { assessmentId: 'a2', startedAt: '2026-01-14T10:00:20.000Z' }, completedAt: state === 'completed' ? '2026-01-14T10:01:00.000Z' : null, overallResult: state === 'completed' ? 'Warning' : null, ...over });
 export const overview = (honeypots: HoneypotStatus[], over: Partial<Overview> = {}): Overview => ({ from: null, to: null, includesTestActivity: false, totals: { events: 42, uniqueSourceIps: 3, honeypots: honeypots.length, alerts: 1 }, activity: { bucket: 'day', points: [{ start: '2026-01-14T00:00:00Z', count: 42 }] }, breakdown: { instances: [{ value: 'cowrie-lab', count: 42 }], categories: [], services: [{ value: 'ssh', count: 40 }, { value: null, count: 2 }], eventTypes: [{ value: 'cowrie.login.failed', count: 42 }] },
   recentAlerts: [alert], honeypots, ...over });
 

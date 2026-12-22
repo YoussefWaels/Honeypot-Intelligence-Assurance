@@ -65,6 +65,12 @@ export class AssessmentRequestRepository {
     const result = await this.db.query(`SELECT ${requestColumns} FROM hia.assessment_requests r LEFT JOIN hia.assessments a USING (assessment_id) WHERE r.request_id = $1`, [requestId]);
     return (result.rows[0] as AssessmentRequest | undefined) ?? null;
   }
+  /** The most recent request in any state; null if there is none. */
+  async latest(instanceId: string): Promise<AssessmentRequest | null> {
+    const result = await this.db.query(`SELECT ${requestColumns} FROM hia.assessment_requests r LEFT JOIN hia.assessments a USING (assessment_id) WHERE r.instance_id = $1
+      ORDER BY r.requested_at DESC, r.request_id DESC LIMIT 1`, [instanceId]);
+    return (result.rows[0] as AssessmentRequest | undefined) ?? null;
+  }
   /**
    * Takes the oldest pending request for one of the runner's instances and creates its assessment in the same statement.
    * Competing runners cannot take the same request, and an instance that is already being assessed is passed over.
@@ -103,7 +109,8 @@ export function createReport(assessment: Assessment, instance: HoneypotInstance)
   const notAssessed = checks.filter((c) => c.status === 'Not Assessed').map((c) => c.checkId);
   const notes = [REPORT_NOTE];
   if (assessment.state !== 'completed') notes.unshift(`This assessment is ${assessment.state}, so it has no overall result and checks may be missing.`);
-  if (notAssessed.length) notes.unshift(`${notAssessed.length} checks were not assessed. Their results are unknown, whatever the overall result.`);
+  if (notAssessed.length) notes.unshift(notAssessed.length === 1 ? '1 check was not assessed. Its result is unknown, whatever the overall result.'
+    : `${notAssessed.length} checks were not assessed. Their results are unknown, whatever the overall result.`);
   return { ...assessment, instance: { instanceId: instance.instanceId, name: instance.name, honeypotType: instance.honeypotType },
     counts: countStatuses(checks), notAssessed, notes, checks };
 }
@@ -135,7 +142,7 @@ const pageSchema = z.strictObject({ limit: z.number().int().min(1).max(MAX_HISTO
 /** Operations for the API and CLI. They read results and record requests; none of them runs an assessment. */
 export class AssuranceManagement {
   constructor(private readonly assessments: Pick<AssuranceRepository, 'list' | 'find' | 'get' | 'history' | 'latestCompleted'>,
-    private readonly requests: Pick<AssessmentRequestRepository, 'create' | 'get'>) {}
+    private readonly requests: Pick<AssessmentRequestRepository, 'create' | 'get' | 'latest'>) {}
 
   listInstances(): Promise<HoneypotInstance[]> { return this.assessments.list(); }
   private async instance(instanceId: string): Promise<HoneypotInstance> {
@@ -151,6 +158,9 @@ export class AssuranceManagement {
     const request = z.uuid().safeParse(requestId).success ? await this.requests.get(requestId) : null;
     if (!request) throw new AssuranceError('Assessment request not found', 'not_found');
     return request;
+  }
+  async getLatestRequest(instanceId: string): Promise<AssessmentRequest | null> {
+    return this.requests.latest((await this.instance(instanceId)).instanceId);
   }
   async getReport(assessmentId: string): Promise<AssessmentReport> {
     const assessment = z.uuid().safeParse(assessmentId).success ? await this.assessments.get(assessmentId) : null;

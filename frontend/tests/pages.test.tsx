@@ -116,6 +116,7 @@ test('honeypot details list every check with its status', async () => {
   open('/honeypots/cowrie-lab');
   expect(await screen.findByRole('heading', { name: 'Cowrie laboratory' })).toBeInTheDocument();
   expect(await screen.findByText('1 passed, 1 not assessed')).toBeInTheDocument();
+  expect(screen.getByText('Not assessed: Check two')).toBeInTheDocument();
   expect(within(screen.getByText('Check two').closest('li')!).getByText('Not Assessed')).toHaveAttribute('data-tone', 'unknown');
   expect(within(screen.getByText('Check one').closest('li')!).getAllByText('A finding')).toHaveLength(1);
 });

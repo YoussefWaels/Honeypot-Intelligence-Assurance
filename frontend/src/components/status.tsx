@@ -17,7 +17,7 @@ export function StatusBadge({ tone, label }: Status): ReactNode {
   return <span data-tone={tone} className={cn('inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium', badge)}><Icon className="size-3.5" aria-hidden />{label}</span>;
 }
 /** Always shown beside its text. */
-export function StatusDot({ tone }: { tone: Tone }): ReactNode { return <span aria-hidden data-tone={tone} className={cn('size-2.5 shrink-0 rounded-full', TONES[tone].dot)} />; }
+export function StatusDot({ tone }: { tone: Tone | 'none' }): ReactNode { return <span aria-hidden data-tone={tone} className={cn('size-2.5 shrink-0 rounded-full', tone === 'none' ? 'bg-border' : TONES[tone].dot)} />; }
 
 const CHECK_TONES: Readonly<Record<CheckStatus, Tone>> = { Passed: 'success', Warning: 'warning', Failed: 'danger', 'Not Assessed': 'unknown' };
 /** Anything unexpected is shown as unknown, never as a success. */

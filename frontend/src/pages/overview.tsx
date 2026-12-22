@@ -10,7 +10,7 @@ import { EmptyState, QueryView } from '@/components/states';
 import { assessmentStatus, honeypotHealth, StatusDot } from '@/components/status';
 import { Time } from '@/components/time';
 import { Card, CardTitle } from '@/components/ui/card';
-import { eventsLink } from '@/lib/search';
+import { alertsLink, eventsLink } from '@/lib/search';
 import { PERIODS, periodStart } from '@/lib/time';
 
 const more = 'rounded text-sm text-accent-foreground hover:underline';
@@ -20,7 +20,6 @@ export function OverviewPage(): ReactNode {
   const [address, setAddress] = useSearchParams(), named = address.get('period') ?? '', period: Range = Object.hasOwn(RANGES, named) ? named as Range : '7d', includeTestActivity = address.get('test') === '1', name = useHoneypotName();
   const change = (next: { period: Range; test: boolean }): void => { setAddress({ ...next.period !== '7d' && { period: next.period }, ...next.test && { test: '1' } }); };
   const query = useOverview({ from: periodStart(period), includeTestActivity }), selection = { period, includeTestActivity };
-  const alertsLink = (alertId?: string): LinkProps => ({ to: { pathname: '/alerts', search: new URLSearchParams({ period, ...includeTestActivity && { test: '1' }, ...alertId && { alert: alertId } }).toString() } });
   return <><PageHeader title="Security overview"><FilterBar><PeriodFilter value={period} options={RANGES} onChange={(value) => { change({ period: value, test: includeTestActivity }); }} /><TestActivityFilter value={includeTestActivity} onChange={(test) => { change({ period, test }); }} /></FilterBar></PageHeader>
     {includeTestActivity && <TestActivityNotice />}
     <QueryView query={query}>{({ totals, activity, breakdown, from, recentAlerts, honeypots }) => {
@@ -30,7 +29,7 @@ export function OverviewPage(): ReactNode {
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <NumberCard label="Events" value={totals.events.toLocaleString()} tone="info" note={since} link={eventsLink(selection)} />
           <NumberCard label="Unique source IPs" value={totals.uniqueSourceIps.toLocaleString()} tone="info" note={since} link={eventsLink(selection)} />
-          <NumberCard label="Alerts" value={totals.alerts.toLocaleString()} tone="warning" note={since} link={alertsLink()} />
+          <NumberCard label="Alerts" value={totals.alerts.toLocaleString()} tone="warning" note={since} link={alertsLink(selection)} />
           <NumberCard label="Healthy honeypots" value={`${healthy}/${honeypots.length}`} tone={all ? 'success' : 'plain'} note="All checks passed in the last 24 hours" link={{ to: '/honeypots' }} />
         </div>
         <div className="grid gap-4 lg:grid-cols-3">
@@ -42,9 +41,9 @@ export function OverviewPage(): ReactNode {
                 <p className="mt-0.5 text-xs text-muted-foreground">Latest assessment: {latest ? <><span className="text-subtle">{assessmentStatus(latest).label}</span>, <Time value={latest.completedAt} /></> : 'Not available'}</p></div></li>; })}</ul>
               : <EmptyState title="No honeypots registered" />}</Card>
         </div>
-        <Card><div className="mb-3 flex items-baseline justify-between"><CardTitle>Recent alerts</CardTitle><Link {...alertsLink()} className={more}>All alerts</Link></div>
+        <Card><div className="mb-3 flex items-baseline justify-between"><CardTitle>Recent alerts</CardTitle><Link {...alertsLink(selection)} className={more}>All alerts</Link></div>
           {recentAlerts.length ? <ul className="divide-y">{recentAlerts.map((alert) => <li key={alert.alertId} className="flex items-center gap-3 py-3 text-sm">
-            <StatusDot tone="warning" /><div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-4 gap-y-1"><span className="min-w-0 [overflow-wrap:anywhere]"><Link {...alertsLink(alert.alertId)} className="rounded font-medium hover:underline">{alert.rule.title}</Link>{' '}<span className="text-muted-foreground">from {alert.sourceIp}</span>{alert.includesTestActivity && <> <TestLabel /></>}</span><span className="text-subtle"><Time value={alert.detectedAt} /></span></div></li>)}</ul>
+            <StatusDot tone="warning" /><div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-4 gap-y-1"><span className="min-w-0 [overflow-wrap:anywhere]"><Link to={`/alerts/${encodeURIComponent(alert.alertId)}`} className="rounded font-medium hover:underline">{alert.rule.title}</Link>{' '}<span className="text-muted-foreground">from {alert.sourceIp}</span>{alert.includesTestActivity && <> <TestLabel /></>}</span><span className="text-subtle"><Time value={alert.detectedAt} /></span></div></li>)}</ul>
             : <EmptyState title="No alerts in this period" />}</Card>
         {totals.events > 0 && <div className="grid gap-4 lg:grid-cols-3">
           <Breakdown title="Events by honeypot" items={breakdown.instances} total={totals.events} name={name} link={(instanceId) => eventsLink({ ...selection, instanceId })} />

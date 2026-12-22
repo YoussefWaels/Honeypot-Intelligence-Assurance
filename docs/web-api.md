@@ -16,7 +16,7 @@ The honeypot list is therefore view only. The two laboratory honeypots are regis
 | 10.1 | Authentication and protected API | Done |
 | 10.2 | [Frontend foundation](frontend.md) | Done |
 | 10.3 | [Dashboard and event explorer](frontend.md#overview) | Done |
-| 10.4 | Intelligence and assurance pages | Not started |
+| 10.4 | [Intelligence and assurance pages](frontend.md#alerts) | Done |
 
 ## Set up and start
 
@@ -123,14 +123,16 @@ Operational data is the default. `includeTestActivity=true` adds [known test act
 | `GET /event-filters` | Instances, event types and services of stored events, at most 100 of each |
 | `GET /events/{id}` | One event with masked attributes, and the `alerts` that use it as evidence |
 | `GET /events/{id}/raw` | The exact captured text, unmasked. Each view is logged |
-| `GET /alerts` | Alerts, latest detection first. Optional `from`, `to`, `sourceIp`, `instanceId`, `limit`, `cursor` |
+| `GET /alerts` | Alerts, latest detection first. Optional `from`, `to`, `severity` (only `medium` exists), `sourceIp`, `instanceId`, `limit`, `cursor`. `total` counts all that match |
 | `GET /alerts/{id}` | One alert with its rule, explanation and evidence events |
 | `GET /alerts/{id}/correlations` | Related events from the same source IP across honeypots, within an hour of the alert. Optional `windowSeconds`, `limit`, `offset` |
 | `GET /correlations` | The same for any range up to 31 days. Requires `from` and `to`; optional `sourceIp`, `instanceId`, `service`, `windowSeconds`, `limit`, `offset` |
 | `GET /detection-settings` | Current rule settings |
+| `GET /detection-settings/revisions` | The latest 50 revisions, newest first. The first one is in use |
 | `PUT /detection-settings` | Change them. See below |
 | `GET /honeypots`, `GET /honeypots/{id}` | Registered honeypots and their status |
 | `POST /honeypots/{id}/assessment-requests` | Request an assessment (202), with no body |
+| `GET /honeypots/{id}/assessment-requests/latest` | `{ "request": … }`: the most recent request in any state, or `null` |
 | `GET /assessment-requests/{id}` | Follow a request |
 | `GET /honeypots/{id}/assessments` | History, newest first. Optional `limit`, `before`; the next page is `nextBefore` |
 | `GET /honeypots/{id}/assessments/latest` | `{ "report": … }`, or `null` if never assessed |
@@ -148,6 +150,7 @@ Operational data is the default. `includeTestActivity=true` adds [known test act
 - **Related events:** `relatedTo` is an event ID and `relation` is `source` (same source IP) or `session` (same session on the same honeypot). The server looks up the shared value, so it never appears in an address. Other filters still apply. The answer is 404 if the event does not exist or has no such value. A relation does not prove one attacker.
 - **Breakdowns:** the 20 most frequent values of each kind.
 - **Honeypot status:** taken from the availability checks of the latest completed assessment. `available` or `unavailable` applies as of `statusAsOf`, not now. It is `unknown` if the honeypot was never assessed (`never_assessed`), the assessment is more than 24 hours old (`outdated`), or those checks could not run (`not_assessed`). Show `latestAssessment.overallResult` separately: an available honeypot can still have failed other checks.
+- **Repeated requests:** a page that repeats a `GET` by itself must send `X-Background: 1`. The session is checked as usual, but its idle time is not extended.
 - **Assessment requests:** a request stays `pending` until [`assess.py`](assurance.md#requested-assessments) runs on the Docker host. The API cannot start it.
 - **Detection settings:** send the `revisionId` you loaded as `baseRevisionId`. A change adds a revision and applies to later events; counting starts again. Earlier alerts keep their settings. Sending equal values changes nothing.
 - **Correlation:** a shared source IP suggests a relation but does not prove one actor. At most 100 evidence events are returned per group, and `evidenceTruncated` shows when there are more.
@@ -227,7 +230,7 @@ All values are invented.
 }
 ```
 
-`GET /alerts/{id}`. `GET /alerts` returns `items` without `evidence` and `rule.explanation`.
+`GET /alerts/{id}`. `GET /alerts` returns `items` and `total`, without `evidence` and `rule.explanation`.
 
 ```json
 {

@@ -36,6 +36,9 @@ export class UserRepository {
   }
 }
 
+const VALID = `s.token_sha256 = $1 AND u.user_id = s.user_id AND clock_timestamp() < s.expires_at AND clock_timestamp() < s.last_seen_at + $2::integer * interval '1 second'`;
+const SESSION = `u.user_id::text AS "userId", u.username, u.role, ${time('s.expires_at')} AS "expiresAt",
+  ${time("LEAST(s.expires_at, s.last_seen_at + $2::integer * interval '1 second')")} AS "idleExpiresAt"`;
 export class SessionRepository {
   constructor(private readonly db: Pick<pg.Pool, 'query'>, private readonly limits: { idleSeconds: number; absoluteSeconds: number } = SESSION_LIMITS) {}
   /** Returns the token, which is not stored. */
@@ -47,13 +50,16 @@ export class SessionRepository {
     return token;
   }
   /** Finds an unexpired session and extends its idle time, never beyond its absolute limit. */
-  async use(token: string): Promise<Session | null> {
+  use(token: string): Promise<Session | null> {
+    return this.find(token, `UPDATE hia.web_sessions s SET last_seen_at = clock_timestamp() FROM hia.web_users u WHERE ${VALID} RETURNING ${SESSION}`);
+  }
+  /** The same without extending it, for requests that a page repeats by itself. */
+  peek(token: string): Promise<Session | null> {
+    return this.find(token, `SELECT ${SESSION} FROM hia.web_sessions s, hia.web_users u WHERE ${VALID}`);
+  }
+  private async find(token: string, sql: string): Promise<Session | null> {
     if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
-    const { rows } = await this.db.query(`UPDATE hia.web_sessions s SET last_seen_at = clock_timestamp() FROM hia.web_users u
-      WHERE s.token_sha256 = $1 AND u.user_id = s.user_id AND clock_timestamp() < s.expires_at
-        AND clock_timestamp() < s.last_seen_at + $2::integer * interval '1 second'
-      RETURNING u.user_id::text AS "userId", u.username, u.role, ${time('s.expires_at')} AS "expiresAt",
-        ${time("LEAST(s.expires_at, s.last_seen_at + $2::integer * interval '1 second')")} AS "idleExpiresAt"`, [digest(token), this.limits.idleSeconds]);
+    const { rows } = await this.db.query(sql, [digest(token), this.limits.idleSeconds]);
     if (!rows[0]) return null;
     const { expiresAt, idleExpiresAt, ...user } = rows[0] as User & { expiresAt: string; idleExpiresAt: string };
     return { user, expiresAt, idleExpiresAt };

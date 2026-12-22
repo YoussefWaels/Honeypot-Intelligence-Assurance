@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, type QueryClient } from '@tanstack/react-query';
 import { api, type Query } from './client';
 
 export const useHoneypots = () => useQuery({ queryKey: ['honeypots'], queryFn: () => api.honeypots() });
@@ -9,12 +9,24 @@ export function useHoneypotName(): (instanceId: string) => string {
 }
 export const useHoneypot = (id: string) => useQuery({ queryKey: ['honeypots', id], queryFn: () => api.honeypot(id) });
 export const useLatestReport = (id: string) => useQuery({ queryKey: ['honeypots', id, 'latest-report'], queryFn: () => api.latestReport(id) });
-export const useAssessments = (id: string, query: Query) => useQuery({ queryKey: ['assessments', id, query], queryFn: () => api.assessments(id, query), enabled: id !== '',
+export const useAssessments = (id: string, query: Query, background = false) => useQuery({ queryKey: ['assessments', id, query], queryFn: () => api.assessments(id, query, background), enabled: id !== '',
   // Keeps the table while paging, but never shows one honeypot's results under another's name.
   placeholderData: (previous, previousQuery) => previousQuery?.queryKey[1] === id ? previous : undefined });
+export const useReport = (id: string) => useQuery({ queryKey: ['report', id], queryFn: () => api.report(id) });
+export const useComparison = (first: string, second: string) => useQuery({ queryKey: ['comparison', first, second], queryFn: () => api.comparison(first, second) });
+export const requestKey = (id: string) => ['assessment-request', id];
+export const useLatestRequest = (id: string, pollMs: (state: string | undefined) => number | false) => useQuery({ queryKey: requestKey(id), queryFn: () => api.latestRequest(id), refetchInterval: ({ state }) => pollMs(state.data?.request?.state) });
+/** Loads the results of an assessment that ended while the page was only waiting, so this does not count as activity either. */
+export async function refreshAssurance(queries: QueryClient, id: string): Promise<void> {
+  await queries.invalidateQueries({ queryKey: ['assessments', id], refetchType: 'none' });
+  await Promise.allSettled([queries.fetchQuery({ queryKey: ['honeypots'], queryFn: () => api.honeypots(true), staleTime: 0 }), queries.fetchQuery({ queryKey: ['honeypots', id, 'latest-report'], queryFn: () => api.latestReport(id, true), staleTime: 0 })]);
+}
 export const useOverview = (query: Query) => useQuery({ queryKey: ['overview', query], queryFn: () => api.overview(query), placeholderData: keepPreviousData });
 export const useEvents = (query: Query) => useQuery({ queryKey: ['events', query], queryFn: () => api.events(query), placeholderData: keepPreviousData });
 export const useEventFilters = () => useQuery({ queryKey: ['event-filters'], queryFn: () => api.eventFilters(), staleTime: 300_000 });
 export const useAlert = (id: string) => useQuery({ queryKey: ['alert', id], queryFn: () => api.alert(id) });
 export const useEvent = (id: string) => useQuery({ queryKey: ['event', id], queryFn: () => api.event(id) });
 export const useAlerts = (query: Query) => useQuery({ queryKey: ['alerts', query], queryFn: () => api.alerts(query), placeholderData: keepPreviousData });
+export const useCorrelations = (id: string, includeTestActivity: boolean) => useQuery({ queryKey: ['correlations', id, includeTestActivity], queryFn: () => api.correlations(id, { includeTestActivity }) });
+export const useDetectionSettings = () => useQuery({ queryKey: ['detection-settings'], queryFn: () => api.detectionSettings() });
+export const useSettingsHistory = () => useQuery({ queryKey: ['detection-settings', 'revisions'], queryFn: () => api.settingsHistory() });

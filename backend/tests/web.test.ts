@@ -33,16 +33,16 @@ function setup(role = 'administrator') {
       relation: vi.fn(async (id: string, by: string) => id !== ID ? null : by === 'source' ? { sourceIp: '192.0.2.1' } : { session: { id: 'captured-session', instanceId: 'cowrie-lab' } }), find: vi.fn(async (id: string) => id === ID ? event : null), findRaw: vi.fn(async (id: string) => id === ID ? { eventId: ID, rawEvent: '{"password":"captured-value"}' } : null) },
     alerts: { list: vi.fn(async () => ({ items: [], next: null })), forEvent: vi.fn(async () => [{ alertId: OTHER }]), count: vi.fn(async () => 0), find: vi.fn(async (id: string) => id === ID ? alert : null) },
     correlation: { correlate: vi.fn(async () => ({ scope: 'all', correlations: [1, 2, 3].map((n) => ({ sourceIp: `192.0.2.${n}`, evidence: Array.from({ length: 150 }, () => ({})) })) })) },
-    settings: { current: vi.fn(async () => settings), update: vi.fn(async (base: string) => base === ID ? { ...settings, revisionId: OTHER } : null) },
+    settings: { current: vi.fn(async () => settings), history: vi.fn(async () => [settings]), update: vi.fn(async (base: string) => base === ID ? { ...settings, revisionId: OTHER } : null) },
     assurance: { listInstances: vi.fn(async () => [...labInstances]), requestAssessment: vi.fn(async (id: string) => { if (id !== lab.instanceId) throw new AssuranceError('Instance is not registered', 'not_found'); return { requestId: OTHER, instanceId: id, state: 'pending' }; }),
-      getRequest: vi.fn(async () => ({ requestId: OTHER, state: 'pending' })), getReport: vi.fn(async () => report('2026-12-22T11:00:00.000Z')),
+      getLatestRequest: vi.fn(async (): Promise<object | null> => ({ requestId: OTHER, state: 'pending' })), getRequest: vi.fn(async () => ({ requestId: OTHER, state: 'pending' })), getReport: vi.fn(async () => report('2026-12-22T11:00:00.000Z')),
       getLatestReport: vi.fn(async (id: string) => id === lab.instanceId ? report('2026-12-22T11:00:00.000Z') : null), listHistory: vi.fn(async () => [{ assessmentId: ID }, { assessmentId: OTHER }]),
       compare: vi.fn(async (a: string, b: string) => { if (a === b) throw new AssuranceError('x', 'conflict'); return { instanceId: lab.instanceId, checks: [] }; }) },
   };
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const user = { userId: OTHER, username: 'tester', role };
   const sessions = { create: vi.fn(async () => { const token = String(created++).padEnd(43, 't'); active.set(token, { user, expiresAt: 'later', idleExpiresAt: 'soon' }); return token; }),
-    use: vi.fn(async (token: string) => active.get(token) ?? null), end: vi.fn(async (token: string) => { active.delete(token); }) };
+    use: vi.fn(async (token: string) => active.get(token) ?? null), peek: vi.fn(async (token: string) => active.get(token) ?? null), end: vi.fn(async (token: string) => { active.delete(token); }) };
   const app = createWebApp({ services: services as never, users: { findForSignIn: vi.fn(async (name: string) => name === 'tester' ? { ...user, passwordHash } : null) }, sessions, limiter: new SignInLimiter(),
     origins: [ORIGIN, 'http://localhost:3100'], ready: async () => true, log, now: () => NOW });
   return { app, services, log, active, sessions };
@@ -110,8 +110,8 @@ describe('sign-in and sign-out', () => {
 
 const protectedRoutes: Array<[method: 'get' | 'put' | 'post' | 'delete', path: string]> = [
   ['get', '/auth/session'], ['post', '/auth/sign-out'], ['get', '/overview'], ['get', '/events'], ['get', '/event-filters'], ['get', `/events/${ID}`], ['get', `/events/${ID}/raw`], ['get', '/alerts'], ['get', `/alerts/${ID}`],
-  ['get', `/alerts/${ID}/correlations`], ['get', '/correlations?from=2026-12-21T00:00:00Z&to=2026-12-22T00:00:00Z'], ['get', '/detection-settings'], ['put', '/detection-settings'], ['get', '/honeypots'], ['get', '/honeypots/cowrie-lab'],
-  ['post', '/honeypots/cowrie-lab/assessment-requests'], ['get', `/assessment-requests/${ID}`], ['get', '/honeypots/cowrie-lab/assessments'], ['get', '/honeypots/cowrie-lab/assessments/latest'],
+  ['get', `/alerts/${ID}/correlations`], ['get', '/correlations?from=2026-12-21T00:00:00Z&to=2026-12-22T00:00:00Z'], ['get', '/detection-settings'], ['get', '/detection-settings/revisions'], ['put', '/detection-settings'], ['get', '/honeypots'], ['get', '/honeypots/cowrie-lab'],
+  ['post', '/honeypots/cowrie-lab/assessment-requests'], ['get', '/honeypots/cowrie-lab/assessment-requests/latest'], ['get', `/assessment-requests/${ID}`], ['get', '/honeypots/cowrie-lab/assessments'], ['get', '/honeypots/cowrie-lab/assessments/latest'],
   ['get', `/assessments/${ID}`], ['get', `/assessments/comparison?first=${ID}&second=${OTHER}`], ['get', '/does-not-exist'], ['delete', '/events'],
 ];
 describe('protected operations', () => {
@@ -202,7 +202,7 @@ describe('responses', () => {
   });
   it.each(['/events?limit=0', '/events?limit=101', '/events?limit=1e2', '/events?limit=5&limit=6', '/events?sourceIp=1.2.3', '/events?sourceIp=fe80::1%25eth0', '/events?from=yesterday', '/events?from=2026-12-22T00:00:00Z&to=2026-12-21T00:00:00Z',
     '/events?from=0000-01-01T00:00:00Z', '/events?eventType=%00', '/events?category=nope', '/events?cursor=bm9wZQ', '/events?order=sideways', '/events?unknown=1', `/events?relatedTo=${ID}`, '/events?relation=session', `/events?relatedTo=${ID}&relation=user`, '/events?relatedTo=x&relation=source', '/event-filters?x=1', '/events?includeTestActivity=yes', "/events/1'%20OR%201=1", '/events/%ZZ', `/events/${ID}?x=1`,
-    '/overview?limit=1', '/alerts?limit=-1', '/alerts/abc', '/correlations', '/correlations?from=2026-10-01T00:00:00Z&to=2026-12-01T00:00:00Z', '/honeypots/cowrie-lab/assessments?before=x', '/assessments/abc', `/assessments/comparison?first=${ID}`, '/assessment-requests/1'])('rejects %s', async (path) => {
+    '/overview?limit=1', '/alerts?limit=-1', '/alerts?severity=high', '/detection-settings/revisions?limit=5', '/honeypots/cowrie-lab/assessment-requests/latest?x=1', '/alerts/abc', '/correlations', '/correlations?from=2026-10-01T00:00:00Z&to=2026-12-01T00:00:00Z', '/honeypots/cowrie-lab/assessments?before=x', '/assessments/abc', `/assessments/comparison?first=${ID}`, '/assessment-requests/1'])('rejects %s', async (path) => {
     const { app } = setup(), c = await client(app);
     const response = await get(app, `/api/v1${path}`, c).expect(400);
     expect(response.body.error).toBe('invalid_request');
@@ -222,6 +222,24 @@ describe('responses', () => {
     expect((await get(app, '/api/v1/event-filters', c).expect(200)).body.eventTypes).toEqual(['3000']);
     services.events.count.mockResolvedValueOnce(100_000);
     expect((await get(app, '/api/v1/events', c).expect(200)).body.totalIsMinimum).toBe(true);
+  });
+  it('filters alerts by severity and counts them with the same filters', async () => {
+    const { app, services } = setup(), c = await client(app), filter = expect.objectContaining({ severities: ['medium'], instanceIds: ['cowrie-lab'], sourceIps: ['192.0.2.1'] });
+    services.alerts.count.mockResolvedValueOnce(31);
+    expect((await get(app, '/api/v1/alerts?severity=medium&instanceId=cowrie-lab&sourceIp=192.0.2.1&limit=5', c).expect(200)).body.total).toBe(31);
+    expect(services.alerts.list).toHaveBeenLastCalledWith(filter, 5, undefined);
+    expect(services.alerts.count).toHaveBeenLastCalledWith(filter);
+  });
+  it('does not extend the session for a request that a page repeats by itself', async () => {
+    const { app, sessions, active } = setup(), c = await client(app), path = '/api/v1/honeypots/cowrie-lab/assessment-requests/latest';
+    sessions.use.mockClear();
+    expect((await get(app, path, c).set('X-Background', '1').expect(200)).body.request.state).toBe('pending');
+    expect(sessions.use).not.toHaveBeenCalled();
+    // A change always counts as activity, and still needs its token.
+    await post(app, '/api/v1/honeypots/cowrie-lab/assessment-requests').set('Cookie', c.cookie).set('X-Background', '1').expect(403);
+    expect(sessions.use).toHaveBeenCalledOnce();
+    active.clear();
+    await get(app, path, c).set('X-Background', '1').expect(401, { error: 'unauthenticated' });
   });
   it('logs who opened a raw event, without its content', async () => {
     const { app, log } = setup(), c = await client(app);

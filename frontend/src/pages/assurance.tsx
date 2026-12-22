@@ -1,28 +1,36 @@
-import { useState, type ReactNode } from 'react';
-import { Link } from 'react-router';
-import { useAssessments, useHoneypots } from '@/api/queries';
-import type { AssessmentSummary } from '@/api/types';
-import { DataTable, Pagination, useCursor, type Column } from '@/components/data-table';
+import type { ReactNode } from 'react';
+import { Link, useSearchParams } from 'react-router';
+import { useAssessments, useHoneypots, useLatestReport } from '@/api/queries';
+import type { AssessmentSummary, Honeypot } from '@/api/types';
+import { RequestAssessment } from '@/components/assessment-request';
 import { FilterBar, HoneypotFilter } from '@/components/filters';
 import { PageHeader } from '@/components/page';
+import { ReportView } from '@/components/report';
 import { EmptyState, QueryView } from '@/components/states';
-import { assessmentStatus, StatusBadge } from '@/components/status';
-import { Time } from '@/components/time';
-import { Card } from '@/components/ui/card';
-import { counts } from './honeypots';
+import { Card, CardTitle } from '@/components/ui/card';
 
-const columns: Column<AssessmentSummary>[] = [
-  { header: 'Started', cell: ({ startedAt }) => <Time value={startedAt} /> },
-  { header: 'Result', cell: (assessment) => <StatusBadge {...assessmentStatus(assessment)} /> },
-  { header: 'Checks', cell: (assessment) => counts(assessment.counts), className: 'w-full min-w-44' },
-  { header: 'Completed', cell: ({ completedAt }) => completedAt ? <Time value={completedAt} /> : 'Not completed' },
-];
+const link = 'rounded text-sm font-medium text-accent-foreground hover:underline';
+export const reportPath = (assessmentId: string): string => `/assurance/reports/${encodeURIComponent(assessmentId)}`;
+export const comparePath = (first: string, second: string): string => `/assurance/compare?${new URLSearchParams({ first, second })}`;
+export const historyPath = (instanceId: string): string => `/assurance/history/${encodeURIComponent(instanceId)}`;
+
 export function AssurancePage(): ReactNode {
-  const honeypots = useHoneypots(), [chosen, setChosen] = useState(''), instanceId = chosen || (honeypots.data?.items[0]?.instanceId ?? '');
-  const pages = useCursor(instanceId), query = useAssessments(instanceId, { limit: 20, before: pages.cursor });
-  return <><PageHeader title="Assurance" subtitle="Assessments of each honeypot, newest first"><FilterBar><HoneypotFilter all={false} value={instanceId} onChange={setChosen} /></FilterBar></PageHeader>
-    <Card aria-busy={query.isPlaceholderData}><QueryView query={honeypots}>{({ items }) => !items.length ? <EmptyState title="No honeypots registered" /> : <QueryView query={query}>{({ items: assessments, nextBefore }) => assessments.length
-      ? <><DataTable label="Assessments" columns={columns} rows={assessments} rowKey={(assessment) => assessment.assessmentId} /><Pagination pages={pages} nextCursor={nextBefore} busy={query.isPlaceholderData} />
-        <p className="mt-4 text-sm"><Link to={`/honeypots/${encodeURIComponent(instanceId)}`} className="rounded text-accent-foreground hover:underline">View the latest report</Link></p></>
-      : <EmptyState title="No assessments yet">This honeypot has not been assessed.</EmptyState>}</QueryView>}</QueryView></Card></>;
+  const [address, setAddress] = useSearchParams(), instanceId = address.get('honeypot') ?? '';
+  return <><PageHeader title="Assurance" subtitle="The latest completed assessment of each honeypot"><FilterBar><HoneypotFilter value={instanceId} onChange={(value) => { setAddress(value ? { honeypot: value } : {}); }} /></FilterBar></PageHeader>
+    <QueryView query={useHoneypots()}>{({ items }) => {
+      const shown = items.filter((honeypot) => !instanceId || honeypot.instanceId === instanceId);
+      return shown.length ? shown.map((honeypot) => <Latest key={honeypot.instanceId} honeypot={honeypot} />) : <Card><EmptyState title={items.length ? 'No honeypot matches' : 'No honeypots registered'}>{items.length > 0 && 'Choose another honeypot.'}</EmptyState></Card>;
+    }}</QueryView></>;
+}
+function Latest({ honeypot: { instanceId, name } }: { honeypot: Honeypot }): ReactNode {
+  const query = useLatestReport(instanceId), report = query.data?.report ?? null;
+  return <Card><div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2"><CardTitle><Link to={`/honeypots/${encodeURIComponent(instanceId)}`} className="rounded hover:underline">{name}</Link></CardTitle>
+      <p className="flex flex-wrap gap-x-5 gap-y-1">{report && <><Link to={reportPath(report.assessmentId)} aria-label={`Full report of ${name}`} className={link}>Full report</Link><ComparePrevious assessment={report} name={name} /></>}<Link to={historyPath(instanceId)} aria-label={`History of ${name}`} className={link}>History</Link></p></div>
+    <div className="space-y-5"><RequestAssessment instanceId={instanceId} name={name} latest={query.data?.report} />
+      <QueryView query={query}>{() => report ? <ReportView report={report} compact /> : <EmptyState title="No completed assessment">The state of this honeypot is unknown until an assessment is completed.</EmptyState>}</QueryView></div></Card>;
+}
+/** Shown only if there is an earlier completed assessment. Looked up in the background, because a finished assessment triggers it. */
+export function ComparePrevious({ assessment, name }: { assessment: AssessmentSummary & { instanceId: string }; name: string }): ReactNode {
+  const { data, isPlaceholderData } = useAssessments(assessment.instanceId, { limit: 20, before: assessment.assessmentId }, true), previous = data?.items.find(({ state }) => state === 'completed');
+  return previous && !isPlaceholderData && <Link to={comparePath(previous.assessmentId, assessment.assessmentId)} aria-label={`Compare with previous assessment of ${name}`} className={link}>Compare with previous</Link>;
 }

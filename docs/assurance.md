@@ -32,6 +32,16 @@ backend records a request (pending)
   -> collection and checks -> completed, or interrupted if it fails
 ```
 
+### Start the assessment runner
+
+Assessments started from the [web interface](frontend.md#assurance) wait until this runner is active. Open a terminal in the project folder on the computer that runs Docker:
+
+```powershell
+python infrastructure/assurance/assess.py --watch
+```
+
+Leave the terminal open. The runner looks for requests every 15 seconds, prints each one it takes and its result, and stops with Ctrl+C. It needs Python 3, Docker running, the laboratory started and the `hia-backend:phase-4` image. The web API has no Docker access, so it cannot start the runner.
+
 ```powershell
 python infrastructure/assurance/assess.py --process-requests   # process pending requests, then exit
 python infrastructure/assurance/assess.py --watch              # keep checking every 15 seconds until Ctrl+C

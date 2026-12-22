@@ -15,7 +15,7 @@ import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 COMPOSE = ["docker", "compose", "-f", str(ROOT / "infrastructure/phase75/compose.yaml")]
-NAME, IMAGE, PORT = "hia-web-browser-test", "hia-web:phase-10", 3197
+NAME, LAB, IMAGE, PORT = "hia-web-browser-test", "hia-web-browser-lab", "hia-web:phase-10", 3197
 URL = f"http://127.0.0.1:{PORT}"
 SECRETS = ("mkdir -p /run/postgres; "
            "printf phase75-synthetic-admin > /run/postgres/password; printf phase75-synthetic-app > /run/postgres/app-password; "
@@ -30,7 +30,7 @@ def run(*command, check=True, quiet=True, env=None, cwd=ROOT):
 
 
 def clean():
-    run("docker", "rm", "-f", NAME, check=False)
+    run("docker", "rm", "-f", NAME, LAB, check=False)
     run(*COMPOSE, "down", check=False)
     run("docker", "network", "rm", NAME, check=False)
 
@@ -53,6 +53,10 @@ def main():
             "-e", "DATABASE_PASSWORD_FILE=/run/postgres/web-password", "--entrypoint", "sh", IMAGE, "-c", SECRETS + "exec node --max-old-space-size=64 dist/web.js")
         run("docker", "network", "connect", "hia-phase75-isolated_lab", NAME)
         run("docker", "start", NAME)
+        if not measure:
+            # Stands in for the honeypots, the worker and the assessment runner while a page is open.
+            run("docker", "run", "-d", "--name", LAB, "--network", "hia-phase75-isolated_lab", "--user", "0:0", "--memory", "128m", "-v", f"{ROOT / 'frontend/e2e/lab.mjs'}:/lab.mjs:ro",
+                "--entrypoint", "sh", IMAGE, "-c", SECRETS + "exec sleep 900")
         for attempt in range(30):
             try:
                 urllib.request.urlopen(f"{URL}/ready", timeout=2).close()
@@ -64,7 +68,7 @@ def main():
         npx = shutil.which("npx") or "npx"
         command = ["node", "e2e/performance.mjs"] if measure else [npx, "playwright", "test", *sys.argv[1:]]
         result = subprocess.run(command, cwd=ROOT / "frontend",
-                                env={**os.environ, "HIA_TEST_URL": URL, "HIA_TEST_USER": user, "HIA_TEST_PASSWORD": password, "HIA_TEST_EXPECTED": expected})
+                                env={**os.environ, "HIA_TEST_URL": URL, "HIA_TEST_USER": user, "HIA_TEST_PASSWORD": password, "HIA_TEST_EXPECTED": expected, "HIA_TEST_LAB": LAB})
         logs = [line for line in run("docker", "logs", NAME, check=False).splitlines() if '"level":50' in line or not line.startswith("{")]
         if logs:
             print("Server errors:", *logs[-10:], sep="\n")

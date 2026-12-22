@@ -15,13 +15,13 @@ export interface WebServices {
   events: Pick<EventRepository, 'list' | 'count' | 'relation' | 'filterValues' | 'find' | 'findRaw'>;
   alerts: Pick<AlertRepository, 'list' | 'count' | 'find' | 'forEvent'>;
   correlation: Pick<CorrelationRepository, 'correlate'>;
-  settings: Pick<DetectionSettingsRepository, 'current' | 'update'>;
-  assurance: Pick<AssuranceManagement, 'listInstances' | 'requestAssessment' | 'getRequest' | 'getReport' | 'getLatestReport' | 'listHistory' | 'compare'>;
+  settings: Pick<DetectionSettingsRepository, 'current' | 'history' | 'update'>;
+  assurance: Pick<AssuranceManagement, 'listInstances' | 'requestAssessment' | 'getRequest' | 'getLatestRequest' | 'getReport' | 'getLatestReport' | 'listHistory' | 'compare'>;
 }
 export type Audit = (response: Response, action: string, details: Record<string, string>) => void;
 
 const HOURLY_RANGE_MS = 3 * 86_400_000, HOUR_MS = 3_600_000;
-const RECENT_ALERTS = 5, MAX_BREAKDOWN = 20, MAX_EVIDENCE = 100;
+const RECENT_ALERTS = 5, MAX_BREAKDOWN = 20, MAX_EVIDENCE = 100, MAX_REVISIONS = 50;
 
 /** Every route here is mounted behind authentication, the role check and CSRF protection. */
 export function createRoutes({ statistics, events, alerts, correlation, settings, assurance }: WebServices, audit: Audit, now: () => number): Router {
@@ -72,8 +72,9 @@ export function createRoutes({ statistics, events, alerts, correlation, settings
 
   router.get('/alerts', async (request, response) => {
     const query = parse(alertsQuery, request.query);
-    const page = await alerts.list({ from: query.from, to: query.to, sourceIps: query.sourceIp, instanceIds: query.instanceId, includeTestActivity: query.includeTestActivity }, query.limit, query.cursor);
-    response.json({ items: page.items, nextCursor: encodeCursor(page.next), includesTestActivity: query.includeTestActivity });
+    const filter = { from: query.from, to: query.to, sourceIps: query.sourceIp, instanceIds: query.instanceId, severities: query.severity, includeTestActivity: query.includeTestActivity };
+    const page = await alerts.list(filter, query.limit, query.cursor);
+    response.json({ items: page.items, nextCursor: encodeCursor(page.next), total: await alerts.count(filter), includesTestActivity: query.includeTestActivity });
   });
   router.get('/alerts/:id', async (request, response) => {
     parse(emptyQuery, request.query);
@@ -103,6 +104,10 @@ export function createRoutes({ statistics, events, alerts, correlation, settings
     parse(emptyQuery, request.query);
     response.json({ rule: RULE, ...await settings.current() });
   });
+  router.get('/detection-settings/revisions', async (request, response) => {
+    parse(emptyQuery, request.query);
+    response.json({ items: await settings.history(MAX_REVISIONS) });
+  });
   router.put('/detection-settings', async (request, response) => {
     parse(emptyQuery, request.query);
     const { baseRevisionId, ...values } = parse(settingsBody, request.body);
@@ -128,6 +133,10 @@ export function createRoutes({ statistics, events, alerts, correlation, settings
     const created = await assurance.requestAssessment(request.params.id);
     audit(response, 'assessment requested', { requestId: created.requestId });
     response.status(202).json(created);
+  });
+  router.get('/honeypots/:id/assessment-requests/latest', async (request, response) => {
+    parse(emptyQuery, request.query);
+    response.json({ request: await assurance.getLatestRequest(request.params.id) });
   });
   router.get('/assessment-requests/:id', async (request, response) => {
     parse(emptyQuery, request.query);

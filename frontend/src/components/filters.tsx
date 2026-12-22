@@ -1,7 +1,10 @@
-import { FlaskConical } from 'lucide-react';
+import { FlaskConical, Info } from 'lucide-react';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { useHoneypots } from '@/api/queries';
-import { PERIODS, type Period } from '@/lib/time';
+import { searchRange, type EventSearch } from '@/lib/search';
+import { fromField, PERIODS, toField, type Period } from '@/lib/time';
+import { cn } from '@/lib/utils';
+import { useZone } from './time';
 import { Button } from './ui/button';
 import { Field, Input, Select } from './ui/field';
 
@@ -34,3 +37,38 @@ export function TestActivityNotice(): ReactNode {
     <span><strong className="font-semibold text-foreground">Test activity is included.</strong> These numbers and lists also contain this project's own tests, not only visitors.</span></p>;
 }
 export const TestLabel = (): ReactNode => <span className="inline-block shrink-0 rounded border border-input px-1.5 py-0.5 text-xs text-subtle">Test</span>;
+export function Notice({ children }: { children: ReactNode }): ReactNode {
+  return <div role="status" className="flex items-start gap-3 rounded-card border border-input px-4 py-3 text-sm text-subtle"><Info className="mt-0.5 size-4 shrink-0 text-info" aria-hidden /><p>{children}</p></div>;
+}
+/** A choice between a few ways to show the same data. */
+export function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: Record<T, string>; onChange: (value: T) => void }): ReactNode {
+  return <div role="group" aria-label={label} className="flex rounded-md border border-input p-0.5 text-sm">{Object.entries<string>(options).map(([key, text]) => <button key={key} type="button" aria-pressed={key === value} onClick={() => { if (key !== value) onChange(key as T); }}
+    className={cn('whitespace-nowrap rounded px-3 py-1 font-medium', key === value ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:text-foreground')}>{text}</button>)}</div>;
+}
+
+/** A period, or a range entered below the other filters. The range is applied when submitted. */
+export function useRangeFilter({ search, change }: { search: EventSearch; change: (changes: Partial<EventSearch>) => void }): { period: ReactNode; range: ReactNode } {
+  const { zone } = useZone(), [custom, setCustom] = useState(search.period === 'custom');
+  useEffect(() => { setCustom(search.period === 'custom'); }, [search.period]);
+  return { period: <PeriodFilter value={custom ? 'custom' : search.period} options={{ ...PERIODS, custom: 'Custom range' }} onChange={(period) => { if (period === 'custom') setCustom(true); else { setCustom(false); change({ period, from: undefined, to: undefined }); } }} />,
+    range: custom && <CustomRange key={`${zone} ${search.from} ${search.to}`} search={search} onApply={(from, to) => { change({ period: 'custom', from, to }); }} /> };
+}
+function CustomRange({ search, onApply }: { search: EventSearch; onApply: (from?: string, to?: string) => void }): ReactNode {
+  const { zone } = useZone(), current = searchRange(search), [from, setFrom] = useState(toField(current.from, zone)), [to, setTo] = useState(toField(current.to, zone)), [error, setError] = useState<string | null>(null);
+  const apply = (): void => {
+    const start = fromField(from, zone), end = fromField(to, zone);
+    if (!start && !end) { setError('Enter a start or an end.'); return; }
+    if (start && end && start >= end) { setError('The start must be before the end.'); return; }
+    setError(null); onApply(start, end);
+  };
+  const zoneName = zone === 'utc' ? 'UTC' : 'local time';
+  return <form noValidate className="flex flex-wrap items-end gap-x-4 gap-y-3" onSubmit={(event) => { event.preventDefault(); apply(); }}>
+    <Field label={`From (${zoneName})`} className="w-56"><Input type="datetime-local" value={from} max="9999-12-31T23:59" onChange={(event) => { setFrom(event.target.value); }} aria-invalid={error !== null} /></Field>
+    <Field label={`To (${zoneName})`} className="w-56"><Input type="datetime-local" value={to} max="9999-12-31T23:59" onChange={(event) => { setTo(event.target.value); }} aria-invalid={error !== null} /></Field>
+    <Button type="submit" variant="outline">Apply range</Button>{error && <p role="alert" className="w-full text-sm text-danger">{error}</p>}</form>;
+}
+
+const NAMES = { sourceIp: 'source IP', eventType: 'event type', service: 'service' } as const;
+export function MissingFilters({ missing }: { missing: Array<keyof typeof NAMES> }): ReactNode {
+  return missing.length > 0 && <Notice><strong className="font-semibold text-foreground">Some filters are not applied.</strong> Values from events are kept out of the address, so they do not follow a link into a new tab. Missing: {missing.map((name) => NAMES[name]).join(', ')}.</Notice>;
+}

@@ -12,7 +12,7 @@ import { ApiError, emptyQuery, parse, signInBody } from './validation.js';
 export interface WebOptions {
   services: WebServices;
   users: Pick<UserRepository, 'findForSignIn'>;
-  sessions: Pick<SessionRepository, 'create' | 'use' | 'end'>;
+  sessions: Pick<SessionRepository, 'create' | 'use' | 'peek' | 'end'>;
   limiter: Pick<SignInLimiter, 'begin' | 'succeeded'>;
   origins: readonly string[];
   ready: () => Promise<boolean>;
@@ -22,7 +22,7 @@ export interface WebOptions {
   now?: () => number;
 }
 
-export const SESSION_COOKIE = 'hia_session', CSRF_HEADER = 'X-CSRF-Token';
+export const SESSION_COOKIE = 'hia_session', CSRF_HEADER = 'X-CSRF-Token', BACKGROUND_HEADER = 'X-Background';
 const cookie: CookieOptions = { httpOnly: true, secure: true, sameSite: 'strict', path: '/api' };
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -99,7 +99,9 @@ export function createWebApp({ services, users, sessions, limiter, origins, read
 
   // Everything below needs a session, including paths that do not exist.
   api.use(async (request, response, next) => {
-    const token = sessionToken(request), session = token ? await sessions.use(token) : null;
+    // A page that repeats a request by itself says so, because only a person's activity may extend the session.
+    const background = request.method === 'GET' && request.get(BACKGROUND_HEADER) === '1';
+    const token = sessionToken(request), session = token ? await (background ? sessions.peek(token) : sessions.use(token)) : null;
     if (!session) {
       if (token) response.clearCookie(SESSION_COOKIE, cookie);
       throw new ApiError(401, 'unauthenticated');

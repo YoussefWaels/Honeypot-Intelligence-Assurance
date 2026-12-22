@@ -1,38 +1,10 @@
-import AxeBuilder from '@axe-core/playwright';
-import { expect, test as base, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, inspect, LAPTOP, PASSWORD, PHONE, settled, SHOTS, signIn, test, total, USER } from './support';
 
-const USER = process.env.HIA_TEST_USER!, PASSWORD = process.env.HIA_TEST_PASSWORD!, SHOTS = process.env.HIA_SCREENSHOTS ?? 'test-results/screenshots';
 const EXPECTED = JSON.parse(process.env.HIA_TEST_EXPECTED!) as { all: number; allWithTests: number; addresses: number; week: number; weekAddresses: number; address: number; combined: number; session: number; alerts: number } & Record<'instances' | 'eventTypes' | 'services', Record<string, number>>;
 const NAMES: Record<string, string> = { 'cowrie-lab': 'Cowrie laboratory', 'opencanary-lab': 'OpenCanary laboratory' };
-const LAPTOP = { width: 1366, height: 768 }, PHONE = { width: 390, height: 844 };
 
-/** Every test also fails on a policy violation, a script error, a request to another host, or anything kept in browser storage. */
-const test = base.extend<{ page: Page }>({ page: async ({ page, baseURL }, use) => {
-  const problems: string[] = [];
-  page.on('pageerror', (error) => problems.push(`error: ${error.message}`));
-  page.on('console', (message) => { if (['error', 'warning'].includes(message.type()) && !/status of (401|404|500)/.test(message.text())) problems.push(message.text()); });
-  page.on('request', (request) => { if (new URL(request.url()).origin !== baseURL) problems.push(`request: ${request.url()}`); });
-  await use(page);
-  expect(problems).toEqual([]);
-  if (page.url().startsWith(baseURL!)) expect(await page.evaluate(async () => [localStorage.length, sessionStorage.length, document.cookie, (await indexedDB.databases()).length, (await caches.keys()).length])).toEqual([0, 0, '', 0, 0]);
-} });
-async function signIn(page: Page, path = '/'): Promise<void> {
-  await page.goto(path);
-  await page.getByLabel('User name').fill(USER);
-  await page.getByLabel('Password').fill(PASSWORD);
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
-}
-const settled = async (page: Page): Promise<void> => { await expect(page.getByText('Loading', { exact: true })).toHaveCount(0); await page.waitForTimeout(300); };
 const figure = (page: Page, name: string): Promise<string | null> => page.getByRole('heading', { name, exact: true }).locator('xpath=../p[1]').textContent();
-const total = async (page: Page, count: number): Promise<void> => { await expect(page.getByText(new RegExp(`^${count} events?$`))).toBeVisible(); };
-async function inspect(page: Page, name: string): Promise<void> {
-  await settled(page);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${name} scrolls sideways`).toBeLessThanOrEqual(0);
-  await page.screenshot({ path: `${SHOTS}/${name}.png` });
-  const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
-  expect(violations.map(({ id, nodes }) => `${id}: ${nodes.map(({ target }) => target.join(' ')).join(', ')}`), name).toEqual([]);
-}
 
 test('signed out: only the sign-in page, usable with the keyboard', async ({ page }) => {
   await page.setViewportSize(LAPTOP);
@@ -118,6 +90,7 @@ test('pages, filters, UTC, the chart and its table', async ({ page }) => {
   await expect(page.getByText('Page 2')).toBeVisible();
   await expect(row).not.toHaveAttribute('datetime', first!);
   await page.getByRole('navigation').getByRole('link', { name: 'Assurance' }).click();
+  await page.getByRole('link', { name: 'History of Cowrie laboratory' }).click();
   await page.getByRole('button', { name: 'Next' }).click();
   await expect(page.getByRole('row')).toHaveCount(3);
 });
@@ -230,6 +203,7 @@ test('timeline, related activity, raw event and time zones', async ({ page }) =>
 
   await page.goto('/events?period=all');
   await page.getByRole('textbox', { name: 'Source IP' }).fill('203.0.113.2'); await page.keyboard.press('Enter');
+  await total(page, 5);
   await page.getByRole('button', { name: /^View details/ }).first().click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('Values that look like passwords are masked.')).toBeVisible();
@@ -248,7 +222,7 @@ test('timeline, related activity, raw event and time zones', async ({ page }) =>
   await inspect(page, 'related-session');
   await page.getByRole('button', { name: 'Show that event' }).click();
   await dialog.getByRole('link', { name: 'Repeated failed authentication' }).click();
-  await expect(page.getByRole('dialog', { name: 'Alert details' }).getByText('203.0.113.2')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'What was observed' }).locator('xpath=..').getByText('203.0.113.2')).toBeVisible();
 });
 test('custom range, empty result and an unreachable server', async ({ page }) => {
   await page.setViewportSize(PHONE);

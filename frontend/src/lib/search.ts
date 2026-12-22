@@ -7,11 +7,12 @@ export type EventPeriod = Period | 'custom';
 /** Filters whose values came from an event. They stay out of the address. */
 const CAPTURED = ['sourceIp', 'eventType', 'service'] as const;
 type CapturedName = (typeof CAPTURED)[number];
+/** For the events and alerts pages. Alerts have no event type, service, order, view or relation; events have no severity. */
 export interface EventSearch extends Record<CapturedName, string> {
-  period: EventPeriod; from?: string; to?: string; instanceId: string; includeTestActivity: boolean;
+  period: EventPeriod; from?: string; to?: string; instanceId: string; severity: string; includeTestActivity: boolean;
   order: 'newest' | 'oldest'; view: 'list' | 'timeline'; related?: { eventId: string; by: 'source' | 'session' };
 }
-export const DEFAULT_SEARCH: EventSearch = { period: '7d', instanceId: '', includeTestActivity: false, order: 'newest', view: 'list', sourceIp: '', eventType: '', service: '' };
+export const DEFAULT_SEARCH: EventSearch = { period: '7d', instanceId: '', severity: '', includeTestActivity: false, order: 'newest', view: 'list', sourceIp: '', eventType: '', service: '' };
 
 /**
  * The browser keeps this with the history entry, so it survives a reload and Back without being in the address.
@@ -19,21 +20,27 @@ export const DEFAULT_SEARCH: EventSearch = { period: '7d', instanceId: '', inclu
  */
 interface EntryState { captured?: Partial<Record<CapturedName, string>>; cursors?: string[] }
 
-const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+/** The detection rule gives no other severity. */
+export const SEVERITIES = ['medium'];
+export const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const time = (value: string | null): string | undefined => value && Date.parse(value) >= 0 ? new Date(value).toISOString() : undefined;
 
-export function eventsLink(changes: Partial<EventSearch>, eventId?: string): Pick<LinkProps, 'to' | 'state'> {
+type SearchPage = '/events' | '/alerts';
+export const eventsLink = (changes: Partial<EventSearch>, eventId?: string): Pick<LinkProps, 'to' | 'state'> => searchLink('/events', changes, eventId);
+export const alertsLink = (changes: Partial<EventSearch>): Pick<LinkProps, 'to' | 'state'> => searchLink('/alerts', changes);
+function searchLink(pathname: SearchPage, changes: Partial<EventSearch>, eventId?: string): { to: { pathname: string; search: string }; state: EntryState } {
   const search = { ...DEFAULT_SEARCH, ...changes }, address = new URLSearchParams(), captured = CAPTURED.filter((name) => search[name]);
   if (search.period !== DEFAULT_SEARCH.period) address.set('period', search.period);
   if (search.period === 'custom') { if (search.from) address.set('from', search.from); if (search.to) address.set('to', search.to); }
   if (search.instanceId) address.set('honeypot', search.instanceId);
+  if (search.severity) address.set('severity', search.severity);
   if (search.includeTestActivity) address.set('test', '1');
   if (search.order !== DEFAULT_SEARCH.order) address.set('order', search.order);
   if (search.view !== DEFAULT_SEARCH.view) address.set('view', search.view);
   if (search.related) { address.set('relatedTo', search.related.eventId); address.set('relation', search.related.by); }
   if (captured.length) address.set('with', captured.join(' '));
   if (eventId) address.set('event', eventId);
-  return { to: { pathname: '/events', search: address.toString() }, state: { captured: Object.fromEntries(captured.map((name) => [name, search[name]])) } satisfies EntryState };
+  return { to: { pathname, search: address.toString() }, state: { captured: Object.fromEntries(captured.map((name) => [name, search[name]])) }};
 }
 
 export function readSearch(address: URLSearchParams, state: unknown): { search: EventSearch; missing: CapturedName[]; cursors: string[]; eventId: string | null } {
@@ -42,7 +49,7 @@ export function readSearch(address: URLSearchParams, state: unknown): { search: 
   const captured = Object.fromEntries(CAPTURED.map((name) => [name, applied.includes(name) && typeof entry.captured?.[name] === 'string' ? entry.captured[name] : ''])) as Record<CapturedName, string>;
   const eventId = address.get('event');
   return { search: { ...DEFAULT_SEARCH, ...captured, period: custom ? 'custom' : isPeriod(named) ? named : DEFAULT_SEARCH.period, ...custom && { from, to },
-      instanceId: address.get('honeypot') ?? '', includeTestActivity: address.get('test') === '1', order: address.get('order') === 'oldest' ? 'oldest' : 'newest', view: address.get('view') === 'timeline' ? 'timeline' : 'list',
+      instanceId: address.get('honeypot') ?? '', severity: SEVERITIES.find((severity) => severity === address.get('severity')) ?? '', includeTestActivity: address.get('test') === '1', order: address.get('order') === 'oldest' ? 'oldest' : 'newest', view: address.get('view') === 'timeline' ? 'timeline' : 'list',
       ...UUID.test(relatedTo) && (by === 'source' || by === 'session') && { related: { eventId: relatedTo, by } } },
     missing: CAPTURED.filter((name) => applied.includes(name) && !captured[name]), cursors: Array.isArray(entry.cursors) ? entry.cursors.filter((cursor) => typeof cursor === 'string') : [], eventId: eventId && UUID.test(eventId) ? eventId : null };
 }
@@ -52,12 +59,15 @@ export function toQuery(search: EventSearch): Query {
     order: search.order, relatedTo: search.related?.eventId, relation: search.related?.by };
 }
 
-export function useEventSearch() {
+/** What the alerts API accepts. */
+export const toAlertQuery = (search: EventSearch): Query => ({ ...searchRange(search), instanceId: search.instanceId, sourceIp: search.sourceIp, severity: search.severity, includeTestActivity: search.includeTestActivity });
+
+export function useEventSearch(page: SearchPage = '/events') {
   const location = useLocation(), navigate = useNavigate(), entry = useMemo(() => readSearch(new URLSearchParams(location.search), location.state), [location]);
   const { search, cursors, eventId } = entry;
   const go = (next: Partial<EventSearch>, event: string | null, pages: string[], replace = false): void => {
-    const { to, state } = eventsLink(next, event ?? undefined);
-    void navigate(to, { replace, state: { ...state as EntryState, cursors: pages } });
+    const { to, state } = searchLink(page, next, event ?? undefined);
+    void navigate(to, { replace, state: { ...state, cursors: pages } });
   };
   return { ...entry,
     /** A changed filter starts again at the first page. */

@@ -17,7 +17,7 @@ const assessment = (assessmentId: string, checks: CheckResult[], change: Partial
 
 function management(stored: Assessment[] = []) {
   const pending: AssessmentRequest = { requestId: ids[2], instanceId: lab.instanceId, requestedAt: 'now', expiresAt: 'later', state: 'pending', assessmentId: null, startedAt: null, completedAt: null, overallResult: null };
-  const requests = { create: vi.fn(async () => pending), get: vi.fn(async (id: string) => id === pending.requestId ? pending : null) };
+  const requests = { create: vi.fn(async () => pending), get: vi.fn(async (id: string) => id === pending.requestId ? pending : null), latest: vi.fn(async () => pending) };
   const repository = { list: async () => [...labInstances], find: async (id: string) => labInstances.find((i) => i.instanceId === id) ?? null,
     get: async (id: string) => stored.find((a) => a.assessmentId === id) ?? null, history: vi.fn(async () => []), latestCompleted: vi.fn(async (): Promise<string | null> => stored[0]?.assessmentId ?? null) };
   return { requests, repository, service: new AssuranceManagement(repository, requests) };
@@ -30,6 +30,9 @@ describe('assessment requests', () => {
     expect(requests.create).not.toHaveBeenCalled();
     const request = await service.requestAssessment('cowrie-lab');
     expect(requests.create).toHaveBeenCalledExactlyOnceWith('cowrie-lab');
+    expect(await service.getLatestRequest('cowrie-lab')).toBe(request);
+    await expect(service.getLatestRequest('unknown')).rejects.toThrow('not registered');
+    expect(requests.latest).toHaveBeenCalledExactlyOnceWith('cowrie-lab');
     expect(await service.getRequest(request.requestId)).toMatchObject({ state: 'pending', assessmentId: null });
     for (const id of ['not-a-uuid', ids[3]]) await expect(service.getRequest(id)).rejects.toBeInstanceOf(AssuranceError);
   });
@@ -53,7 +56,7 @@ describe('reports', () => {
   it('counts every status and never lets a failure hide checks that were not assessed', () => {
     const report = createReport(mixed, lab);
     expect(report).toMatchObject({ overallResult: 'Failed', counts: { Passed: 1, Failed: 1, Warning: 1, 'Not Assessed': 1 }, notAssessed: ['network.isolation'], instance: { name: lab.name } });
-    expect(report.notes[0]).toContain('1 checks were not assessed'); expect(report.notes).toContain(REPORT_NOTE);
+    expect(report.notes[0]).toContain('1 check was not assessed'); expect(report.notes).toContain(REPORT_NOTE);
     expect(report.checks.find((c) => c.status === 'Failed')!.recommendation).toBeTruthy();
     expect(report.checks[1]!.findings).toEqual(['Not assessed: network details missing']);
     const text = formatReport(report);
