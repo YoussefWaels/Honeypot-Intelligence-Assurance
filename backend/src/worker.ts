@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { createLogger } from './logger.js';
 import { createDatabasePool } from './modules/database/pool.js';
-import { RawEventRepository } from './modules/database/repository.js';
+import { NormalizingEventStore } from './modules/normalization/processor.js';
 import { createWorkerHealth } from './modules/messaging/health.js';
 import { RawEventConsumer } from './modules/messaging/consumer.js';
 
@@ -24,8 +24,9 @@ else {
     const pool = createDatabasePool({ host: c.DATABASE_HOST, port: c.DATABASE_PORT, database: c.DATABASE_NAME,
       user: c.DATABASE_USER, passwordFile: c.DATABASE_PASSWORD_FILE, max: c.DATABASE_POOL_MAX });
     const consumer = new RawEventConsumer({ hostname: c.RABBITMQ_HOST, port: c.RABBITMQ_PORT,
-      username: c.RABBITMQ_USER, password, vhost: c.RABBITMQ_VHOST }, new RawEventRepository(pool), logger);
-    const health = createWorkerHealth(() => consumer.getStatus(), async () => { await pool.query('SELECT 1'); return true; });
+      username: c.RABBITMQ_USER, password, vhost: c.RABBITMQ_VHOST }, new NormalizingEventStore(pool), logger);
+    const health = createWorkerHealth(() => consumer.getStatus(), async () => { await pool.query(`SELECT 1 FROM hia.raw_events r LEFT JOIN hia.normalized_events n ON n.raw_event_id = r.publication_id
+      LEFT JOIN hia.normalization_failures f ON f.raw_event_id = r.publication_id LIMIT 0`); return true; });
     health.listen(3001, '127.0.0.1');
     consumer.start();
     let stopping = false;

@@ -22,6 +22,14 @@ describe('raw event consumer', () => {
     expect(channel.ack).not.toHaveBeenCalled(); expect(insert).toHaveBeenCalledWith(event);
     complete('inserted'); await work; expect(channel.ack).toHaveBeenCalledTimes(1);
   });
+  it('passes malformed source JSON to durable processing instead of treating it as an invalid envelope', async () => {
+    const insert = vi.fn().mockResolvedValue('inserted');
+    const { channel, internal } = fixture(insert);
+    const malformed = { ...event, rawEvent: '{invalid' };
+    await internal.handle(channel, message(malformed));
+    expect(insert).toHaveBeenCalledWith(malformed);
+    expect(channel.ack).toHaveBeenCalledTimes(1);
+  });
   it('acknowledges an idempotent redelivery', async () => {
     const { channel, internal } = fixture(async () => 'duplicate');
     await internal.handle(channel, message()); expect(channel.ack).toHaveBeenCalledTimes(1);

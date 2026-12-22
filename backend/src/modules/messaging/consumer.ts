@@ -18,7 +18,6 @@ export function parseEnvelope(message: ConsumeMessage): RawEnvelope | undefined 
     const text = new TextDecoder('utf-8', { fatal: true }).decode(message.content);
     const result = envelopeSchema.safeParse(JSON.parse(text));
     if (!result.success || message.properties.messageId !== result.data.eventId) return undefined;
-    JSON.parse(result.data.rawEvent);
     return result.data;
   } catch { return undefined; }
 }
@@ -96,7 +95,7 @@ export class RawEventConsumer {
         if (this.stopped || this.channel !== channel) return;
         if (error instanceof PublicationConflictError) { await this.pause(channel, message); return; }
         this.state = 'backoff';
-        this.log.warn('Raw-event persistence unavailable; retaining delivery and retrying');
+        this.log.warn('Event processing unavailable; retaining delivery and retrying');
         await new Promise<void>((resolve) => {
           this.wake = resolve;
           this.backoff = setTimeout(() => { this.backoff = undefined; this.wake = undefined; resolve(); }, delay);

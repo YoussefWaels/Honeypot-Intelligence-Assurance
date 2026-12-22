@@ -21,7 +21,19 @@ async function verify(): Promise<void> {
     assert.equal((await repo.findByPublicationId(event.eventId))?.rawEvent, event.rawEvent);
     assert.equal(await repo.insert({ ...event, eventId: randomUUID() }), 'inserted');
     assert.equal(await repo.findByPublicationId(randomUUID()), null);
-    for (const sql of ['CREATE TABLE hia.unauthorized (id int)', 'CREATE ROLE hia_unauthorized',
+    const insertNormalized = `INSERT INTO hia.normalized_events (raw_event_id, category, attributes) VALUES ($1, $2, $3::jsonb)`;
+    await client.query(insertNormalized, [event.eventId, 'other', '{}']);
+    for (const [id, category, attributes, code] of [
+      [event.eventId, 'other', '{}', '23505'],
+      [randomUUID(), 'other', '{}', '23503'],
+      [randomUUID(), 'invalid', '{}', '23514'],
+      [randomUUID(), 'other', '[]', '23514'],
+    ]) {
+      await client.query('SAVEPOINT invalid_normalized');
+      await assert.rejects(client.query(insertNormalized, [id, category, attributes]), (error: { code?: string }) => error.code === code);
+      await client.query('ROLLBACK TO SAVEPOINT invalid_normalized');
+    }
+    for (const sql of ['DELETE FROM hia.normalized_events', 'UPDATE hia.normalized_events SET category = category', 'CREATE TABLE hia.unauthorized (id int)', 'CREATE ROLE hia_unauthorized',
       'DELETE FROM hia.raw_events', 'UPDATE hia.raw_events SET source_id = source_id', 'SELECT * FROM hia.schema_migrations']) {
       await client.query('SAVEPOINT denied');
       await assert.rejects(client.query(sql), (error: { code?: string }) => error.code === '42501');

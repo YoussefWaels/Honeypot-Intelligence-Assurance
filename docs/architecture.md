@@ -87,3 +87,11 @@ The backend has an isolated PostgreSQL connection pool and a raw-event repositor
 ## Permanent raw-event consumer (Phase 5, Stage 5.3)
 
 An opt-in worker uses its own restricted RabbitMQ identity to consume one delivery at a time and persist it through the application database role. It acknowledges only after persistence, retries transient database failures with bounded backoff and stops with poison messages retained unacknowledged. The API publisher remains separate. See the [consumer contract](event-ingestion.md#raw-event-consumer-stage-53).
+
+## Event normalization foundation (Phase 6, Stage 6.1)
+
+A source-independent common event model, adapter outcome contract and additive normalized-event schema establish the boundary for later processing. Trusted attribution remains on the referenced raw record. No adapter mappings or worker integration are enabled. See the [normalization design and verification](event-normalization.md).
+
+## Normalization processing (Phase 6, Stage 6.4)
+
+The worker commits raw evidence with a normalized event or durable fixed failure outcome before acknowledging a delivery. A bounded operator-invoked backfill uses the same transaction for historical raw records. Invalid envelopes and publication conflicts still pause unacknowledged. See the [processing and backfill guide](event-normalization.md#processing-and-backfill-stage-64).
