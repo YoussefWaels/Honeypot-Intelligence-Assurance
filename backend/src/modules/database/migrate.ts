@@ -143,6 +143,46 @@ async function migrate(): Promise<void> {
     }
     // The application can add and count quarantined messages but cannot read their content.
     await client.query(`GRANT INSERT, SELECT (delivery_sha256, reason, quarantined_at) ON hia.quarantined_messages TO hia_app`);
+    const assurance = await client.query('SELECT 1 FROM hia.schema_migrations WHERE version = 7');
+    if (!assurance.rowCount) {
+      await client.query(`CREATE TABLE hia.honeypot_instances (
+        instance_id text PRIMARY KEY CHECK (instance_id ~ '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$'),
+        name text NOT NULL CHECK (length(name) BETWEEN 1 AND 100),
+        honeypot_type text NOT NULL CHECK (honeypot_type IN ('cowrie', 'opencanary')),
+        management_mode text NOT NULL CHECK (management_mode IN ('managed', 'external')),
+        source_id text NOT NULL UNIQUE CHECK (source_id ~ '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$'),
+        connection jsonb NOT NULL CHECK (jsonb_typeof(connection) = 'object'),
+        expected_services jsonb NOT NULL CHECK (jsonb_typeof(expected_services) = 'array'),
+        registered_at timestamptz NOT NULL DEFAULT clock_timestamp()
+      );
+      CREATE TABLE hia.assessments (
+        assessment_id uuid PRIMARY KEY,
+        instance_id text NOT NULL REFERENCES hia.honeypot_instances(instance_id),
+        started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        expires_at timestamptz NOT NULL,
+        completed_at timestamptz CHECK (completed_at >= started_at),
+        state text NOT NULL DEFAULT 'running' CHECK (state IN ('running', 'completed', 'interrupted')),
+        overall_result text CHECK (overall_result IN ('Passed', 'Failed', 'Warning', 'Not Assessed')),
+        CHECK ((state = 'completed') = (completed_at IS NOT NULL)),
+        CHECK ((state = 'completed') = (overall_result IS NOT NULL))
+      );
+      CREATE INDEX assessments_instance_idx ON hia.assessments (instance_id, started_at DESC);
+      CREATE TABLE hia.assessment_check_results (
+        assessment_id uuid NOT NULL REFERENCES hia.assessments(assessment_id),
+        check_id text NOT NULL CHECK (length(check_id) BETWEEN 1 AND 100),
+        category text NOT NULL CHECK (category IN ('health', 'configuration', 'network', 'pipeline')),
+        status text NOT NULL CHECK (status IN ('Passed', 'Failed', 'Warning', 'Not Assessed')),
+        started_at timestamptz NOT NULL,
+        ended_at timestamptz NOT NULL CHECK (ended_at >= started_at),
+        evidence jsonb NOT NULL CHECK (jsonb_typeof(evidence) = 'object'),
+        recommendation text,
+        PRIMARY KEY (assessment_id, check_id)
+      );
+      INSERT INTO hia.schema_migrations(version) VALUES (7);`);
+    }
+    // Assessments can only be created as running, and recorded results and registrations cannot be changed.
+    await client.query(`GRANT SELECT, INSERT ON hia.honeypot_instances, hia.assessment_check_results TO hia_app;
+      GRANT SELECT, INSERT (assessment_id, instance_id, expires_at), UPDATE (state, completed_at, overall_result) ON hia.assessments TO hia_app`);
     await client.query(`GRANT SELECT ON hia.analysis_configuration TO hia_app;
       GRANT SELECT, INSERT ON hia.analysis_events TO hia_app;
       GRANT SELECT, INSERT ON hia.analysis_streams TO hia_app;

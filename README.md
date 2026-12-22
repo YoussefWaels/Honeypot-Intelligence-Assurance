@@ -173,3 +173,7 @@ See the [Phase 4 operating and verification guide](infrastructure/README.md#stag
 ## Phase 7 - attack intelligence and detection
 
 Internal modules provide event statistics, cross-honeypot correlation and a repeated failed-authentication rule. The worker analyzes newly normalized events automatically and stores evidence-linked alerts; by default, five Cowrie login failures from one source IP within 60 seconds create one alert. There is no alert API or interface yet. See the [intelligence guide](docs/intelligence.md) for behavior, verification and limitations.
+
+## Phase 8, Stage 8.1 - assurance foundation
+
+An operator command registers the laboratory honeypots, runs assessments and shows their results. Until the real checks are added in later stages, every assessment reports Not Assessed. See the [assurance guide](docs/assurance.md) for commands, result rules and limitations.
