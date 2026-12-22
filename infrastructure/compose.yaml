@@ -282,7 +282,7 @@ services:
         read_only: true
         bind: {create_host_path: false}
       - type: bind
-        source: ./ingestion/secrets/http-output.conf
+        source: ./ingestion/secrets/http-output-v2.conf
         target: /run/ingestion/http-output.conf
         read_only: true
         bind: {create_host_path: false}
@@ -323,7 +323,7 @@ services:
         read_only: true
         bind: {create_host_path: false}
       - type: bind
-        source: ./ingestion/secrets/opencanary-http-output.conf
+        source: ./ingestion/secrets/opencanary-http-output-v2.conf
         target: /run/ingestion/http-output.conf
         read_only: true
         bind: {create_host_path: false}

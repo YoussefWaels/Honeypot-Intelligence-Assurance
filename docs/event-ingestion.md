@@ -13,8 +13,8 @@ The Express API receives raw honeypot event batches over authenticated HTTPS and
 | Content type | `application/json`, UTF-8, uncompressed |
 | Request format | JSON array of record objects |
 | Required record field | `raw_event`, a string containing syntactically valid JSON |
-| Maximum request body | 4 MiB (4,194,304 bytes) |
-| Batch size | 1–1,000 records |
+| Maximum request body | 8 MiB (8,388,608 bytes) |
+| Batch size | One or more records, subject to the request byte limit |
 | Maximum individual event | 256 KiB (262,144 bytes of decoded `raw_event` encoded as UTF-8) |
 
 This format matches Fluent Bit's HTTP output with `Format json` and its Basic authentication options. See the [Fluent Bit HTTP output documentation](https://docs.fluentbit.io/manual/data-pipeline/outputs/http) and [JSON output formats](https://docs.fluentbit.io/manual/4.2/data-pipeline/outputs/output_formats).
@@ -73,9 +73,10 @@ A valid batch containing only malformed records receives HTTP 200 with `accepted
 | 400 | `invalid_batch` | Request is not a non-empty JSON array |
 | 401 | `unauthorized` | Missing, malformed or invalid Basic credentials |
 | 413 | `request_too_large` | Serialized request body exceeds the request limit |
-| 413 | `batch_too_large` | Array contains too many records |
 | 415 | `unsupported_media_type` | Missing/unsupported content type, charset or content encoding |
 | 503 | `ingestion_unavailable` | Authenticated request with no configured sink |
+| 503 | `ingestion_busy` | Both bounded request slots are in use; retry the entire batch |
+| 503 | `ingestion_timeout` | The overall deadline expired while receiving the request body |
 | 503 | Acceptance/rejection/failure summary | One or more valid records could not be accepted by the sink |
 | 500 | `internal_error` | Unexpected internal API error |
 
@@ -111,9 +112,13 @@ The publisher wraps each accepted raw event in UTF-8 JSON:
 
 A durable direct exchange `hia.raw.exchange` routes key `raw` to durable queue `hia.raw.events`. Messages are persistent and mandatory. A record is accepted only after a positive publisher confirmation and no return. The queue has a 64 MiB message-body cap and `reject-publish` overflow. Publisher capacity is bounded to 32 outstanding messages, with a five-second confirm timeout and automatic reconnection. No processing consumer is implemented.
 
+The backend admits at most two ingestion requests at a time and starts at most 16 publications per request. A 60-second overall deadline starts before JSON body parsing, leaving a 15-second margin under the collectors' 75-second response timeout. The five-second confirmation timeout is shorter than both. The 8 MiB request-byte limit bounds body memory; there is no independent record-count limit. A real Fluent Bit test delivered 1,800 records in one request. Fluent Bit chunks have a soft rather than hard size limit. A valid collector request larger than 8 MiB receives 413, which the pinned Fluent Bit HTTP output treats as non-retryable; this remains a blocking data-loss risk until upstream request size is bounded or oversized chunks can be processed safely.
+
+When the deadline expires, the backend returns HTTP 503 with all unconfirmed or not-yet-submitted valid indices marked failed. If the client disconnects, it stops starting further publications as soon as the disconnect is observed. Already submitted messages may still be confirmed or routed after either event, so failure or disconnect remains an ambiguous outcome. If both request slots are occupied, a new authenticated request receives HTTP 503 without any publication.
+
 When any valid record cannot be confirmed, the endpoint returns HTTP 503 and identifies failed indices while reporting records confirmed in the same request. A client retry can duplicate already-confirmed records; a timeout or dropped connection can also leave a message queued despite the failure response. UUIDs are regenerated on retries and are not a stable idempotency key. No exactly-once or unconditional lossless delivery guarantee is made. Future deduplication must use an explicit stable provenance design, not payload similarity alone.
 
-Fluent Bit currently retries each failed chunk up to ten times and retains up to 32 MiB per output buffer. Exhausted retries, a full buffer, oversized lines and log rotation can cause loss. Its four-second HTTP timeout can expire before the publisher's five-second confirm timeout and create ambiguous retries. Persistent validation errors are reported in a successful batch response and are not queued. See the [recovery and capacity guide](../infrastructure/README.md#stage-44--recovery-and-capacity).
+Fluent Bit currently retries each failed chunk up to ten times and retains up to 32 MiB per output buffer. Exhausted retries, a full buffer, oversized lines and log rotation can cause loss. The timeout margin does not eliminate ambiguous outcomes caused by network failure or backend overload. Persistent validation errors are reported in a successful batch response and are not queued. See the [recovery and capacity guide](../infrastructure/README.md#stage-44--recovery-and-capacity).
 
 ## Verification
 

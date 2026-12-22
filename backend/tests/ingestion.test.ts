@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { type Server } from 'node:http';
+import { request as httpRequest, type Server } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
 import { gzipSync } from 'node:zlib';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -27,8 +28,8 @@ describe('ingestion API', () => {
   let sink: LaboratoryIngestionSink;
   let server: Server;
 
-  async function listen(ingestionSink: IngestionSink | undefined): Promise<Server> {
-    const instance = createApp({ ingestion: { sources, sink: ingestionSink } }).listen(0, '127.0.0.1');
+  async function listen(ingestionSink: IngestionSink | undefined, deadlineMs?: number): Promise<Server> {
+    const instance = createApp({ ingestion: { sources, sink: ingestionSink, deadlineMs } }).listen(0, '127.0.0.1');
     servers.push(instance);
     await once(instance, 'listening');
     return instance;
@@ -245,13 +246,14 @@ describe('ingestion API', () => {
     expect(sink.snapshot()).toEqual([]);
   });
 
-  it('rejects an oversized batch before accepting any events', async () => {
-    const batch = Array.from({ length: INGESTION_LIMITS.batchRecords + 1 }, () => ({ raw_event: event }));
-    const response = await authenticatedPost().send(batch);
-
-    expect(response.status).toBe(413);
-    expect(response.body).toEqual({ error: 'batch_too_large' });
-    expect(sink.snapshot()).toEqual([]);
+  it('accepts a collector batch larger than the old 1000-record limit', async () => {
+    let accepted = 0;
+    const target = await listen({ async accept() { accepted += 1; } });
+    const batch = Array.from({ length: 1500 }, () => ({ raw_event: event }));
+    const response = await authenticatedPost(target).send(batch);
+    expect(response.status).toBe(200);
+    expect(response.body.accepted).toBe(1500);
+    expect(accepted).toBe(1500);
   });
 
   it('enforces the per-event UTF-8 byte limit independently of other records', async () => {
@@ -290,13 +292,122 @@ describe('ingestion API', () => {
     let completed = false;
     const pending = authenticatedPost(target).send([{ raw_event: event }, { raw_event: '{"second":true}' }])
       .then((response) => { completed = true; return response; });
-    await vi.waitFor(() => expect(releases).toHaveLength(1));
+    await vi.waitFor(() => expect(releases).toHaveLength(2));
     expect(completed).toBe(false);
     releases[0]!();
-    await vi.waitFor(() => expect(releases).toHaveLength(2));
+    await delay(10);
     expect(completed).toBe(false);
     releases[1]!();
     expect((await pending).status).toBe(200);
+  });
+
+  it('processes 900 slow confirms concurrently with a fixed in-flight bound', async () => {
+    let active = 0;
+    let peak = 0;
+    const seen: IngestedEvent[] = [];
+    const target = await listen({ async accept(record) {
+      active += 1;
+      peak = Math.max(peak, active);
+      await delay(6);
+      seen.push(record);
+      active -= 1;
+    } });
+    const started = Date.now();
+    const response = await authenticatedPost(target).send(Array.from({ length: 900 }, (_, index) => ({ raw_event: JSON.stringify({ index }) })));
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ accepted: 900, rejected: [], failed: [] });
+    expect(peak).toBe(INGESTION_LIMITS.concurrentPublishes);
+    expect(Date.now() - started).toBeLessThan(4000);
+    expect(seen).toHaveLength(900);
+    expect(seen.every((item) => item.sourceId === 'cowrie-alpha' && item.sourceType === 'cowrie')).toBe(true);
+  }, 10000);
+
+  it('returns 503 on the overall deadline and stops starting work', async () => {
+    let started = 0;
+    const target = await listen({ async accept() { started += 1; await delay(200); } }, 60);
+    const response = await authenticatedPost(target).send(Array.from({ length: 900 }, () => ({ raw_event: event })));
+    expect(response.status).toBe(503);
+    expect(response.body.accepted).toBe(0);
+    expect(response.body.failed).toHaveLength(900);
+    expect(started).toBe(INGESTION_LIMITS.concurrentPublishes);
+    await delay(250);
+    expect(started).toBe(INGESTION_LIMITS.concurrentPublishes);
+  });
+
+  it('does not return success if the event loop delayed the deadline timer', async () => {
+    const target = await listen({ async accept() {
+      const end = performance.now() + 90;
+      while (performance.now() < end) { /* Simulate an event-loop delay. */ }
+    } }, 50);
+    const response = await authenticatedPost(target).send([{ raw_event: event }]);
+    expect(response.status).toBe(503);
+    expect(response.body.accepted).toBe(1);
+    expect(response.body.failed).toEqual([]);
+  });
+
+  it('reports confirmed records and retryable failures when a batch partially times out', async () => {
+    let started = 0;
+    const target = await listen({ async accept(record) {
+      started += 1;
+      if (JSON.parse(record.rawEvent).index >= 8) await delay(200);
+    } }, 60);
+    const batch = Array.from({ length: 30 }, (_, index) => ({ raw_event: JSON.stringify({ index }) }));
+    const response = await authenticatedPost(target).send(batch);
+    expect(response.status).toBe(503);
+    expect(response.body.accepted).toBe(8);
+    expect(response.body.failed.map((record: { index: number }) => record.index)).toEqual(Array.from({ length: 22 }, (_, i) => i + 8));
+    const countAtDeadline = started;
+    await delay(250);
+    expect(started).toBe(countAtDeadline);
+  });
+
+  it('does not start additional publications after the client disconnects', async () => {
+    let started = 0;
+    const target = await listen({ async accept() { started += 1; await delay(150); } });
+    const address = target.address();
+    if (!address || typeof address === 'string') throw new Error('Expected local listener');
+    const body = JSON.stringify(Array.from({ length: 900 }, () => ({ raw_event: event })));
+    const client = httpRequest({ host: '127.0.0.1', port: address.port, path: endpoint, method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Basic ${Buffer.from(`cowrie-alpha:${alphaToken}`).toString('base64')}` } });
+    client.on('error', () => {});
+    client.end(body);
+    await vi.waitFor(() => expect(started).toBe(INGESTION_LIMITS.concurrentPublishes));
+    client.destroy();
+    await delay(250);
+    expect(started).toBe(INGESTION_LIMITS.concurrentPublishes);
+  });
+
+  it('bounds simultaneous request bodies and returns a retryable busy response', async () => {
+    const releases: Array<() => void> = [];
+    const target = await listen({ accept: () => new Promise<void>((resolve) => { releases.push(resolve); }) });
+    const start = () => authenticatedPost(target).send([{ raw_event: event }]).then((response) => response);
+    const first = start();
+    const second = start();
+    await vi.waitFor(() => expect(releases).toHaveLength(2));
+    const third = await authenticatedPost(target).send([{ raw_event: event }]);
+    expect(third.status).toBe(503);
+    expect(third.body).toEqual({ error: 'ingestion_busy' });
+    releases.forEach((release) => release());
+    expect((await first).status).toBe(200);
+    expect((await second).status).toBe(200);
+  });
+
+  it('enforces the request deadline while an authenticated body is still arriving', async () => {
+    let publications = 0;
+    const target = await listen({ async accept() { publications += 1; } }, 60);
+    const address = target.address();
+    if (!address || typeof address === 'string') throw new Error('Expected local listener');
+    const result = await new Promise<number>((resolve, reject) => {
+      const client = httpRequest({ host: '127.0.0.1', port: address.port, path: endpoint, method: 'POST',
+        headers: { 'content-type': 'application/json', 'content-length': '100',
+          authorization: `Basic ${Buffer.from(`cowrie-alpha:${alphaToken}`).toString('base64')}` } }, (response) => {
+        response.resume(); response.on('end', () => { resolve(response.statusCode!); client.destroy(); });
+      });
+      client.on('error', reject);
+      client.write('[{"raw_event":');
+    });
+    expect(result).toBe(503);
+    expect(publications).toBe(0);
   });
 
   it('reports sink failures, continues independent records, and hides error details', async () => {

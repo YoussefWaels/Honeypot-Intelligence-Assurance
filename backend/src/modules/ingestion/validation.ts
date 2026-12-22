@@ -1,12 +1,14 @@
 import { z } from 'zod';
 
 export const INGESTION_LIMITS = {
-  requestBytes: 4 * 1024 * 1024,
-  batchRecords: 1000,
+  requestBytes: 8 * 1024 * 1024,
+  concurrentRequests: 2,
+  concurrentPublishes: 16,
+  requestDeadlineMs: 60_000,
   eventBytes: 256 * 1024,
 } as const;
 
-export const batchSchema = z.array(z.unknown()).min(1).max(INGESTION_LIMITS.batchRecords);
+export const batchSchema = z.array(z.unknown()).min(1);
 
 export const recordSchema = z.object({
   raw_event: z.string().superRefine((rawEvent, context) => {

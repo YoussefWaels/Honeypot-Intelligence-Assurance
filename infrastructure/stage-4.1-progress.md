@@ -11,7 +11,7 @@
 
 ## Review workflow
 
-- Pull request #4 is open against main for review. Do not merge without explicit approval.
+- Pull request #4 must not be merged while the oversized collector-chunk issue below remains unresolved.
 
 ## Stage 4.2 — validated
 
@@ -49,3 +49,14 @@
 - Main, architecture, ingestion contract and infrastructure guides describe the durable sink, operations and delivery limitations. The earlier laboratory sink remains only as a test double; historical verifier entry points are retired.
 - Fetched origin/main and found no incoming commits relative to the feature branch. Generated RabbitMQ credentials are ignored and are not tracked; no named volumes or existing credentials were removed or reset.
 - Known limitations: collector retries and buffers are finite and can lose events; lost confirms and partial batch retries can duplicate events; inspection requeues at most 64 messages and requires no active consumer; AMQP is plaintext on the isolated local bridge; no production consumer or exactly-once guarantee.
+
+## PR #4 batch reliability correction
+
+- Review reproduced the old sequential behavior: a valid 900-record request with a simulated 6 ms per-confirm delay exceeded the collectors' former four-second response timeout, and the backend kept starting records after disconnect.
+- The backend now admits at most two requests and starts at most 16 publications per request, sharing the publisher's existing 32-confirm bound. An overall 60-second deadline begins before JSON parsing; the five-second confirm timeout remains unchanged. Deadline or observed disconnect prevents starting further records; already submitted publications remain potentially ambiguous.
+- The record-count ceiling was removed because Fluent Bit sends whole chunks. The request byte ceiling increased from 4 MiB to 8 MiB; this is still finite, and Fluent Bit's chunk size is a soft limit rather than a guaranteed hard bound. A larger valid request receives 413 and the pinned collector does not retry it. This remains a blocking data-loss risk; the requested no-permanent-rejection guarantee is not yet satisfied.
+- Separate v2 collector output files use a 75-second timeout and retain the existing credentials. The migration does not replace original files, source registry, TLS files, offsets or volumes.
+- In isolated live tests, the corrected backend confirmed 900-record HTTPS batches in 487–736 ms. The pinned Fluent Bit image sent 1,800 synthetic records in one request to a temporary backend and RabbitMQ queue; it retried an injected 503 and a separate connection reset. All 2,700 synthetic messages preserved their exact raw events and attribution, and the temporary topology was removed. A further size-stress test split a source larger than 8 MiB into five requests, the largest 4,131,828 bytes; all test records were preserved. Production queue entries were not consumed.
+- A live dual-honeypot regression matched two Cowrie and four OpenCanary source fingerprints against the existing queue. Original named volume mounts remained unchanged; the production queue retained its existing messages.
+- The final backend suite passed 71 tests, plus typecheck and build. A per-record Fluent Bit output experiment was rejected after it silently lost one synthetic record on a connection reset; the live collectors were restored to whole-chunk mode and their retry behavior was reverified.
+- Remaining limitations: finite collector buffers/retries may lose data in prolonged outages; whole-batch retry or disconnect can duplicate confirmed or ambiguous submissions; publication UUIDs are not stable idempotency keys. There is no exactly-once guarantee.

@@ -1,6 +1,7 @@
 ﻿"""Verify fresh real honeypot events reach and survive in the durable queue."""
 from pathlib import Path
 import hashlib
+import argparse
 import importlib.util
 import json
 import subprocess
@@ -10,6 +11,9 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 LAB = ROOT / 'infrastructure' / 'rabbitmq'
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--no-restart', action='store_true', help='Verify live delivery without restarting RabbitMQ')
+options = parser.parse_args()
 sys.path.insert(0, str(ROOT / 'infrastructure' / 'ingestion'))
 import verify_pipeline as pipeline
 spec = importlib.util.spec_from_file_location('canary_verifier', ROOT / 'infrastructure' / 'opencanary' / 'verify_runtime.py')
@@ -62,8 +66,10 @@ request = {'expected': [{'sourceId': source, 'sourceType': 'cowrie' if source ==
                         'sha256': hashlib.sha256(row).hexdigest()} for source, lines in rows.items() for row in lines]}
 await_events(request)
 print('Fresh Cowrie (2) and OpenCanary (4) fingerprints matched queued envelopes with authenticated attribution.', flush=True)
-run([*COMPOSE, 'restart', 'rabbitmq'])
-run([*COMPOSE, 'up', '-d', '--no-deps', '--wait', '--wait-timeout', '120', 'rabbitmq'])
-await_events(request)
+if not options.no_restart:
+    run([*COMPOSE, 'restart', 'rabbitmq'])
+    run([*COMPOSE, 'up', '-d', '--no-deps', '--wait', '--wait-timeout', '120', 'rabbitmq'])
+    await_events(request)
 if snapshot() != before: raise RuntimeError('Container identity or named volume mounts changed')
-print('Fresh envelopes survived restart; all service container identities and named volume mounts were preserved.', flush=True)
+print(('Fresh envelopes survived restart; ' if not options.no_restart else 'Live delivery verified; ') +
+      'all service container identities and named volume mounts were preserved.', flush=True)
