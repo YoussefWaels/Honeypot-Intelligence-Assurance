@@ -28,3 +28,25 @@ The adapter uses `timestamp`, `src_ip`, `src_port`, `dst_ip`, `dst_port`, `proto
 The complete parsed source object is retained in `attributes`, including untrusted identity claims; only the envelope supplies canonical instance ID, type and receipt time. Attributes and messages can contain captured credentials, commands or other sensitive content and need the same access and retention protections as raw evidence; do not log outcomes or normalized records indiscriminately. The original raw record remains the authoritative evidence. This adapter neither persists nor processes live events. Source timestamp interpretation beyond explicitly zoned ISO strings, and downstream attribute access and retention policy, remain future decisions.
 
 Validation: focused Cowrie and common-model tests passed (36 tests); TypeScript typecheck passed. Database integration tests were not rerun because the database was unchanged.
+
+## OpenCanary adapter (Stage 6.3)
+
+`OpenCanaryAdapter` is independent of the Cowrie adapter and does not run in the worker. The pinned OpenCanary 0.9.10 `logger.py`, HTTP and FTP modules, laboratory configuration and Stage 3.2 verifier support these explicit mappings:
+
+| Log type | Meaning | Category | Protocol |
+| --- | --- | --- | --- |
+| 2000 | FTP login attempt | authentication | ftp |
+| 2001 | FTP authentication initiated | authentication | ftp |
+| 3000 | HTTP GET | service interaction | http |
+| 3001 | HTTP login attempt | authentication | http |
+| 3002 | HTTP unimplemented method | service interaction | http |
+| 3003 | HTTP redirect request | service interaction | http |
+| Other nonnegative integer | Unknown or other event, including startup 1001 | other | null |
+
+Only HTTP and FTP are configured in this lab. Protocol is derived from these explicit source event definitions, not a port number. The original numeric `logtype` is represented as a decimal string in the common model and retained as a number in attributes. Unknown types are not classified by numeric ranges. No command, file-activity or connection category is inferred for these configured event types. The configured FTP authentication-initiated and HTTP unimplemented-method logs are disabled, but their event semantics are defined in the installed source.
+
+The pinned logger generates `utc_time` using `datetime.utcnow()` in `YYYY-MM-DD HH:MM:SS.ffffff` format; this field is interpreted as UTC and converted to the common millisecond format, with its original microseconds retained in `originalTimestamp` and attributes. The logger independently generates `local_time` using UTC and `local_time_adjusted` using local time. The latter has no offset, and the adapter does not infer a timezone from it. If `utc_time` is absent, occurrence is null and the available local timestamp is preserved as original evidence; receipt remains the separately authenticated ingestion receipt time. There is no occurrence-time receipt fallback in the existing common model. A present invalid `utc_time` is malformed. This interpretation is tied to the inspected 0.9.10 logger; other versions and custom producers require review.
+
+`src_host`, `dst_host`, `src_port` and `dst_port` are mapped where present. The logger's empty host and -1 port placeholders mean null; invalid addresses or other out-of-range ports are rejected. A known startup event's `logdata.msg.logdata` string becomes the message; other service details remain in attributes. No session identifier is defined for these observed events, so it remains null. Authenticated instance ID, type, raw UUID and receipt time come from the envelope, not the source's `node_id`. The complete parsed object, including all timestamps and potentially sensitive `logdata`, remains in attributes. Raw records remain authoritative; protect normalized attributes and messages as sensitive evidence. Malformed inputs and non-OpenCanary sources return fixed, payload-free reasons. No output logs are produced.
+
+Validation: focused OpenCanary, Cowrie and common-model tests passed (60 tests), followed by TypeScript typecheck. Database and infrastructure tests were not repeated because those components were unchanged. Timestamp semantics and event definitions were inspected from the installed pinned image without reading captured logs. The handling of alternate OpenCanary versions, unzoned-only events, non-IP host values, and downstream access and retention remains for future design.
