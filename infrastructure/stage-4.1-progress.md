@@ -1,4 +1,4 @@
-﻿# Phase 4 progress
+# Phase 4 progress
 
 ## Stage 4.1 — validated
 
@@ -9,10 +9,9 @@
 - RabbitMQ snapshot: 103.6 MiB, 0.23% CPU; total running containers approximately 302 MiB at that time.
 - Backend and OpenCanary prior exit-137 status reported OOMKilled=false; the cause is unconfirmed. TLS trusted/negative tests passed during baseline recovery.
 
-## Pending
+## Remaining workflow
 
-- Stages 4.5–4.6: dedicated live verification, final regression and documentation.
-- Do not delete volumes or reset collectors; do not overwrite existing ingestion credentials or certificates. Do not merge.
+- Complete the final commit and push the feature branch; do not merge.
 
 ## Stage 4.2 — validated
 
@@ -27,7 +26,6 @@
 - A dedicated inspector identity has read permission only to the production queue; its credential was added without replacing existing identities. The controlled inspector requeues unacknowledged messages and does not print payloads.
 - Live HTTPS test: authorized synthetic event received a successful confirmed response and its envelope matched source, type and raw fingerprint in the queue; wrong credentials and malformed input were rejected. Inspection left the message ready in the queue.
 - The old sink-report verifier is retired. Backend suite: 64 tests passed, typecheck and build passed; both affected Compose variants validated.
-- Recovery is recorded below; Stage 4.5 dedicated live verification and Stage 4.6 remain.
 
 ## Stage 4.4 — validated
 
@@ -35,7 +33,6 @@
 - The same six persistent production-format envelopes remained available after a controlled RabbitMQ restart. The inspector requeued all messages and did not acknowledge them.
 - A separate limited test queue rejected an overflow with a negative confirm and retained its first message. Production queue is capped at 64 MiB with reject-publish.
 - Existing collectors have 10 retries and 32 MiB output buffers; prolonged outages or buffer exhaustion can discard chunks. Ambiguous confirms and partial batch retries may duplicate messages. No exactly-once guarantee.
-- Pending: Stage 4.5 dedicated live verification and Stage 4.6 final regression/documentation.
 
 ## Stage 4.5 — validated
 
@@ -43,4 +40,12 @@
 - The verifier requeued inspected events; container identities and named-volume mounts remained unchanged. A separate authenticated HTTPS test passed, rejected incorrect credentials and malformed input, and confirmed the synthetic accepted envelope in the queue.
 - Existing strict TLS verification passed trusted CA, untrusted CA and wrong hostname cases. Three isolated-network TCP probes failed as expected; only broker and backend joined messaging. All six services had no host port bindings or OOM flags and no error-level log lines in the inspected 60-second window.
 - Snapshot: broker 96.32 MiB / 0.52% CPU; six containers approximately 276 MiB / 1.52% CPU combined.
-- Pending: Stage 4.6 full regression, documentation review, staged diff review, final commit and push.
+
+## Stage 4.6 - final regression and review
+
+- Full backend suite: 64/64 tests passed; TypeScript typecheck and production build passed. The production dependency audit reported zero vulnerabilities.
+- Base, verification, honeypot, messaging, ingestion and dual-override Compose configurations validated. Live TLS, security, persistence, recovery and dual-honeypot tests are recorded above.
+- Updated the infrastructure verifier to use the current Phase 4 backend image; its authentication, permission and persistent-message restart test passed again.
+- Main, architecture, ingestion contract and infrastructure guides describe the durable sink, operations and delivery limitations. The earlier laboratory sink remains only as a test double; historical verifier entry points are retired.
+- Fetched origin/main and found no incoming commits relative to the feature branch. Generated RabbitMQ credentials are ignored and are not tracked; no named volumes or existing credentials were removed or reset.
+- Known limitations: collector retries and buffers are finite and can lose events; lost confirms and partial batch retries can duplicate events; inspection requeues at most 64 messages and requires no active consumer; AMQP is plaintext on the isolated local bridge; no production consumer or exactly-once guarantee.

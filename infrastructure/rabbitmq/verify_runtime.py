@@ -20,7 +20,7 @@ def client(phase, identifier):
            '--mount', f'type=bind,source={ROOT / "backend" / "node_modules"},target=/work/node_modules,readonly',
            '--mount', f'type=bind,source={LAB / "verify.cjs"},target=/work/verify.cjs,readonly',
            '--mount', f'type=bind,source={LAB / "secrets"},target=/run/credentials,readonly',
-           '--entrypoint', 'node', 'hia-backend:stage-2.5', '/work/verify.cjs', phase, identifier)
+           '--entrypoint', 'node', 'hia-backend:phase-4', '/work/verify.cjs', phase, identifier)
 
 if __name__ == '__main__':
     identifier = uuid.uuid4().hex[:20]

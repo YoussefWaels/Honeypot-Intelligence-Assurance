@@ -1,6 +1,6 @@
 # Honeypot Intelligence & Assurance Workbench
 
-A university cybersecurity project for honeypot integration, attack intelligence and security assurance. Phase 1 establishes the project foundation. Phase 2 configures and verifies an isolated Cowrie laboratory, Fluent Bit raw-event collection and authenticated HTTPS ingestion. Phase 3 configures the isolated OpenCanary laboratory in Stage 3.1 and verifies its runtime behavior in Stage 3.2.
+A university cybersecurity project for honeypot integration, attack intelligence and security assurance. Phase 1 establishes the project foundation. Phase 2 configures and verifies an isolated Cowrie laboratory, Fluent Bit raw-event collection and authenticated HTTPS ingestion. Phase 3 adds OpenCanary and dual-honeypot ingestion. Phase 4 adds durable RabbitMQ queuing for authenticated raw events.
 
 ## Project structure
 
@@ -63,7 +63,11 @@ To run the compiled backend in production mode, set `NODE_ENV=production` in the
 | `PORT` | `3000` | Integer TCP port from 1 to 65535. |
 | `LOG_LEVEL` | `info` | Pino log level (`fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent`). |
 | `INGESTION_SOURCES` | Unset | JSON registry of per-instance source IDs, types and SHA-256 token digests. |
-| `INGESTION_SINK` | Disabled | Set to `laboratory` for explicitly enabled, bounded local testing. |
+| `INGESTION_SINK` | Disabled | Set to `rabbitmq` for confirmed durable publication. |
+| `INGESTION_SOURCES_FILE` | Unset | File-based source registry, as an alternative to `INGESTION_SOURCES`. |
+| `RABBITMQ_HOST`, `RABBITMQ_USER`, `RABBITMQ_VHOST`, `RABBITMQ_PASSWORD_FILE` | Unset | Complete RabbitMQ connection settings and a file-based password. |
+| `RABBITMQ_PORT` | `5672` | RabbitMQ AMQP port when messaging is configured. |
+| `TLS_CERT_FILE`, `TLS_KEY_FILE` | Unset | Server certificate and private key; both are required for a non-loopback ingestion listener. |
 
 The development API listens on the local loopback interface by default. Invalid environment configuration prevents startup. The application emits structured JSON logs and reports invalid configuration by variable name. Keep local `.env` files out of Git.
 
@@ -119,13 +123,13 @@ See the [Fluent Bit configuration, test procedure and results](infrastructure/RE
 
 ## Phase 2, Stage 2.4 – Backend event ingestion API
 
-`POST /api/v1/ingestion/events` accepts authenticated JSON arrays of records with a `raw_event` string. The ingestion module derives source identity and honeypot type from the configured per-instance Basic credentials, validates the request and individual records, retains the original raw string and associates each accepted record with a server receipt time. The sink interface currently supports an explicitly enabled, bounded in-memory laboratory sink that is available only for loopback testing in development/test mode.
+`POST /api/v1/ingestion/events` accepts authenticated JSON arrays of records with a `raw_event` string. The ingestion module derives source identity and honeypot type from per-instance Basic credentials, validates each record, and preserves the original raw string and server receipt time. The runtime sink publishes to RabbitMQ and confirms routability and durable acceptance before success; an unconfigured sink returns HTTP 503.
 
-See the [event ingestion API contract](docs/event-ingestion.md) for configuration, authentication, request and response examples, limits, laboratory testing and the future HTTPS forwarding contract. The existing `GET /health` endpoint continues to work independently of ingestion configuration.
+See the [event ingestion API contract](docs/event-ingestion.md) for configuration, authentication, request and response examples, limits, authenticated HTTPS transport and messaging behavior. The existing `GET /health` endpoint continues to work independently of ingestion configuration.
 
 ## Phase 2, Stage 2.5 – End-to-end ingestion
 
-The `ingestion` Compose profile runs the containerized backend and a dedicated Fluent Bit collector on an internal ingestion network. The collector reads Cowrie's log volume read-only, sends authenticated HTTPS JSON batches, and maintains separate ingestion offsets and buffers. The backend uses the explicitly enabled laboratory sink and a TLS-only, loopback-restricted fingerprint report for verification.
+The `ingestion` Compose profile runs the containerized backend and a dedicated Fluent Bit collector on an internal ingestion network. The collector reads Cowrie's log volume read-only, sends authenticated HTTPS JSON batches, and maintains separate ingestion offsets and buffers. The Phase 4 backend now publishes confirmed events to RabbitMQ; the former in-memory sink and fingerprint report are no longer runtime features.
 
 See the [end-to-end deployment and verification guide](infrastructure/README.md#stage-25-end-to-end-cowrie-to-backend-integration) for local certificate and credential generation, startup, shutdown, test commands, results and limitations. The Phase 1 localhost development workflow is still available.
 
@@ -159,3 +163,9 @@ The opt-in `opencanary-verification` profile runs a network-disabled Fluent Bit 
 ## Phase 3, Stage 3.4 – Dual-honeypot ingestion
 
 The dual-ingestion profile adds a dedicated OpenCanary collector with its own credentials and checkpoint. Both collectors use authenticated HTTPS to the existing backend while the honeypots remain on separate internal networks. See the [dual-honeypot guide](infrastructure/README.md#stage-34-dual-honeypot-ingestion) for credential preparation, startup, shutdown, verification and limitations.
+
+## Phase 4 - durable raw-event queuing
+
+The isolated RabbitMQ 4.4.2 service stores persistent raw-event envelopes in a durable bounded queue. Only the backend joins its messaging network; no service ports are published to the host. HTTP 200 requires confirmation for every accepted record; failures return 503 and a partial result. Retries and ambiguous confirms can produce duplicates, and bounded collector buffers and retry counts can lose events during prolonged outages. There is no consumer or exactly-once guarantee.
+
+See the [Phase 4 operating and verification guide](infrastructure/README.md#stage-43--durable-ingestion-sink) and [ingestion contract](docs/event-ingestion.md) for startup, shutdown, recovery, envelope fields, security boundaries and test limitations.

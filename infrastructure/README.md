@@ -1,5 +1,7 @@
 # Honeypot laboratory infrastructure
 
+> **Current operation:** Phase 4 replaces the earlier in-memory sink and laboratory report with RabbitMQ. Earlier Phase 2 and Phase 3 ingestion commands and results below are historical; use the [current Phase 4 startup and recovery instructions](#stage-43--durable-ingestion-sink) for the running dual pipeline. Do not run the retired Stage 2.5 sink verifier.
+
 This configuration prepares one Cowrie SSH honeypot on Docker Desktop for local laboratory use. The honeypot uses the simulated Linux shell and filesystem, with JSON audit events retained in Docker volumes. Run the PowerShell commands below from the repository root. Stage 2.1 covers configuration and pre-start validation. [Stage 2.2](#stage-22-runtime-and-event-verification) covers the repeatable SSH authentication and log persistence test. [Stage 2.3](#stage-23-fluent-bit-log-collection) adds isolated Fluent Bit log collection and local verification of exact raw event lines.
 
 [Stage 2.5](#stage-25-end-to-end-cowrie-to-backend-integration) describes the verified Cowrie HTTPS pipeline. [Stage 3.1](#stage-31-opencanary-honeypot-configuration) describes the opt-in OpenCanary configuration and its pre-start review. [Stage 3.2](#stage-32-opencanary-runtime-verification) covers its repeatable HTTP/FTP runtime and persistence verification.
@@ -674,11 +676,12 @@ From the repository root, after existing Phase 3 services are running:
 python infrastructure/rabbitmq/generate_secrets.py
 npm.cmd --prefix backend ci
 docker compose -f infrastructure/compose.yaml --profile messaging config --quiet
+docker compose -f infrastructure/compose.yaml --profile ingestion build backend-ingestion
 docker compose -f infrastructure/compose.yaml --profile messaging up -d --no-deps --wait rabbitmq
 python infrastructure/rabbitmq/verify_runtime.py
 ```
 
-The verifier uses an isolated temporary client, authenticates both correctly and incorrectly, checks a forbidden resource, publishes a persistent confirmed message to a uniquely named durable test queue, restarts the broker, and checks and removes that message and its temporary queue and exchange. It requires the existing `hia-backend:stage-2.5` image and installed backend dependencies. A failed verification prints the synthetic resource identifier for diagnosis; do not remove unrelated queues. For recovery, retain both `rabbitmq_data` and the secret files and start the service again. Never use `down -v` or remove existing volumes. Stop only the broker with:
+The verifier uses an isolated temporary client, authenticates both correctly and incorrectly, checks a forbidden resource, publishes a persistent confirmed message to a uniquely named durable test queue, restarts the broker, and checks and removes that message and its temporary queue and exchange. It requires the built `hia-backend:phase-4` image and installed backend dependencies. A failed verification prints the synthetic resource identifier for diagnosis; do not remove unrelated queues. For recovery, retain both `rabbitmq_data` and the secret files and start the service again. Never use `down -v` or remove existing volumes. Stop only the broker with:
 
 ```powershell
 docker compose -f infrastructure/compose.yaml --profile messaging stop rabbitmq
@@ -714,6 +717,17 @@ python infrastructure/rabbitmq/verify_sink.py
 Starting the honeypots and preparing existing TLS and collector credentials are described in the earlier laboratory instructions. When upgrading a running laboratory, stop both ingestion collectors before recreating the backend, then restart them with their existing state. Backend recreation discards the old in-memory sink; its already-accepted records are not retroactively copied into RabbitMQ. Do not reset the retained offsets or delete volumes.
 
 The verifier sends a uniquely marked synthetic event through authenticated HTTPS, checks rejection of bad credentials and malformed input, and compares its raw-event fingerprint and trusted attribution against the durable queue. It leaves the synthetic event in the application queue. Its bounded inspector takes at most 64 unacknowledged messages and closes the channel to requeue them; run only with no application consumer, and treat reaching the bound as a failed inspection. Requeueing can affect delivery order and redelivery flags. The former `verify_pipeline.py` laboratory-report verifier is retired.
+
+For an orderly shutdown, stop the collectors first, then the backend and broker. Stop the honeypots separately if desired. These commands retain all named volumes:
+
+```powershell
+docker compose -f infrastructure/compose.yaml -f infrastructure/compose.dual.yaml --profile ingestion --profile dual-ingestion stop fluent-bit-ingestion fluent-bit-opencanary-ingestion
+docker compose -f infrastructure/compose.yaml -f infrastructure/compose.dual.yaml --profile ingestion --profile dual-ingestion stop backend-ingestion
+docker compose -f infrastructure/compose.yaml --profile messaging stop rabbitmq
+docker compose -f infrastructure/compose.yaml --profile opencanary stop cowrie opencanary
+```
+
+To recover, retain the same broker volume and secrets, start RabbitMQ and wait for health, start the backend, then start the collectors with their original state volumes. A broker disk or memory alarm must be resolved by restoring capacity; do not purge the queue, reset offsets or delete volumes as a shortcut. Existing pre-Phase-4 in-memory receipts cannot be recovered from the broker.
 
 The endpoint returns HTTP 200 only after each valid record has a positive, routable publisher confirmation. Invalid records remain listed in `rejected`; when one or more valid records cannot be confirmed, HTTP 503 includes per-index `failed` entries and the number confirmed before or after those failures. Fluent Bit retries the entire batch on 503, so already confirmed entries can be duplicated. A timeout or lost connection can also make the outcome ambiguous. Do not infer that a failed request published nothing.
 

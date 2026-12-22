@@ -19,7 +19,7 @@ The application factory (`backend/src/app.ts`) constructs Express independently 
 | Environment validation | Zod |
 | Structured application logging | Pino |
 | Persistent storage and data access (future) | PostgreSQL and Drizzle ORM |
-| Asynchronous messaging (future) | RabbitMQ and amqplib |
+| Asynchronous messaging | RabbitMQ 4.4.2 and amqplib |
 | Web application (future) | React and Vite |
 | Local service orchestration | Docker Compose |
 | SSH honeypot (Phase 2, Stage 2.1) | Cowrie simulated shell |
@@ -48,13 +48,13 @@ The controlled restart test verifies recovery from a committed checkpoint and pr
 
 The ingestion module owns `POST /api/v1/ingestion/events`. It authenticates each collector instance against its configured source registry before parsing the bounded JSON request. Zod validates the batch and individual `raw_event` records. The module derives the trusted source ID and source type from the authenticated registry entry, associates accepted events with a server-generated receipt time and retains the original raw event string. Permanent validation failures and sink failures are reported separately by record index.
 
-The asynchronous ingestion sink interface establishes a boundary for future RabbitMQ delivery. The current implementation supplies an explicitly enabled, bounded process-local laboratory sink for development and testing. In its disabled state the API rejects authenticated ingestion requests with HTTP 503. The laboratory sink holds ephemeral data and is restricted to numeric loopback listeners. The Phase 1 health endpoint remains independent of ingestion settings.
+The asynchronous ingestion sink interface now uses a RabbitMQ publisher at runtime. It confirms durable, routable publication before acknowledging each valid event. With the sink disabled or the broker unavailable, ingestion fails with HTTP 503; the health endpoint remains independent of broker readiness. The process-local laboratory sink is retained only as a test double.
 
 ## End-to-end laboratory integration (Phase 2, Stage 2.5)
 
 The `ingestion` Compose profile runs the backend on HTTPS port 8443 using a verified, pinned Node.js 24 slim image and lockfile dependencies. Cowrie remains on `cowrie_lab`, independently of the two-service `ingestion_lab` internal bridge. The ingestion collector reads the `cowrie_logs` volume read-only and forwards JSON batches to `backend-ingestion` with Basic authentication and both CA and hostname verification. Its `fluent_bit_ingest_state` volume is independent of the Stage 2.3 stdout verification state. No host ports are published.
 
-Only the backend receives its server certificate, private key and source digest registry. Only the collector receives the public CA and its generated HTTP output credential configuration. The laboratory sink retains accepted events in process memory and provides an explicitly enabled HTTPS fingerprint report restricted to the backend container's loopback interface. Future durable sinks will implement the existing asynchronous ingestion sink interface; checkpoint advancement and a successful HTTP response in this stage establish only laboratory acceptance. See the [event ingestion API contract](event-ingestion.md) and [end-to-end laboratory guide](../infrastructure/README.md#stage-25-end-to-end-cowrie-to-backend-integration).
+Only the backend receives its server certificate, private key and source digest registry. Only the collector receives the public CA and its generated HTTP output credential configuration. Phase 2.5 originally used a process-local sink and loopback fingerprint report; Phase 4 replaces both runtime features with confirmed RabbitMQ publication. Earlier in-memory receipts were not migrated. See the [event ingestion API contract](event-ingestion.md) and [end-to-end laboratory guide](../infrastructure/README.md#stage-25-end-to-end-cowrie-to-backend-integration).
 
 ## OpenCanary laboratory (Phase 3, Stage 3.1)
 
@@ -68,4 +68,10 @@ The shared collection approach uses Fluent Bit Tail for both Cowrie and OpenCana
 
 ## Dual-honeypot ingestion (Phase 3, Stage 3.4)
 
-The opt-in dual Compose override supplies a source registry containing distinct Cowrie and OpenCanary identities. Each ingestion collector mounts only its own honeypot log volume and HTTP credential, plus the public CA. Both communicate with the backend on `ingestion_lab`, while each honeypot remains on its separate internal network. The OpenCanary ingestion collector has a separate checkpoint and buffer volume from the other three collector states. Both send unparsed `raw_event` strings using HTTPS with CA and hostname verification. The backend authenticates the collector and supplies trusted source identity and receipt time. The laboratory sink remains bounded and process-local. See the [dual-honeypot guide](../infrastructure/README.md#stage-34-dual-honeypot-ingestion).
+The opt-in dual Compose override supplies a source registry containing distinct Cowrie and OpenCanary identities. Each ingestion collector mounts only its own honeypot log volume and HTTP credential, plus the public CA. Both communicate with the backend on `ingestion_lab`, while each honeypot remains on its separate internal network. The OpenCanary ingestion collector has a separate checkpoint and buffer volume from the other three collector states. Both send unparsed `raw_event` strings using HTTPS with CA and hostname verification. The backend authenticates the collector and supplies trusted source identity and receipt time. The Phase 4 runtime routes these records to RabbitMQ after authenticated HTTPS ingestion. See the [dual-honeypot guide](../infrastructure/README.md#stage-34-dual-honeypot-ingestion).
+
+## Durable messaging (Phase 4)
+
+The backend connects to RabbitMQ over an isolated internal bridge; neither honeypot nor either collector joins that bridge, and RabbitMQ publishes no host port. Dedicated application and verification credentials are generated outside Git. A durable direct exchange and bounded, reject-publish queue store persistent versioned raw-event envelopes on a named volume. Only the backend has application publisher credentials; a separate constrained inspector is reserved for controlled verification.
+
+The backend acknowledges accepted records only after positive confirms and mandatory routing checks. The pending window, timeout and reconnect interval are bounded. Broker interruption, partial batches and lost confirms lead to retry and possible duplicates; finite collector retries and buffers can also lose data. This is not exactly-once delivery and does not guarantee losslessness through resource exhaustion. Consumer acknowledgment, dead-lettering and stable deduplication are deferred. See the [Phase 4 guide](../infrastructure/README.md#stage-43--durable-ingestion-sink).

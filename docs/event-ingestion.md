@@ -1,6 +1,6 @@
-# Backend event ingestion – Phase 2, Stage 2.4
+# Backend event ingestion and durable messaging
 
-The Express API receives batches of raw honeypot events from a trusted collector. This stage establishes and tests the ingestion boundary on the local loopback interface. The existing Cowrie and Fluent Bit verification services continue independently. HTTPS forwarding will be configured in Stage 2.5.
+The Express API receives raw honeypot event batches over authenticated HTTPS and publishes validated events to RabbitMQ. The isolated laboratory also permits a loopback HTTP listener for development.
 
 ## Endpoint contract
 
@@ -83,118 +83,38 @@ An individual error response is an object such as `{"error":"unauthorized"}`. Au
 
 ## Source authentication and configuration
 
-The server uses the authenticated Basic username to look up a configured instance ID, and compares the SHA-256 digest of the supplied token against the registered digest with Node.js's `timingSafeEqual`. An empty registry authorizes no instances. The registry rejects duplicate IDs and duplicate token digests, ensuring credentials are distinct between instances. Generate high-entropy tokens (at least 32 random bytes) independently for each instance and store their digests in the server configuration. Ordinary human passwords are unsuitable for the unsalted high-entropy token digest scheme.
+The API authenticates HTTP Basic credentials against a source registry, comparing the supplied token digest with the registered SHA-256 digest using Node.js `timingSafeEqual`. The registry rejects duplicate IDs and duplicate token digests. Generate a separate high-entropy token for each collector; keep tokens and registry files private and outside Git. An empty registry authorizes no source. Identity in the payload never overrides the authenticated source ID or type.
 
-| Environment variable | Values and default |
+| Variable | Meaning |
 | --- | --- |
-| `INGESTION_SOURCES` | Optional JSON array with at most 128 configured sources and a 65,536-character configuration-string limit. Each source has `id`, `type` and `tokenSha256` fields. Omitted means no authorized sources. |
-| `INGESTION_SINK` | `disabled` or `laboratory`. Omitted means disabled. |
-| `NODE_ENV` | Existing runtime mode. The laboratory sink is rejected in production mode. |
-| `HOST` | Existing listen address. Enabling the laboratory sink requires `127.0.0.1` or `::1`. |
+| `INGESTION_SOURCES` | Optional JSON source registry; at most 128 entries and 65,536 characters. |
+| `INGESTION_SOURCES_FILE` | Alternative file-based JSON registry; never set both sources variables. |
+| `INGESTION_SINK` | `rabbitmq` or `disabled`; omitted means disabled. RabbitMQ ingestion requires a nonempty registry. |
+| `RABBITMQ_HOST`, `RABBITMQ_USER`, `RABBITMQ_VHOST`, `RABBITMQ_PASSWORD_FILE` | All four are required together; the password is read from a private file. |
+| `RABBITMQ_PORT` | Optional integer port, default 5672. |
+| `TLS_CERT_FILE`, `TLS_KEY_FILE` | Complete certificate and private key pair. Non-loopback ingestion requires TLS. |
+| `HOST`, `PORT` | Listener interface and port; the default development listener is loopback. |
 
-Instance IDs contain 1–64 letters, digits, periods, underscores or hyphens, starting with a letter/digit. Source types are trusted configuration labels of 1–32 lowercase letters, digits, underscores or hyphens, starting with a letter. A digest is a 64-character hexadecimal SHA-256 value. Registry configuration, raw tokens and private environment files belong outside Git. Invalid configuration is reported by variable/field name, without logging its contents. A configured laboratory sink also requires at least one source.
+The old `laboratory` runtime sink and `INGESTION_LAB_REPORT` setting are no longer supported. The laboratory sink remains available as an isolated automated test double. Do not log registry values, raw event payloads, tokens or AMQP passwords. See the [Phase 4 deployment guide](../infrastructure/README.md#stage-43--durable-ingestion-sink) for credential generation and Compose commands.
 
-For a controlled local test, the following PowerShell commands generate two independent temporary synthetic tokens without displaying them, then configure the server using only their digests.
+## Durable envelope and delivery
 
-```powershell
-$tokenA = node -p "require('node:crypto').randomBytes(32).toString('base64url')"
-$tokenB = node -p "require('node:crypto').randomBytes(32).toString('base64url')"
-$sha = [System.Security.Cryptography.SHA256]::Create()
-$digestA = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($tokenA))).Replace('-', '').ToLowerInvariant()
-$digestB = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($tokenB))).Replace('-', '').ToLowerInvariant()
-$sha.Dispose()
-$env:INGESTION_SOURCES = ConvertTo-Json -Compress -InputObject @(
-    @{ id = 'cowrie-lab-a'; type = 'cowrie'; tokenSha256 = $digestA }
-    @{ id = 'cowrie-lab-b'; type = 'cowrie'; tokenSha256 = $digestB }
-)
-$env:INGESTION_SINK = 'laboratory'
-$env:NODE_ENV = 'development'
-$env:HOST = '127.0.0.1'
-$env:PORT = '3000'
-```
+The publisher wraps each accepted raw event in UTF-8 JSON:
 
-In the same PowerShell session, from `backend/`, build and start the compiled server in a child process, leaving the token variables available to the local client. Perform this test with port 3000 available.
-
-```powershell
-npm.cmd run build
-$backendProcess = Start-Process -FilePath node -ArgumentList 'dist/server.js' -WindowStyle Hidden -PassThru
-```
-
-After `GET /health` responds, send an example event from the same session by constructing the Authorization header in memory.
-
-```powershell
-Invoke-RestMethod http://127.0.0.1:3000/health
-$basic = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("cowrie-lab-a:$tokenA"))
-$body = ConvertTo-Json -Compress -InputObject @(
-    @{ raw_event = ' { "eventid": "cowrie.session.connect", "timestamp": "2001-01-01T00:00:00Z" } ' }
-)
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3000/api/v1/ingestion/events `
-    -Headers @{ Authorization = "Basic $basic" } -ContentType 'application/json' -Body $body
-```
-
-To finish the local test, stop the child process and remove the temporary credentials and registry from the session.
-
-```powershell
-if (-not $backendProcess.HasExited) { Stop-Process -InputObject $backendProcess }
-Remove-Item Env:INGESTION_SOURCES, Env:INGESTION_SINK
-Remove-Variable tokenA, tokenB, digestA, digestB, basic
-```
-
-## Ingestion sink and limitations
-
-The modular ingestion component depends on an asynchronous `IngestionSink.accept(event)` interface. The explicitly enabled `LaboratoryIngestionSink` retains up to 256 events and 8 MiB of total UTF-8 raw-event content in process memory. Both limits are enforced independently. When capacity is exhausted, new records fail without evicting previously accepted records. There is no external API for retrieving the retained events. The snapshot method is provided for internal laboratory tests.
-
-Acceptance means that the configured sink accepted the event. The laboratory sink has no durable storage, and terminating or restarting the process discards its retained records. There is no persistent quarantine for malformed events, idempotency key, deduplication mechanism or downstream delivery guarantee in this stage. API requests, raw events, Authorization headers and sink error details are omitted from application logs.
-
-When a valid batch partially fails at its sink, a transmitting client can retry the entire batch after HTTP 503. Already accepted records can consequently be duplicated. The 200 response acknowledges individual permanent validation failures as well as accepted events, and a collector receiving it can drop the rejected records from its buffer. HTTP forwarding must account for request and batch size limits, resource bounds, handling of permanent rejections and possible duplicate records. Future RabbitMQ integration can implement the same sink interface with explicit acceptance and retry semantics.
-
-## Fluent Bit HTTPS integration (Stage 2.5)
-
-Fluent Bit's HTTP output supports a Basic username and password. The future configuration can use the following output parameters after a trusted HTTPS listener, laboratory networking and a separate production ingestion checkpoint have been established. Host, CA path and certificate name must match that future deployment. This is an illustrative output block, with the destination and credential values supplied externally.
-
-```ini
-[OUTPUT]
-    Name                http
-    Match               cowrie.raw
-    Host                ${INGESTION_HOST}
-    Port                ${INGESTION_HTTPS_PORT}
-    URI                 /api/v1/ingestion/events
-    HTTP_Method         POST
-    Format              json
-    Json_Date_Key       false
-    HTTP_User           ${INGESTION_INSTANCE_ID}
-    HTTP_Passwd         ${INGESTION_INSTANCE_TOKEN}
-    TLS                 On
-    TLS.Verify          On
-    TLS.Verify_Hostname On
-    TLS.CA_File         ${INGESTION_CA_FILE}
-    Log_Response_Payload Off
-```
-
-The client will send JSON arrays without compression and verify the server certificate and hostname. Keep each instance's token external to tracked configuration. See [Fluent Bit HTTP](https://docs.fluentbit.io/manual/data-pipeline/outputs/http) and [transport security](https://docs.fluentbit.io/manual/administration/transport-security). The existing Stage 2.3 verification collector remains network-disabled; its offsets and buffered data belong to the temporary stdout test. Stage 2.5 must use a separate ingestion volume and checkpoint so verification offsets cannot skip source events during live forwarding. Use the active-file and archive rotation strategy documented in the [infrastructure guide](../infrastructure/README.md#stage-23-fluent-bit-log-collection).
-
-Stage 2.5 implements this transport in the `ingestion` Compose profile. The server additionally accepts `TLS_CERT_FILE`, `TLS_KEY_FILE` and `INGESTION_SOURCES_FILE` (the latter instead of the inline registry), with a complete certificate/key pair required for a non-loopback laboratory listener. The optional `INGESTION_LAB_REPORT=enabled` setting requires the laboratory sink and TLS. `GET /api/v1/laboratory/report` is reachable only over TLS from the backend's own loopback address and exposes a count, SHA-256 fingerprints of the accepted original UTF-8 event strings, trusted source IDs/types and receipt timestamps. It returns 404 to other clients. The ordinary HTTP development listener, including its loopback-only laboratory sink, remains supported. See the [actual configuration and verification results](../infrastructure/README.md#stage-25-end-to-end-cowrie-to-backend-integration).
-
-Stage 3.4 uses the same endpoint and unchanged request format for OpenCanary. A distinct `opencanary-lab` credential maps to source type `opencanary`. The authenticated registry, rather than identity fields in the submitted payload, determines attribution. Separate OpenCanary ingestion and verification offsets prevent verification activity from advancing ingestion. See the [dual-honeypot guide](../infrastructure/README.md#stage-34-dual-honeypot-ingestion) for the laboratory setup and replay limitations.
-
-## Automated verification
-
-Run from `backend/` in PowerShell. HTTP tests start temporary servers bound to `127.0.0.1` and use synthetic fixtures and the laboratory sink. Docker services are independent of these tests.
-
-```powershell
-npm.cmd test
-npm.cmd run typecheck
-npm.cmd run build
-```
-
-### Validation results – 20 December 2026
-
-| Check | Result |
+| Field | Meaning |
 | --- | --- |
-| Automated test suite | 50/50 passed, including all 11 Phase 1 tests |
-| Type checking | Passed |
-| Production build | Passed |
-| Compiled backend smoke test | Localhost health, authenticated ingestion, unauthorized request and malformed-body response passed |
-| Logging verification | Compiled server logs omitted the test credentials and event payloads; invalid registry startup logged only the configuration field name |
+| `version` | Envelope version, currently integer `1`. |
+| `eventId` | UUID for this publication attempt, also used as the AMQP message ID. |
+| `sourceId`, `sourceType` | Identity derived from authenticated collector credentials. |
+| `receivedAt` | Server-generated UTC ISO timestamp for the batch. |
+| `rawEvent` | Original decoded `raw_event` string, preserving its contents. |
 
-The ingestion tests cover per-instance source authentication and duplicate credentials, spoofed source attribution, original-string equality, malformed outer JSON and individual records, unsupported content types and encodings, invalid UTF-8, request/batch/event byte and count limits, independent processing after a sink failure, exhausted sink capacity and disabled-sink behavior. The compiled entry-point smoke test used a temporary loopback listener and synthetic credentials. No Docker service was started or changed during Stage 2.4.
+A durable direct exchange `hia.raw.exchange` routes key `raw` to durable queue `hia.raw.events`. Messages are persistent and mandatory. A record is accepted only after a positive publisher confirmation and no return. The queue has a 64 MiB message-body cap and `reject-publish` overflow. Publisher capacity is bounded to 32 outstanding messages, with a five-second confirm timeout and automatic reconnection. No processing consumer is implemented.
+
+When any valid record cannot be confirmed, the endpoint returns HTTP 503 and identifies failed indices while reporting records confirmed in the same request. A client retry can duplicate already-confirmed records; a timeout or dropped connection can also leave a message queued despite the failure response. UUIDs are regenerated on retries and are not a stable idempotency key. No exactly-once or unconditional lossless delivery guarantee is made. Future deduplication must use an explicit stable provenance design, not payload similarity alone.
+
+Fluent Bit currently retries each failed chunk up to ten times and retains up to 32 MiB per output buffer. Exhausted retries, a full buffer, oversized lines and log rotation can cause loss. Its four-second HTTP timeout can expire before the publisher's five-second confirm timeout and create ambiguous retries. Persistent validation errors are reported in a successful batch response and are not queued. See the [recovery and capacity guide](../infrastructure/README.md#stage-44--recovery-and-capacity).
+
+## Verification
+
+Run `npm.cmd test`, `npm.cmd run typecheck`, and `npm.cmd run build` from `backend/`. The tests use synthetic fixtures and include a test double for the sink. The separate [live verification procedures](../infrastructure/README.md#stage-45--live-dual-honeypot-verification) exercise both honeypots, the actual collectors, HTTPS ingestion, the broker, restart persistence and network boundaries. The queue inspector does not acknowledge application events; it requeues them on channel close and must be run only without a production consumer.
