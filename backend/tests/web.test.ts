@@ -25,13 +25,18 @@ beforeAll(async () => { passwordHash = await hashPassword(PASSWORD); });
 function setup(role = 'administrator') {
   const active = new Map<string, Session>();
   let created = 0;
-  const alert = { alertId: ID, sourceIp: '192.0.2.1', observedFrom: '2026-12-22T10:00:00.000000Z', observedTo: '2026-12-22T10:01:00.000000Z' };
+  const alert = { alertId: ID, sourceIp: '192.0.2.1', observedFrom: '2026-12-22T10:00:00.000000Z', observedTo: '2026-12-22T10:01:00.000000Z', rule: { threshold: 5, windowSeconds: 60 } };
+  const exported = { eventId: ID, time: event.time, instanceId: 'cowrie-lab', service: 'ssh', eventType: 'cowrie.login.failed', sourceIp: '192.0.2.1', sourcePort: 4000, sessionId: 's1', username: '=1+1', password: '[masked]', commandOrPath: null, testActivity: false };
   const settings = { revisionId: ID, enabled: true, threshold: 5, windowSeconds: 60, createdAt: 'x' };
   const services = {
     statistics: { statistics: vi.fn(async () => ({ scope: 'exclude-known-test', total: '12', uniqueSourceIps: '2', breakdown: [{ kind: 'services', value: 'ftp', extra: null, count: '3' }, { kind: 'services', value: 'http', extra: null, count: '9' }] })), activity: vi.fn(async () => [{ start: '2026-12-22T00:00:00Z', count: 12 }]) },
-    events: { list: vi.fn(async () => ({ items: [event], next: { time: event.time, id: ID } })), count: vi.fn(async () => 12), filterValues: vi.fn(async () => ({ instances: ['cowrie-lab'], eventTypes: ['3000'], services: ['http'] })),
+    events: { list: vi.fn(async () => ({ items: [event], next: { time: event.time, id: ID } })), count: vi.fn(async () => 12), activity: vi.fn(async () => [{ start: '2026-12-22T00:00:00Z', count: 12 }]), ids: vi.fn(async (): Promise<string[]> => [ID]),
+      exported: vi.fn(async function* (): AsyncGenerator<object[]> { yield [exported]; }), filterValues: vi.fn(async () => ({ instances: ['cowrie-lab'], eventTypes: ['3000'], services: ['http'] })),
       relation: vi.fn(async (id: string, by: string) => id !== ID ? null : by === 'source' ? { sourceIp: '192.0.2.1' } : { session: { id: 'captured-session', instanceId: 'cowrie-lab' } }), find: vi.fn(async (id: string) => id === ID ? event : null), findRaw: vi.fn(async (id: string) => id === ID ? { eventId: ID, rawEvent: '{"password":"captured-value"}' } : null) },
-    alerts: { list: vi.fn(async () => ({ items: [], next: null })), forEvent: vi.fn(async () => [{ alertId: OTHER }]), count: vi.fn(async () => 0), find: vi.fn(async (id: string) => id === ID ? alert : null) },
+    insights: { highlights: vi.fn(async () => ({ failedLogins: 4, sources: [{ value: '192.0.2.1', count: 8 }], services: [] })), source: vi.fn(async () => ({ events: 3, instances: [], eventTypes: [] })),
+      week: vi.fn(async () => ({ from: '2026-12-16T00:00:00Z', hours: [], days: [], previous: null, instances: [] })), checkResults: vi.fn(async () => ({ [ID]: { 'health.honeypot-container': 'Passed' } })) },
+    reports: { create: vi.fn(async ({ from, to }: { from: string; to: string }) => ({ from, to, totals: { events: 0 } })) },
+    alerts: { bursts: vi.fn(async (): Promise<Record<string, object>> => ({})), list: vi.fn(async () => ({ items: [], next: null })), forEvent: vi.fn(async () => [{ alertId: OTHER }]), count: vi.fn(async () => 0), find: vi.fn(async (id: string) => id === ID ? alert : null) },
     correlation: { correlate: vi.fn(async () => ({ scope: 'all', correlations: [1, 2, 3].map((n) => ({ sourceIp: `192.0.2.${n}`, evidence: Array.from({ length: 150 }, () => ({})) })) })) },
     settings: { current: vi.fn(async () => settings), history: vi.fn(async () => [settings]), update: vi.fn(async (base: string) => base === ID ? { ...settings, revisionId: OTHER } : null) },
     assurance: { listInstances: vi.fn(async () => [...labInstances]), requestAssessment: vi.fn(async (id: string) => { if (id !== lab.instanceId) throw new AssuranceError('Instance is not registered', 'not_found'); return { requestId: OTHER, instanceId: id, state: 'pending' }; }),
@@ -109,7 +114,7 @@ describe('sign-in and sign-out', () => {
 });
 
 const protectedRoutes: Array<[method: 'get' | 'put' | 'post' | 'delete', path: string]> = [
-  ['get', '/auth/session'], ['post', '/auth/sign-out'], ['get', '/overview'], ['get', '/events'], ['get', '/event-filters'], ['get', `/events/${ID}`], ['get', `/events/${ID}/raw`], ['get', '/alerts'], ['get', `/alerts/${ID}`],
+  ['get', '/auth/session'], ['post', '/auth/sign-out'], ['get', '/overview'], ['get', '/overview/week'], ['get', '/events'], ['get', '/events/activity'], ['post', '/events/export'], ['get', `/alerts/${ID}/source`], ['get', '/report?from=2026-12-21T00:00:00Z'], ['get', '/event-filters'], ['get', `/events/${ID}`], ['get', `/events/${ID}/raw`], ['get', '/alerts'], ['get', `/alerts/${ID}`],
   ['get', `/alerts/${ID}/correlations`], ['get', '/correlations?from=2026-12-21T00:00:00Z&to=2026-12-22T00:00:00Z'], ['get', '/detection-settings'], ['get', '/detection-settings/revisions'], ['put', '/detection-settings'], ['get', '/honeypots'], ['get', '/honeypots/cowrie-lab'],
   ['post', '/honeypots/cowrie-lab/assessment-requests'], ['get', '/honeypots/cowrie-lab/assessment-requests/latest'], ['get', `/assessment-requests/${ID}`], ['get', '/honeypots/cowrie-lab/assessments'], ['get', '/honeypots/cowrie-lab/assessments/latest'],
   ['get', `/assessments/${ID}`], ['get', `/assessments/comparison?first=${ID}&second=${OTHER}`], ['get', '/does-not-exist'], ['delete', '/events'],
@@ -139,6 +144,7 @@ describe('protected operations', () => {
       await (token === undefined ? call : call.set('X-CSRF-Token', token)).expect(403, { error: 'invalid_csrf_token' });
     }
     expect(services.settings.update).not.toHaveBeenCalled();
+    expect(services.events.ids).not.toHaveBeenCalled();
     expect(services.assurance.requestAssessment).not.toHaveBeenCalled();
   });
   it('refuses other origins and host names', async () => {
@@ -184,7 +190,10 @@ describe('responses', () => {
     expect(body).toMatchObject({ totals: { events: 12, uniqueSourceIps: 2, honeypots: 2, alerts: 0 }, activity: { bucket: 'hour' }, breakdown: { services: [{ value: 'http', count: 9 }, { value: 'ftp', count: 3 }] } });
     expect(body.honeypots.map((h: { status: string; statusReason: string }) => [h.status, h.statusReason])).toEqual([['available', 'assessed'], ['unknown', 'never_assessed']]);
     await get(app, '/api/v1/overview', c).expect(200);
-    expect(services.statistics.activity).toHaveBeenLastCalledWith(expect.anything(), 'day');
+    expect(services.statistics.activity).toHaveBeenLastCalledWith(expect.anything(), 'day', 'UTC');
+    await get(app, '/api/v1/overview?timeZone=Asia/Kolkata', c).expect(200);
+    expect(services.statistics.activity).toHaveBeenLastCalledWith(expect.anything(), 'day', 'Asia/Kolkata');
+    expect(body).toMatchObject({ totals: { failedLogins: 4 }, breakdown: { sources: [{ value: '192.0.2.1', count: 8 }] } });
   });
   it('passes filters and pages on', async () => {
     const { app, services } = setup(), c = await client(app);
@@ -202,7 +211,8 @@ describe('responses', () => {
   });
   it.each(['/events?limit=0', '/events?limit=101', '/events?limit=1e2', '/events?limit=5&limit=6', '/events?sourceIp=1.2.3', '/events?sourceIp=fe80::1%25eth0', '/events?from=yesterday', '/events?from=2026-12-22T00:00:00Z&to=2026-12-21T00:00:00Z',
     '/events?from=0000-01-01T00:00:00Z', '/events?eventType=%00', '/events?category=nope', '/events?cursor=bm9wZQ', '/events?order=sideways', '/events?unknown=1', `/events?relatedTo=${ID}`, '/events?relation=session', `/events?relatedTo=${ID}&relation=user`, '/events?relatedTo=x&relation=source', '/event-filters?x=1', '/events?includeTestActivity=yes', "/events/1'%20OR%201=1", '/events/%ZZ', `/events/${ID}?x=1`,
-    '/overview?limit=1', '/alerts?limit=-1', '/alerts?severity=high', '/detection-settings/revisions?limit=5', '/honeypots/cowrie-lab/assessment-requests/latest?x=1', '/alerts/abc', '/correlations', '/correlations?from=2026-10-01T00:00:00Z&to=2026-12-01T00:00:00Z', '/honeypots/cowrie-lab/assessments?before=x', '/assessments/abc', `/assessments/comparison?first=${ID}`, '/assessment-requests/1'])('rejects %s', async (path) => {
+    '/overview?limit=1', "/overview?timeZone=x'y", '/overview/week?timeZone=', '/overview/week?from=2026-12-21T00:00:00Z', '/events/activity?limit=5', `/events/activity?relatedTo=${ID}`, `/alerts/${ID}/source?x=1`,
+    '/report', '/report?from=2026-12-23T00:00:00Z', '/report?from=2025-01-01T00:00:00Z&to=2026-12-01T00:00:00Z', '/report?from=2025-01-01T00:00:00Z', '/alerts?limit=-1', '/alerts?severity=high', '/detection-settings/revisions?limit=5', '/honeypots/cowrie-lab/assessment-requests/latest?x=1', '/alerts/abc', '/correlations', '/correlations?from=2026-10-01T00:00:00Z&to=2026-12-01T00:00:00Z', '/honeypots/cowrie-lab/assessments?before=x', '/assessments/abc', `/assessments/comparison?first=${ID}`, '/assessment-requests/1'])('rejects %s', async (path) => {
     const { app } = setup(), c = await client(app);
     const response = await get(app, `/api/v1${path}`, c).expect(400);
     expect(response.body.error).toBe('invalid_request');
@@ -248,6 +258,28 @@ describe('responses', () => {
     expect(log.info).toHaveBeenLastCalledWith({ userId: OTHER, eventId: ID }, 'raw event viewed');
     expect(JSON.stringify(log.info.mock.calls)).not.toContain('captured-value');
   });
+  it('uses the failed logins of each alert, and says when only the evidence is known', async () => {
+    const { app, services } = setup(), c = await client(app), burst = { count: 31, countIsMinimum: false, lastAt: 'x', offsetsMs: [0, 10] };
+    expect((await get(app, `/api/v1/alerts/${ID}`, c).expect(200)).body.failedLogins).toEqual({ count: 5, countIsMinimum: true, lastAt: '2026-12-22T10:01:00.000000Z', offsetsMs: [] });
+    services.alerts.bursts.mockResolvedValueOnce({ [ID]: burst });
+    expect((await get(app, `/api/v1/alerts/${ID}`, c).expect(200)).body.failedLogins).toEqual(burst);
+  });
+  it('gives the check results of each assessment in the history', async () => {
+    const { app } = setup(), c = await client(app);
+    expect((await get(app, '/api/v1/honeypots/cowrie-lab/assessments', c).expect(200)).body.items.map((item: { results: object }) => item.results)).toEqual([{ 'health.honeypot-container': 'Passed' }, {}]);
+  });
+  it('picks hours or days for the activity of a search, with the filters of the list', async () => {
+    const { app, services } = setup(), c = await client(app);
+    services.events.count.mockResolvedValueOnce(40);
+    expect((await get(app, '/api/v1/events/activity?from=2026-12-16T00:00:00Z&service=ssh&timeZone=Africa/Cairo', c).expect(200)).body).toMatchObject({ bucket: 'hour', of: 40, ofIsMinimum: false });
+    expect(services.events.activity).toHaveBeenLastCalledWith(expect.objectContaining({ filters: expect.objectContaining({ services: ['ssh'] }) }), 'hour', 'Africa/Cairo');
+    expect((await get(app, '/api/v1/events/activity', c).expect(200)).body.bucket).toBe('day');
+  });
+  it('creates a report up to now when no end is given', async () => {
+    const { app, services } = setup(), c = await client(app);
+    expect((await get(app, '/api/v1/report?from=2026-12-21T00:00:00Z', c).expect(200)).body).toMatchObject({ generatedAt: '2026-12-22T12:00:00.000Z', to: '2026-12-22T12:00:00.000Z', alertLimit: 100 });
+    expect(services.reports.create).toHaveBeenLastCalledWith({ from: '2026-12-21T00:00:00Z', to: '2026-12-22T12:00:00.000Z', includeTestActivity: false });
+  });
   it('hides the details of unexpected errors', async () => {
     const { app, services, log } = setup(), c = await client(app);
     services.events.list.mockRejectedValueOnce(Object.assign(new Error('password=synthetic at db-host'), { code: '57014' }));
@@ -275,6 +307,37 @@ describe('changes', () => {
     services.settings.update.mockClear();
     for (const bad of [{ threshold: 1 }, { threshold: 101 }, { threshold: 5.5 }, { windowSeconds: 0 }, { enabled: 'yes' }, { extra: 1 }]) await change(app, c, 'put', '/detection-settings').send({ baseRevisionId: ID, ...values, ...bad }).expect(400);
     expect(services.settings.update).not.toHaveBeenCalled();
+  });
+  it('exports the matching events as a file, and logs only the row count', async () => {
+    const { app, services, log } = setup(), c = await client(app);
+    const response = await change(app, c, 'post', '/events/export').send({ sourceIp: ['192.0.2.1'], eventType: ['3000'], order: 'oldest' }).expect(200);
+    expect(response.headers).toMatchObject({ 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="hia-events-20261222T120000Z.csv"', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+    expect(response.text).toBe('\ufefftime_utc,instance_id,service,event_type,source_ip,source_port,session_id,username,password,command_or_path,test_activity\r\n"2026-12-22T10:00:00.123456Z","cowrie-lab","ssh","cowrie.login.failed","192.0.2.1",4000,"s1","\'=1+1","[masked]","",false\r\n');
+    expect(services.events.ids).toHaveBeenLastCalledWith({ filters: expect.objectContaining({ sourceIps: ['192.0.2.1'], scope: 'exclude-known-test' }), eventTypes: ['3000'], related: undefined, order: 'oldest', limit: 10_001 });
+    expect(log.info).toHaveBeenLastCalledWith({ userId: OTHER, rows: '1' }, 'events exported');
+    expect(JSON.stringify(log.info.mock.calls)).not.toContain('192.0.2.1');
+  });
+  it('refuses an export that is empty, too large, malformed or already running', async () => {
+    const { app, services } = setup(), c = await client(app), run = () => change(app, c, 'post', '/events/export');
+    services.events.ids.mockResolvedValueOnce([]);
+    await run().send({}).expect(422, { error: 'nothing_to_export' });
+    services.events.ids.mockResolvedValueOnce(Array.from({ length: 10_001 }, () => ID));
+    await run().send({}).expect(422, { error: 'export_too_large' });
+    for (const bad of [{ limit: 5 }, { sourceIp: ['x'] }, { includeTestActivity: 'yes' }, { relation: 'source' }]) await run().send(bad).expect(400);
+    expect(services.events.exported).not.toHaveBeenCalled();
+    let release = (): void => {};
+    services.events.ids.mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve([ID]); }));
+    const first = run().send({}).expect(200).then((response) => response);
+    await vi.waitFor(() => expect(services.events.ids).toHaveBeenCalledTimes(3));
+    await run().send({}).expect(409, { error: 'export_in_progress' });
+    release(); await first;
+    await run().send({}).expect(200);
+  });
+  it('breaks the connection when reading fails halfway, so a cut file never looks complete', async () => {
+    const { app, services } = setup(), c = await client(app);
+    services.events.exported.mockImplementationOnce(async function* () { yield [{ time: 'x', instanceId: 'x', service: null, eventType: 'x', sourceIp: null, sessionId: null, username: null, password: null, commandOrPath: null }]; throw new Error('synthetic'); });
+    await expect(change(app, c, 'post', '/events/export').send({})).rejects.toThrow();
+    await change(app, c, 'post', '/events/export').send({}).expect(200);
   });
   it('requests an assessment of a registered honeypot and accepts nothing else', async () => {
     const { app, services } = setup(), c = await client(app), path = '/honeypots/cowrie-lab/assessment-requests';

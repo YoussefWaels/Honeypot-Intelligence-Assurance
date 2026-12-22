@@ -75,7 +75,9 @@ async function main(): Promise<void> {
     assert.equal((await admin.query("SELECT count(*)::int AS n FROM hia.web_sessions WHERE token_sha256 = sha256(convert_to($1, 'UTF8'))", [token])).rows[0].n, 1);
 
     const overview = await call('GET', '/overview', 200), all = await call('GET', '/overview?includeTestActivity=true', 200);
-    assert.deepEqual([overview.totals, all.totals.events], [{ events: 6, uniqueSourceIps: 1, honeypots: 2, alerts: 1 }, 7]);
+    assert.deepEqual([overview.totals, all.totals.events], [{ events: 6, uniqueSourceIps: 1, failedLogins: 6, honeypots: 2, alerts: 1 }, 7]);
+    assert.deepEqual([overview.breakdown.sources, all.breakdown.sources.length], [[{ value: '192.0.2.50', count: 6 }], 2]);
+    assert.deepEqual(overview.activity.points.at(-1).instances, { [ssh.sourceId]: 5, [http.sourceId]: 1 });
     assert.equal(overview.activity.points.reduce((n: number, p: Json) => n + (p.count as number), 0), 6);
     assert.deepEqual(overview.honeypots.map((h: Json) => h.status), ['unknown', 'unknown']);
 
@@ -106,6 +108,31 @@ async function main(): Promise<void> {
     assert.deepEqual(await items(`relatedTo=${failures[1]}&relation=session`), [failures[1]]);
     await call('GET', `/events?relatedTo=${canary}&relation=session`, 404);
 
+    // The file has the events and the order of the list, for every combination of filters.
+    const csv = async (body: Json, expected = 200): Promise<string[][]> => {
+      const response = await fetch(`${url}/api/v1/events/export`, { method: 'POST', headers: { cookie, 'x-csrf-token': csrf, 'content-type': 'application/json' }, body: JSON.stringify(body) }), text = await response.text();
+      assert.equal(response.status, expected, text); assert.ok(!text.includes(CAPTURED));
+      return expected === 200 ? text.replace(/\r\n$/, '').split('\r\n').slice(1).map((line) => [...line.matchAll(/(?:^|,)(?:"((?:[^"]|"")*)"|([^,]*))/g)].map((m) => m[1] ?? m[2]!)) : [];
+    };
+    for (const body of [{}, { includeTestActivity: true }, { service: ['http'] }, { eventType: ['cowrie.login.failed'], sourceIp: ['192.0.2.50'] }, { relatedTo: failures[1], relation: 'source' }, { relatedTo: failures[1], relation: 'session' }] as Json[]) for (const order of ['newest', 'oldest']) {
+      const query = new URLSearchParams(Object.entries({ ...body, order }).map(([name, value]) => [name, String(value)])), listed = (await call('GET', `/events?${query}`, 200)).items as Json[];
+      assert.deepEqual((await csv({ ...body, order })).map((row) => [row[0], row[1], row[2], row[3], row[4], row[10]]), listed.map((e) => [e.time, e.instanceId, e.service, e.eventType, e.sourceIp, String(e.testActivity)]));
+      const strip = await call('GET', `/events/activity?${new URLSearchParams([...query].filter(([name]) => name !== 'order'))}`, 200);
+      assert.equal((strip.points as Json[]).reduce((n, p) => n + (p.count as number), 0), listed.length);
+    }
+    assert.deepEqual((await csv({ service: ['ssh'], order: 'oldest' }))[0]!.slice(6, 10), ['s0', '<script>alert(1)</script>', '[masked]', '']);
+    assert.deepEqual((await csv({ service: ['http'] }))[0]!.slice(7, 10), ['admin', '[masked]', '']);
+    await csv({ service: ['nothing'] }, 422);
+
+    // Days and hours start in the chosen zone, also one with half hours, and an earlier week is compared only if it is complete.
+    const recentWeek = await call('GET', '/overview/week', 200), india = await call('GET', '/overview/week?timeZone=Asia/Kolkata&includeTestActivity=true', 200);
+    assert.deepEqual([recentWeek.days.length, recentWeek.previous, recentWeek.days.at(-1).start.slice(10)], [7, null, 'T00:00:00Z']);
+    assert.deepEqual([recentWeek, india].map((week) => (week.hours as Json[]).reduce((n, h) => n + (h.count as number), 0)), [6, 7]);
+    assert.deepEqual([india.days[0].start.slice(10), india.hours[0].start.slice(14)], ['T18:30:00Z', '30:00Z']);
+    assert.deepEqual(recentWeek.instances.map((i: Json) => [i.instanceId, i.events, i.uniqueSourceIps, i.alerts, i.days.length, i.services]), [[ssh.instanceId, 5, 1, 1, 7, [{ value: 'ssh', count: 5 }]], [http.instanceId, 1, 1, 0, 7, [{ value: 'http', count: 1 }]]]);
+    assert.deepEqual(recentWeek.days.at(-1), { start: recentWeek.days.at(-1).start, events: 6, uniqueSourceIps: 1, failedLogins: 6, alerts: 1 });
+    for (const path of ['/overview/week?timeZone=Nowhere/Land', '/overview?timeZone=Nowhere/Land', '/events/activity?timeZone=Nowhere/Land']) await call('GET', path, 400);
+
     // A period is zero only if a registered honeypot delivered something in it.
     const hour = (offset: number): string => new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000 + offset * 3_600_000).toISOString();
     await admin.query(`INSERT INTO hia.raw_events(publication_id, source_id, honeypot_type, received_at, envelope_version, raw_event)
@@ -124,6 +151,15 @@ async function main(): Promise<void> {
     assert.deepEqual([alerts.items.length, alerts.total], [1, 1]);
     const alert = await call('GET', `/alerts/${alerts.items[0].alertId}`, 200);
     assert.deepEqual([alert.severity, alert.rule.threshold, alert.evidence.map((e: Json) => e.eventId)], ['medium', 5, failures]);
+    assert.deepEqual([alert.failedLogins.count, alert.failedLogins.countIsMinimum, alert.failedLogins.offsetsMs], [5, false, [0, 100, 200, 300, 400]]);
+    assert.deepEqual(alerts.items[0].failedLogins, alert.failedLogins);
+    // Later failures of the same burst count, but not those after a full window without one, or from elsewhere.
+    for (const [n, address] of [[100, undefined], [650, undefined], [1300, undefined], [120, '192.0.2.70']] as const) await save(ssh, login(n, 'later', address));
+    assert.deepEqual((await call('GET', `/alerts/${alert.alertId}`, 200)).failedLogins.offsetsMs, [0, 100, 200, 300, 400, 10_000, 65_000]);
+    await admin.query(`WITH later AS (DELETE FROM hia.normalized_events WHERE attributes->>'username' = 'later' RETURNING raw_event_id) SELECT count(*) FROM later`);
+    await admin.query("DELETE FROM hia.raw_events WHERE raw_event::text LIKE '%later%'");
+    assert.deepEqual(await call('GET', `/alerts/${alert.alertId}/source`, 200), { events: 6, instances: [{ value: ssh.sourceId, honeypotType: 'cowrie', count: 5 }, { value: http.sourceId, honeypotType: 'opencanary', count: 1 }],
+      eventTypes: [{ value: 'cowrie.login.failed', count: 5 }, { value: '3001', count: 1 }], sourceIp: '192.0.2.50', includesTestActivity: false });
     const related = await call('GET', `/alerts/${alert.alertId}/correlations`, 200);
     assert.deepEqual([related.total, related.items[0].eventCount, related.items[0].instances.length], [1, 6, 2]);
     assert.deepEqual((await call('GET', `/events/${failures[2]}`, 200)).alerts.map((a: Json) => a.alertId), [alert.alertId]);
@@ -152,10 +188,21 @@ async function main(): Promise<void> {
       await assurance.complete(id, status, 2);
       return id;
     };
+    // A period without a finished assessment has none, whatever other periods have. The totals are those of the explorer.
+    const reportFor = (query = ''): Promise<Json> => call('GET', `/report?from=${new Date(base - 3_600_000).toISOString()}&to=${new Date(base + 3_600_000).toISOString()}${query}`, 200);
+    const empty = await reportFor();
+    assert.deepEqual([empty.totals, empty.assurance.map((a: Json) => a.assessment)], [{ events: 6, uniqueSourceIps: 1, failedLogins: 6, alerts: 1 }, [null, null]]);
+    assert.equal((await reportFor('&includeTestActivity=true')).totals.events, 7);
+    assert.deepEqual([empty.alerts.map((a: Json) => [a.alertId, a.failedLogins.count]), empty.rule.threshold, empty.services.length, empty.eventTypes.length], [[[alert.alertId, 5]], 7, 2, 2]);
+    assert.ok(!/session|username|attributes|rawEvent|evidence"/i.test(JSON.stringify(empty)));
     const first = await finish('Passed');
     assert.equal((await call('GET', `/honeypots/${ssh.instanceId}`, 200)).status, 'available');
     const second = await finish('Failed');
     assert.equal((await call('GET', `/honeypots/${ssh.instanceId}`, 200)).status, 'unavailable');
+    const assessed = (await reportFor()).assurance as Json[];
+    assert.deepEqual([assessed[0]!.assessment.assessmentId, assessed[0]!.assessment.findings.length, assessed[1]!.assessment], [second, 2, null]);
+    assert.equal((await call('GET', `/report?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z`, 200)).assurance[0].assessment, null);
+    assert.deepEqual((await call('GET', `/honeypots/${ssh.instanceId}/assessments`, 200)).items.map((item: Json) => item.results['health.expected-services']), ['Failed', 'Passed']);
     assert.deepEqual((await call('GET', `/honeypots/${ssh.instanceId}/assessments?limit=1`, 200)).nextBefore, second);
     assert.equal((await call('GET', `/honeypots/${ssh.instanceId}/assessments?before=${second}`, 200)).items[0].assessmentId, first);
     assert.deepEqual((await call('GET', `/assessments/comparison?first=${second}&second=${first}`, 200)).checks.map((c: Json) => c.change), ['worsened', 'worsened']);

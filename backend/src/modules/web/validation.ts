@@ -40,10 +40,21 @@ const limit = whole(1, 100, 50);
 
 export const idSchema = z.uuid();
 export const emptyQuery = z.strictObject({});
-export const overviewQuery = z.strictObject({ ...range, includeTestActivity: flag }).refine(ordered, RANGE);
-export const eventsQuery = z.strictObject({ ...range, sourceIp: many(ip), instanceId: many(text), eventType: many(text), service: many(text), category: many(z.enum(eventCategories)),
-  includeTestActivity: flag, order: z.enum(['newest', 'oldest']).default('newest'), limit, cursor, relatedTo: z.uuid().optional(), relation: z.enum(['source', 'session']).optional() })
-  .refine(ordered, RANGE).refine((value) => (value.relatedTo === undefined) === (value.relation === undefined), { path: ['relation'], message: 'relatedTo and relation belong together' });
+/** An IANA name. The database refuses one that it does not know. */
+const timeZone = z.string().max(64).regex(/^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+){0,2}$/).default('UTC');
+export const weekQuery = z.strictObject({ timeZone, includeTestActivity: flag });
+export const MAX_REPORT_MS = 366 * 86_400_000;
+export const reportQuery = z.strictObject({ from: timestamp, to: timestamp.optional(), includeTestActivity: flag }).refine(ordered, RANGE);
+export const overviewQuery = z.strictObject({ ...range, timeZone, includeTestActivity: flag }).refine(ordered, RANGE);
+/** One set of filters for the list, its activity and the export, so all of them select the same events. */
+const eventFilters = { ...range, sourceIp: many(ip), instanceId: many(text), eventType: many(text), service: many(text), category: many(z.enum(eventCategories)), relatedTo: z.uuid().optional(), relation: z.enum(['source', 'session']).optional() };
+const paired = (value: { relatedTo?: string; relation?: string }): boolean => (value.relatedTo === undefined) === (value.relation === undefined);
+const PAIR = { path: ['relation'], message: 'relatedTo and relation belong together' };
+const order = z.enum(['newest', 'oldest']).default('newest');
+export const eventsQuery = z.strictObject({ ...eventFilters, includeTestActivity: flag, order, limit, cursor }).refine(ordered, RANGE).refine(paired, PAIR);
+export const eventActivityQuery = z.strictObject({ ...eventFilters, includeTestActivity: flag, timeZone }).refine(ordered, RANGE).refine(paired, PAIR);
+/** A body, so that captured values stay out of addresses. */
+export const exportBody = z.strictObject({ ...eventFilters, includeTestActivity: z.boolean().default(false), order }).refine(ordered, RANGE).refine(paired, PAIR);
 export const alertsQuery = z.strictObject({ ...range, sourceIp: many(ip), instanceId: many(text), severity: many(z.enum(SEVERITIES)), includeTestActivity: flag, limit, cursor }).refine(ordered, RANGE);
 const MAX_CORRELATION_MS = 31 * 86_400_000;
 const windowSeconds = whole(1, 86_400, 3600);

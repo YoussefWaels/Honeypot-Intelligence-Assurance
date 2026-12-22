@@ -26,6 +26,7 @@ describe('frontend pages', () => {
       expect(response.headers['content-security-policy']).toBe(PAGE_POLICY);
       expect(response.headers['set-cookie']).toBeUndefined();
     }
+    expect(PAGE_POLICY).toContain("font-src 'self';");
     expect(PAGE_POLICY).not.toMatch(/unsafe|https?:|\*|data:/);
   });
   it('caches only files with a content hash', async () => {

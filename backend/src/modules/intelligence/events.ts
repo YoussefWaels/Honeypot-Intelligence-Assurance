@@ -22,11 +22,14 @@ export interface Relation { sourceIp?: string; session?: { id: string; instanceI
 export interface EventSearch { filters: AnalysisFilter; eventTypes?: string[]; related?: Relation }
 export interface FilterValues { instances: string[]; eventTypes: string[]; services: string[] }
 export interface EventDetails extends EventSummary { occurredAt: string | null; originalTimestamp: string | null; destinationIp: string | null; attributes: unknown }
+/** For the CSV file. Values are masked like on the pages, but not shortened. */
+export interface ExportedEvent extends Pick<EventSummary, 'eventId' | 'time' | 'instanceId' | 'service' | 'eventType' | 'sourceIp' | 'sourcePort' | 'sessionId' | 'testActivity'> { username: string | null; password: string | null; commandOrPath: string | null }
 export interface RawEvent { eventId: string; receivedAt: string; instanceId: string; honeypotType: string; rawEvent: string }
 
 const MESSAGE_READ = 2000, MESSAGE_SHOWN = 300;
 /** Counting stops here, so a very large selection stays affordable. */
 export const MAX_COUNT = 100_000;
+const MAX_BUCKETS = 1000, EXPORT_BATCH = 50;
 const MAX_VALUES = 100, MAX_VALUE_LENGTH = 200;
 export const micros = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const millis = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
@@ -50,6 +53,14 @@ function toSummary({ attributes, message, ...event }: EventSummary & { attribute
   return { ...event, message: masked !== null && masked.length > MESSAGE_SHOWN ? `${masked.slice(0, MESSAGE_SHOWN).toWellFormed()}…` : masked };
 }
 
+/** Text that a honeypot recorded under one of these names, already masked. */
+const recorded = (attributes: Record<string, unknown>, ...names: string[]): string | null => names.map((name) => attributes[name]).find((value): value is string => typeof value === 'string') ?? null;
+function toExported({ attributes, eventId, time, instanceId, service, eventType, sourceIp, sourcePort, sessionId, testActivity }: EventSummary & { attributes: unknown }): ExportedEvent {
+  const masked = (maskEvent(null, attributes).attributes ?? {}) as Record<string, unknown>, data = (masked.logdata && typeof masked.logdata === 'object' ? masked.logdata : {}) as Record<string, unknown>;
+  return { eventId, time, instanceId, service, eventType, sourceIp, sourcePort, sessionId, testActivity, username: recorded(masked, 'username') ?? recorded(data, 'USERNAME'), password: recorded(masked, 'password') ?? recorded(data, 'PASSWORD'),
+    commandOrPath: recorded(masked, 'input') ?? recorded(data, 'PATH') ?? recorded(masked, 'url') };
+}
+
 /** Reads stored events for display. Everything except the raw event is masked; all of it remains untrusted text. */
 export class EventRepository {
   constructor(private readonly db: Pick<pg.Pool, 'query'>) {}
@@ -69,6 +80,25 @@ export class EventRepository {
   /** At most MAX_COUNT. */
   async count(search: EventSearch): Promise<number> {
     return (await this.db.query(`SELECT count(*)::int AS n FROM (${matchingSql} LIMIT ${MAX_COUNT}) counted`, matchingParameters(search))).rows[0].n as number;
+  }
+  /** Matching events per hour or day of a time zone, oldest first. Only the latest MAX_BUCKETS are returned. */
+  async activity(search: EventSearch, bucket: 'hour' | 'day', timeZone: string): Promise<Array<{ start: string; count: number }>> {
+    const { rows } = await this.db.query(`SELECT to_char(start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS start, count FROM (
+        SELECT date_trunc($16, analysis_time, $17::text) AS start, count(*)::int AS count FROM (${matchingSql}) m GROUP BY 1 ORDER BY 1 DESC LIMIT ${MAX_BUCKETS}) b ORDER BY b.start`, [...matchingParameters(search), bucket, timeZone]);
+    return rows as Array<{ start: string; count: number }>;
+  }
+  /** The IDs of the matching events in the order of `list`, from one point in time. */
+  async ids({ limit, order, ...search }: EventSearch & { limit: number; order: 'newest' | 'oldest' }): Promise<string[]> {
+    const direction = order === 'newest' ? 'DESC' : 'ASC';
+    return (await this.db.query(`SELECT raw_event_id::text AS id FROM (${matchingSql}) m ORDER BY analysis_time ${direction}, raw_event_id ${direction} LIMIT $16`, [...matchingParameters(search), limit])).rows.map((row: { id: string }) => row.id);
+  }
+  /** Reads a few events at a time, because the attributes of one can be large. */
+  async *exported(ids: readonly string[]): AsyncGenerator<ExportedEvent[]> {
+    for (let start = 0; start < ids.length; start += EXPORT_BATCH) {
+      const { rows } = await this.db.query(`SELECT ${shared}, n.attributes, ${knownTestSql('$2', '$3', '$4')} AS "testActivity"
+        FROM ${stored} WHERE n.raw_event_id = ANY($1::uuid[]) ORDER BY array_position($1::uuid[], n.raw_event_id)`, [ids.slice(start, start + EXPORT_BATCH), ...knownTestParameters]);
+      yield (rows as Array<EventSummary & { attributes: unknown }>).map(toExported);
+    }
   }
   /** What relates other events to this one, or null if it does not exist or has no such value. */
   async relation(id: string, by: 'source' | 'session'): Promise<Relation | null> {
