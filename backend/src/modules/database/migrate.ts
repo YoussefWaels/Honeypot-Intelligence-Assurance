@@ -39,7 +39,26 @@ async function migrate(): Promise<void> {
       CREATE INDEX raw_events_inserted_at_idx ON hia.raw_events (inserted_at);
       INSERT INTO hia.schema_migrations(version) VALUES (1);`);
     }
-    await client.query('GRANT SELECT, INSERT ON hia.raw_events TO hia_app');
+    const normalized = await client.query('SELECT 1 FROM hia.schema_migrations WHERE version = 2');
+    if (!normalized.rowCount) {
+      await client.query(`CREATE TABLE hia.normalized_events (
+        raw_event_id uuid PRIMARY KEY REFERENCES hia.raw_events(publication_id),
+        original_event_type text CHECK (length(original_event_type) > 0),
+        category text NOT NULL CHECK (category IN ('connection', 'authentication', 'command', 'file activity', 'service interaction', 'other')),
+        occurred_at timestamptz,
+        original_timestamp text,
+        source_ip inet CHECK (source_ip IS NULL OR masklen(source_ip) = CASE family(source_ip) WHEN 4 THEN 32 ELSE 128 END),
+        source_port integer CHECK (source_port BETWEEN 0 AND 65535),
+        destination_ip inet CHECK (destination_ip IS NULL OR masklen(destination_ip) = CASE family(destination_ip) WHEN 4 THEN 32 ELSE 128 END),
+        destination_port integer CHECK (destination_port BETWEEN 0 AND 65535),
+        protocol text CHECK (length(protocol) > 0),
+        session_id text CHECK (length(session_id) > 0),
+        message text,
+        attributes jsonb NOT NULL CHECK (jsonb_typeof(attributes) = 'object')
+      );
+      INSERT INTO hia.schema_migrations(version) VALUES (2);`);
+    }
+    await client.query('GRANT SELECT, INSERT ON hia.raw_events, hia.normalized_events TO hia_app');
     await client.query('COMMIT');
     console.log('Database migrations complete.');
   } catch (error) {
