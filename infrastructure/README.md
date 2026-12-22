@@ -738,7 +738,7 @@ Run `python infrastructure/rabbitmq/verify_recovery.py` only in an idle, control
 
 A live run passed all of those checks. A separate temporary queue with a 32-byte cap confirmed that `reject-publish` produced a negative publisher confirmation for an overflow and retained the first message. The production queue uses a 64 MiB byte cap with the same overflow policy. This bounds broker queue payloads, not total broker disk use; RabbitMQ memory and disk alarms can block publishers sooner. When the queue or broker cannot accept records, the backend responds 503 for unconfirmed records. An in-flight request may have reached the broker despite timeout or connection loss, and a partially successful batch is retried as a whole: both can produce duplicates. Publication UUIDs identify attempts and cannot by themselves deduplicate retries.
 
-The Fluent Bit HTTP outputs retain filesystem buffers up to 32 MiB per collector and retry a failed chunk at most 10 times; their response timeout is now 75 seconds. A prolonged outage may exhaust retries, and a full output buffer discards its oldest queued chunks. Oversized log lines are skipped and log rotation can outpace collection. Fluent Bit's chunk size is a soft bound; an exceptional serialized request exceeding the backend's 8 MiB limit receives 413, which the pinned HTTP output does not retry. That possible valid-chunk loss is a blocking issue: keep this change out of main until collector request size is safely bounded or oversized chunks can be processed. The tested recovery is not a guarantee of lossless delivery during sustained outages or exhaustion. Monitor collector errors, retry exhaustion, disk capacity and broker alarms; do not reset offsets as a recovery shortcut.
+The Fluent Bit HTTP outputs retain filesystem buffers up to 32 MiB per collector and retry a failed chunk at most 10 times; their response timeout is now 75 seconds. A prolonged outage may exhaust retries, and a full output buffer discards its oldest queued chunks. Oversized log lines are skipped and log rotation can outpace collection. Fluent Bit's chunk size is a soft bound; an exceptional serialized request exceeding the backend's 8 MiB limit receives 413, which the pinned HTTP output does not retry. The project owner accepted this unresolved loss risk for the isolated, low-volume MVP; see the [risk assessment and deferred follow-up](stage-4.1-progress.md#isolated-mvp-risk-assessment). The tested recovery is not a guarantee of lossless delivery during sustained outages or exhaustion. Monitor collector errors, retry exhaustion, disk capacity and broker alarms; do not reset offsets as a recovery shortcut.
 
 `python infrastructure/rabbitmq/verify_large_batch.py` creates an isolated temporary HTTPS test server, a disposable RabbitMQ topology, synthetic credentials and a real Fluent Bit collector. It tests 900 direct HTTPS records and 1,800 Fluent Bit records without consuming application events, injects a synthetic 503 and verifies exact raw-event preservation in the temporary queue. `--network-failure` tests a connection reset. `--stress-size` tests a source larger than 8 MiB with heavily escaped records. Observed 900-record requests completed in 487–736 ms; Fluent Bit delivered the 1,800-record chunk and retried both failure types. The size-stress run split the larger source into five HTTP requests, the largest 4,131,828 bytes, and preserved all test events. This does not establish a hard maximum for every future Fluent Bit chunk. Only the temporary queue is removed after success. If a test fails, its synthetic queue name is reported for inspection; do not delete unrelated queues.
 
@@ -749,3 +749,84 @@ Future consumers must use manual acknowledgments only after durable processing, 
 With both honeypots, both ingestion collectors, the Phase 4 backend and RabbitMQ running, use `python infrastructure/rabbitmq/verify_e2e.py` in an otherwise idle laboratory. The verifier records source-log positions, opens one harmless Cowrie SSH connection, performs synthetic OpenCanary HTTP and FTP interactions, and matches SHA-256 fingerprints of the two Cowrie and four OpenCanary source lines to queued envelopes with the expected authenticated source IDs and types. It verifies persistent messages before and after a controlled RabbitMQ restart, with manual delivery acknowledgments withheld so inspected messages return to the queue. It compares container identities and named-volume mounts before and after. It leaves generated events in the application queue and requires no production consumer; its inspector's 64-message bound applies.
 
 A live run matched all six fresh source lines before and after restart. The separate live HTTPS verifier rejected bad credentials and malformed data; strict TLS accepted the trusted CA and rejected an untrusted CA and wrong hostname. Inspection showed only the backend and broker on the internal messaging bridge. Temporary TCP probes from each honeypot and ingestion bridge could not connect to RabbitMQ; all six running services had empty host port bindings and no OOM-killed flag. A 60-second diagnostic window contained no error-level lines. At one snapshot RabbitMQ used 96.32 MiB and 0.52% CPU; the six containers totaled approximately 276 MiB and 1.52% CPU. These are point-in-time measurements.
+
+## Stage 5.1 — PostgreSQL infrastructure
+
+The opt-in `database` profile runs the [official PostgreSQL 17.12 Alpine image](https://hub.docker.com/_/postgres) pinned by version and OCI digest. PostgreSQL 17 remains [supported upstream](https://www.postgresql.org/support/versioning/). The dedicated `postgres_data` named volume persists the database. The service runs as UID/GID 70 with a read-only root filesystem, no capabilities, no privilege escalation, a 256 MiB memory limit, 0.5 CPU, 96-process limit and 32 MiB shared buffers. It publishes no host port and joins only the internal `database_lab` bridge, which has isolated gateway mode and no masquerading. No existing backend, honeypot or collector is attached; future authorized backend integration must explicitly join this network.
+
+Generate the local credential once, then start only PostgreSQL from the repository root:
+
+```powershell
+python infrastructure/postgres/generate_secrets.py
+docker compose -f infrastructure/compose.yaml --profile database config --quiet
+docker compose -f infrastructure/compose.yaml --profile database up -d --no-deps postgres
+docker compose -f infrastructure/compose.yaml --profile database ps postgres
+```
+
+The generator refuses to overwrite a nonempty secret directory. The generated password is stored in the ignored `infrastructure/postgres/secrets/password` file, mounted read-only only into PostgreSQL; preserve it together with the database volume and never commit or publish it. The initial `hia_admin` role is a PostgreSQL superuser for database administration, not a future least-privilege application account. TCP requires SCRAM password authentication. Local Unix-socket authentication is trusted for initialization and administration within the database container; Docker/container access is therefore privileged. Database network traffic is not TLS encrypted and relies on the isolated laboratory boundary.
+
+The image uses its password file and initialization settings only when initializing an empty volume. Changing or regenerating the file does not rotate an existing database password; retain the existing credential and use an explicit PostgreSQL password change procedure if rotation is needed. Do not remove volumes or run `compose down -v` during ordinary operation. This stage adds no application schemas, migrations, backend client or consumer.
+
+Focused validation on 22 December 2026 passed combined Compose configuration, healthy startup, authenticated TCP access from a disposable client on `database_lab`, invalid-password rejection, isolated network membership, and absence of published ports. A synthetic table record survived a controlled PostgreSQL restart and the table was removed. The six existing services remained running. A point-in-time `docker stats` snapshot showed PostgreSQL at 13.24 MiB and 0.02% CPU, and all seven containers at approximately 385.4 MiB; these idle figures are not peak capacity guarantees.
+
+## Stage 5.2 ? database connection and raw events
+
+The ingestion backend joins the isolated `database_lab` network and uses `hia_app`, a login without administrative or schema privileges. It has only `CONNECT` on `hia`, `USAGE` on schema `hia`, and `SELECT` and `INSERT` on `hia.raw_events`. The database administrator is used only by the separate, operator-invoked migration container, never mounted in the application. The pool defaults to three connections (maximum configurable limit five), with a five-second connection timeout. The pool opens connections lazily and closes during shutdown. Health remains independent of database readiness.
+
+Generate the application password once; the generator refuses to overwrite it or the administrative password. Keep both ignored local files and existing volumes intact. From the repository root:
+
+```powershell
+python infrastructure/postgres/generate_app_secret.py
+docker compose -f infrastructure/compose.yaml --profile database-tools build database-migrate
+docker compose -f infrastructure/compose.yaml --profile database-tools run --rm --no-deps database-migrate
+```
+
+PostgreSQL must already be healthy. The migration is transactional, takes an advisory lock, records version 1, and is safe to repeat. It creates the application role only if absent and does not rotate existing credentials; if the file and existing role diverge, recover or explicitly rotate the credential administratively. Subsequent migrations should add a new numbered version; never edit an already applied migration.
+
+`hia.raw_events` stores the publication UUID as primary key, authenticated source ID, honeypot type, receipt time, envelope version, original `rawEvent` and insertion time. The raw event is a JSONB **string**, preserving the original event text, including field order and whitespace. Indexes cover source ID, receipt time and insertion time. A repeated UUID with the same envelope is idempotent; a different envelope with that UUID raises an error. Distinct UUIDs remain distinct even if event contents match. JSONB string storage preserves the contract's decoded string, not the original RabbitMQ envelope's byte encoding.
+
+The repository is available for future integration; no queue consumer is started. To run focused verification after building, with the existing application secrets in place:
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile ingestion run --rm --no-deps --entrypoint node backend-ingestion dist/modules/database/verify.js
+```
+
+Verification uses the application role and rolls back synthetic rows. Configuration uses `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD_FILE`, optional `DATABASE_PORT` (5432) and `DATABASE_POOL_MAX` (3, maximum 5). Keep password files outside Git. Compose configuration can be checked with `docker compose -f infrastructure/compose.yaml --profile database --profile database-tools --profile ingestion config --quiet`.
+
+## Stage 5.3 ? RabbitMQ consumer and persistent storage
+
+With PostgreSQL migrated and RabbitMQ running, prepare the dedicated consumer identity once. The generator refuses to overwrite existing identities or credentials. The import applies only the new identity and its permissions to the running broker; the generated definitions also preserve it on broker recreation. Existing publisher permissions remain unchanged. Run from the repository root:
+
+```powershell
+python infrastructure/rabbitmq/generate_consumer.py
+python infrastructure/rabbitmq/import_consumer.py
+docker compose -f infrastructure/compose.yaml --profile worker-verification build worker-verification
+docker compose -f infrastructure/compose.yaml --profile worker-verification run --rm --no-deps worker-verification
+```
+
+The verifier uses the existing `hia-verify` identity and a uniquely named synthetic queue and exchange. It verifies a refused PostgreSQL connection and recovery, committed inserts, exact raw text, duplicate and distinct UUIDs, invalid messages and conflict retention. It removes only its own test queue and leaves two `stage53-synthetic` records in the database. The exchange is auto-deleted. It does not consume the application queue.
+
+After verifying the synthetic path, start only the worker:
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile worker up -d --no-deps --no-build raw-event-worker
+docker compose -f infrastructure/compose.yaml logs --tail 20 raw-event-worker
+```
+
+The worker connects to the internal database and messaging networks only. It reads the dedicated application database and consumer password files; neither administrator credential nor publisher credential is mounted. `hia-consumer` has no configure or write permissions and can read only `hia.raw.events`. Worker environment variables are `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER` (`hia_app`), `DATABASE_PASSWORD_FILE`, optional `DATABASE_PORT` and `DATABASE_POOL_MAX`, plus `RABBITMQ_HOST`, `RABBITMQ_USER` (`hia-consumer`), `RABBITMQ_VHOST`, `RABBITMQ_PASSWORD_FILE` and optional `RABBITMQ_PORT`. Stop with `docker compose -f infrastructure/compose.yaml stop raw-event-worker`; unacknowledged work returns to the broker.
+
+The worker holds one unacknowledged message, acknowledges only after the repository commits, retries temporary persistence failures with bounded 5?30 second backoff, and reconnects after broker failures. Invalid or conflicting messages stop consumption and remain unacknowledged; investigate the payload securely and resolve the offending delivery before restarting. No automatic discard or quarantine is configured. See the [consumer contract](../docs/event-ingestion.md#raw-event-consumer-stage-53) for delivery limitations.
+
+Stage 5.3 verification observed 48 queued application events before startup; afterward PostgreSQL contained 17 Cowrie and 31 OpenCanary events and the queue had zero ready or unacknowledged messages with one consumer. The separate test left two labeled synthetic rows. Worker usage at the measurement was 20.7 MiB of its 128 MiB limit and 0.00% CPU. This is a focused queue-to-storage check, not the full Stage 5.4 regression.
+
+## Stage 5.4 - PostgreSQL integration validation and phase review
+
+On 22 December 2026 two bounded dual-honeypot validation runs each matched 2/2 fresh Cowrie and 4/4 fresh OpenCanary source lines to PostgreSQL by exact UTF-8 bytes, authenticated source ID and type, receipt time after the start, and insertion time after receipt. The second run additionally checked Cowrie source timestamps; OpenCanary source timestamps were checked in both runs. The verifier reads existing source logs and compares bytes inside PostgreSQL without printing event payloads. These 12 source records are controlled laboratory interactions, not operational statistics; the two earlier `stage53-synthetic` rows are also test data. No pipeline component attaches a permanent test label, so exclude controlled time windows and synthetic source IDs when reporting operational counts. This check establishes delivery for those records only, not complete capture.
+
+Run `python infrastructure/postgres/verify_pipeline.py` with the existing services running; it creates new harmless test interactions and reads logs without resetting collector offsets, credentials or volumes. It requires the pinned laboratory images and existing restricted network setup. It preserves all records; avoid concurrent honeypot interactions so source-event counts remain attributable. Previous Stage 5.2 migration/role checks and Stage 5.3 isolated outage, redelivery and poison-message tests remain the evidence for those behaviors.
+
+`GET /health` on the API is process liveness and remains independent of storage. `GET /ready` checks the configured database through the application role, returning 503 when absent or unavailable; it does not gate ingestion, which continues to publish to RabbitMQ during database outages. The worker exposes `/health` and `/ready` on container loopback port 3001 only, with no published port. Worker readiness requires a successful database query and consumer state `ready`; `connecting`, `backoff`, `paused` and `stopped` return 503. Inspect it with `docker compose -f infrastructure/compose.yaml exec -T raw-event-worker node -e "require('http').get('http://127.0.0.1:3001/ready',r=>r.pipe(process.stdout))"`. Docker health uses that readiness endpoint. A healthy process can be unready, and a paused consumer needs operator attention.
+
+Phase 5 review: migration runs with the separate administrative identity; the application DB role has only table insert/select and schema usage. The worker broker identity has only application-queue read permission, publisher permissions are unchanged, and secrets are mounted as files. RabbitMQ confirms, database commits before acknowledgment, and publication UUID uniqueness protect redelivery; different publication UUIDs may still represent duplicates. The worker retains one unacknowledged poison message and blocks later events rather than isolating it automatically. Readiness probes are point-in-time observations, not end-to-end delivery or ongoing database guarantees.
+
+Outstanding SRS requirements include malformed-event isolation without blocking subsequent messages, collection-gap reporting, and the full sustained performance acceptance test. Buffers, retries, queue capacity, source-log retention and collector state are finite; failures or rotation can lose data. Fluent Bit treats a request larger than 8 MiB that receives HTTP 413 as non-retryable, an accepted Phase 4 MVP risk. These limits, ambiguous publication outcomes, and cross-publication duplicates mean neither exactly-once delivery nor complete capture is established. Full sustained load and fault-injection acceptance remain unverified here.

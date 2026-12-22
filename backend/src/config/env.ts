@@ -21,12 +21,25 @@ const environmentSchema = z.object({
   TLS_CERT_FILE: z.string().min(1).optional(),
   TLS_KEY_FILE: z.string().min(1).optional(),
   INGESTION_LAB_REPORT: z.enum(['enabled']).optional(),
+  DATABASE_HOST: z.string().trim().min(1).optional(),
+  DATABASE_PORT: z.coerce.number().int().min(1).max(65535).optional(),
+  DATABASE_NAME: z.string().trim().min(1).optional(),
+  DATABASE_USER: z.string().trim().min(1).optional(),
+  DATABASE_PASSWORD_FILE: z.string().min(1).optional(),
+  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(5).optional(),
   RABBITMQ_HOST: z.string().trim().min(1).optional(),
   RABBITMQ_PORT: z.coerce.number().int().min(1).max(65535).optional(),
   RABBITMQ_USER: z.string().min(1).optional(),
   RABBITMQ_VHOST: z.string().min(1).optional(),
   RABBITMQ_PASSWORD_FILE: z.string().min(1).optional(),
 }).superRefine((environment, context) => {
+  const database = [environment.DATABASE_HOST, environment.DATABASE_NAME, environment.DATABASE_USER, environment.DATABASE_PASSWORD_FILE];
+  if (database.some(Boolean) && !database.every(Boolean)) {
+    context.addIssue({ code: 'custom', path: ['DATABASE_HOST'], message: 'Complete database configuration is required' });
+  }
+  if (environment.DATABASE_USER && environment.DATABASE_USER !== 'hia_app') {
+    context.addIssue({ code: 'custom', path: ['DATABASE_USER'], message: 'Only the application database role is permitted' });
+  }
   const tls = Boolean(environment.TLS_CERT_FILE && environment.TLS_KEY_FILE);
   const rabbitSettings = [environment.RABBITMQ_HOST, environment.RABBITMQ_USER,
     environment.RABBITMQ_VHOST, environment.RABBITMQ_PASSWORD_FILE];

@@ -75,3 +75,15 @@ The opt-in dual Compose override supplies a source registry containing distinct 
 The backend connects to RabbitMQ over an isolated internal bridge; neither honeypot nor either collector joins that bridge, and RabbitMQ publishes no host port. Dedicated application and verification credentials are generated outside Git. A durable direct exchange and bounded, reject-publish queue store persistent versioned raw-event envelopes on a named volume. Only the backend has application publisher credentials; a separate constrained inspector is reserved for controlled verification.
 
 The backend acknowledges accepted records only after positive confirms and mandatory routing checks. The pending window, timeout and reconnect interval are bounded. Broker interruption, partial batches and lost confirms lead to retry and possible duplicates; finite collector retries and buffers can also lose data. This is not exactly-once delivery and does not guarantee losslessness through resource exhaustion. Consumer acknowledgment, dead-lettering and stable deduplication are deferred. See the [Phase 4 guide](../infrastructure/README.md#stage-43--durable-ingestion-sink).
+
+## PostgreSQL infrastructure (Phase 5, Stage 5.1)
+
+The optional PostgreSQL service uses its own persistent volume and internal isolated bridge, with no published host port. Its locally generated initialization credential is kept outside Git. No existing service joins the database bridge in this stage; a future authorized backend component must be attached explicitly and receive appropriately scoped credentials. Schemas, database clients and queue consumers are not implemented. See the [database operating guide](../infrastructure/README.md#stage-51--postgresql-infrastructure).
+
+## Raw-event storage (Phase 5, Stage 5.2)
+
+The backend has an isolated PostgreSQL connection pool and a raw-event repository. A separate administrative migration command creates a restricted application role and the versioned `hia.raw_events` schema. Original raw event strings are stored as JSONB strings and repeated publication UUIDs are checked for identical envelope data. No messaging consumer is implemented. See the [database operating guide](../infrastructure/README.md#stage-52--database-connection-and-raw-events).
+
+## Permanent raw-event consumer (Phase 5, Stage 5.3)
+
+An opt-in worker uses its own restricted RabbitMQ identity to consume one delivery at a time and persist it through the application database role. It acknowledges only after persistence, retries transient database failures with bounded backoff and stops with poison messages retained unacknowledged. The API publisher remains separate. See the [consumer contract](event-ingestion.md#raw-event-consumer-stage-53).

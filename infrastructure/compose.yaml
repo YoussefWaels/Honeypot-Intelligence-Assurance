@@ -1,6 +1,149 @@
 name: hia-cowrie-lab
 
 services:
+  postgres:
+    profiles: [database]
+    image: postgres:17.12-alpine3.24@sha256:b1a82bbd00d3a590fa07ae000cf6043af30b41589fe4d1bfc758239d5ea610d7
+    user: "70:70" # postgres user and group in the pinned Alpine image.
+    networks: [database_lab]
+    dns: [127.0.0.1]
+    restart: "no"
+    read_only: true
+    privileged: false
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.5
+    pids_limit: 96
+    shm_size: 64m
+    environment:
+      POSTGRES_USER: hia_admin
+      POSTGRES_DB: hia
+      POSTGRES_PASSWORD_FILE: /run/postgres/password
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=trust"
+    command: ["postgres", "-c", "shared_buffers=32MB", "-c", "max_connections=30"]
+    tmpfs:
+      - /tmp:size=16m,mode=1777,noexec,nosuid,nodev
+      - /var/run/postgresql:size=4m,uid=70,gid=70,mode=0775,noexec,nosuid,nodev
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - type: bind
+        source: ./postgres/secrets/password
+        target: /run/postgres/password
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U hia_admin -d hia"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    logging:
+      driver: local
+      options: {max-size: "10m", max-file: "3"}
+
+  database-migrate:
+    profiles: [database-tools]
+    image: hia-backend:phase-4
+    build: {context: ../backend}
+    user: "70:70"
+    networks: [database_lab]
+    dns: [127.0.0.1]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
+    command: ["node", "dist/modules/database/migrate.js"]
+    volumes:
+      - type: bind
+        source: ./postgres/secrets/password
+        target: /run/postgres/password
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./postgres/secrets/app-password
+        target: /run/postgres/app-password
+        read_only: true
+        bind: {create_host_path: false}
+
+  raw-event-worker:
+    profiles: [worker]
+    image: hia-backend:phase-4
+    build: {context: ../backend}
+    command: ["node", "dist/worker.js"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3001/ready', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 15s
+      timeout: 12s
+      retries: 2
+      start_period: 20s
+    user: "1000:1000"
+    group_add: ["70", "999"]
+    networks: [database_lab, messaging_lab]
+    dns: [127.0.0.1]
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
+    stop_grace_period: 20s
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_NAME: hia
+      DATABASE_USER: hia_app
+      DATABASE_PASSWORD_FILE: /run/postgres/app-password
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: hia-consumer
+      RABBITMQ_VHOST: hia
+      RABBITMQ_PASSWORD_FILE: /run/rabbitmq/consumer-password
+    volumes:
+      - type: bind
+        source: ./postgres/secrets/app-password
+        target: /run/postgres/app-password
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./rabbitmq/secrets/hia-consumer.password
+        target: /run/rabbitmq/consumer-password
+        read_only: true
+        bind: {create_host_path: false}
+    logging:
+      driver: local
+      options: {max-size: "10m", max-file: "3"}
+
+  worker-verification:
+    profiles: [worker-verification]
+    image: hia-backend:phase-4
+    build: {context: ../backend}
+    command: ["node", "dist/modules/messaging/verify-consumer.js"]
+    user: "1000:1000"
+    group_add: ["70", "999"]
+    networks: [database_lab, messaging_lab]
+    dns: [127.0.0.1]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
+    volumes:
+      - type: bind
+        source: ./postgres/secrets/app-password
+        target: /run/postgres/app-password
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./rabbitmq/secrets/hia-verify.password
+        target: /run/rabbitmq/verify-password
+        read_only: true
+        bind: {create_host_path: false}
+
   rabbitmq:
     profiles: [messaging]
     image: rabbitmq:4.4.2@sha256:adbc4978c0a963c7318bae4ba862473c9ed50d0383c647d27ee22de5af5e13e8
@@ -203,7 +346,7 @@ services:
     build:
       context: ../backend
     user: "1000:1000"
-    group_add: ["999"]
+    group_add: ["999", "70"]
     environment:
       NODE_ENV: production
       HOST: 0.0.0.0
@@ -212,11 +355,15 @@ services:
       INGESTION_SOURCES_FILE: /run/ingestion/sources.json
       TLS_CERT_FILE: /run/ingestion/server.pem
       TLS_KEY_FILE: /run/ingestion/server-key.pem
+      DATABASE_HOST: postgres
+      DATABASE_NAME: hia
+      DATABASE_USER: hia_app
+      DATABASE_PASSWORD_FILE: /run/postgres/app-password
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_USER: hia-app
       RABBITMQ_VHOST: hia
       RABBITMQ_PASSWORD_FILE: /run/rabbitmq/password
-    networks: [ingestion_lab, messaging_lab]
+    networks: [ingestion_lab, messaging_lab, database_lab]
     dns: [127.0.0.1]
     restart: "no"
     read_only: true
@@ -230,6 +377,11 @@ services:
     stop_grace_period: 20s
     tmpfs: ["/tmp:size=8m,mode=1777,noexec,nosuid,nodev"]
     volumes:
+      - type: bind
+        source: ./postgres/secrets/app-password
+        target: /run/postgres/app-password
+        read_only: true
+        bind: {create_host_path: false}
       - type: bind
         source: ./rabbitmq/secrets/hia-app.password
         target: /run/rabbitmq/password
@@ -337,6 +489,13 @@ services:
       options: {max-size: "10m", max-file: "3"}
 
 networks:
+  database_lab:
+    driver: bridge
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.enable_ip_masquerade: "false"
   messaging_lab:
     driver: bridge
     internal: true
@@ -367,6 +526,7 @@ networks:
       com.docker.network.bridge.enable_ip_masquerade: "false"
 
 volumes:
+  postgres_data:
   rabbitmq_data:
   opencanary_logs:
   fluent_bit_opencanary_verify_state:

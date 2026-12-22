@@ -5,6 +5,13 @@ const source = { id: 'cowrie-lab', type: 'cowrie', tokenSha256: 'a'.repeat(64) }
 const sourceRegistry = JSON.stringify([source]);
 
 describe('environment validation', () => {
+  it('requires complete bounded non-admin database configuration', () => {
+    expect(validateEnvironment({ DATABASE_HOST: 'postgres' }).success).toBe(false);
+    const db = { DATABASE_HOST: 'postgres', DATABASE_NAME: 'hia', DATABASE_USER: 'hia_app', DATABASE_PASSWORD_FILE: '/secret' };
+    expect(validateEnvironment(db).success).toBe(true);
+    expect(validateEnvironment({ ...db, DATABASE_USER: 'hia_admin' }).success).toBe(false);
+    expect(validateEnvironment({ ...db, DATABASE_POOL_MAX: '6' }).success).toBe(false);
+  });
   it('defaults to local development settings', () => {
     expect(validateEnvironment({})).toEqual({
       success: true,
