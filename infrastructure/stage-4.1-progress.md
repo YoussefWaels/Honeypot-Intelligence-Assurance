@@ -36,3 +36,11 @@
 - A separate limited test queue rejected an overflow with a negative confirm and retained its first message. Production queue is capped at 64 MiB with reject-publish.
 - Existing collectors have 10 retries and 32 MiB output buffers; prolonged outages or buffer exhaustion can discard chunks. Ambiguous confirms and partial batch retries may duplicate messages. No exactly-once guarantee.
 - Pending: Stage 4.5 dedicated live verification and Stage 4.6 final regression/documentation.
+
+## Stage 4.5 — validated
+
+- A separate live run produced 2 fresh Cowrie connection events and 4 fresh OpenCanary HTTP/FTP events. All six original source fingerprints and trusted source IDs/types matched persistent queue envelopes both before and after a controlled broker restart.
+- The verifier requeued inspected events; container identities and named-volume mounts remained unchanged. A separate authenticated HTTPS test passed, rejected incorrect credentials and malformed input, and confirmed the synthetic accepted envelope in the queue.
+- Existing strict TLS verification passed trusted CA, untrusted CA and wrong hostname cases. Three isolated-network TCP probes failed as expected; only broker and backend joined messaging. All six services had no host port bindings or OOM flags and no error-level log lines in the inspected 60-second window.
+- Snapshot: broker 96.32 MiB / 0.52% CPU; six containers approximately 276 MiB / 1.52% CPU combined.
+- Pending: Stage 4.6 full regression, documentation review, staged diff review, final commit and push.
