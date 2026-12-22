@@ -68,6 +68,74 @@ async function migrate(): Promise<void> {
       );
       INSERT INTO hia.schema_migrations(version) VALUES (3);`);
     }
+    const intelligence = await client.query('SELECT 1 FROM hia.schema_migrations WHERE version = 4');
+    if (!intelligence.rowCount) {
+      await client.query(`CREATE TABLE hia.detection_rule_settings (
+        revision_id uuid PRIMARY KEY,
+        rule_key text NOT NULL CHECK (rule_key = 'repeated_failed_authentication'),
+        enabled boolean NOT NULL,
+        threshold integer NOT NULL CHECK (threshold BETWEEN 2 AND 100),
+        window_seconds integer NOT NULL CHECK (window_seconds BETWEEN 1 AND 86400),
+        created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+      );
+      INSERT INTO hia.detection_rule_settings (revision_id, rule_key, enabled, threshold, window_seconds)
+        VALUES ('00000000-0000-4000-8000-000000000001', 'repeated_failed_authentication', true, 5, 60);
+      CREATE TABLE hia.detection_alerts (
+        alert_id uuid PRIMARY KEY,
+        rule_revision_id uuid NOT NULL REFERENCES hia.detection_rule_settings(revision_id),
+        rule_key text NOT NULL CHECK (rule_key = 'repeated_failed_authentication'),
+        scope text NOT NULL CHECK (scope IN ('all', 'exclude-known-test')),
+        threshold integer NOT NULL CHECK (threshold BETWEEN 2 AND 100),
+        window_seconds integer NOT NULL CHECK (window_seconds BETWEEN 1 AND 86400),
+        severity text NOT NULL CHECK (severity = 'medium'),
+        detected_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        observed_from timestamptz NOT NULL, observed_to timestamptz NOT NULL CHECK (observed_to >= observed_from),
+        source_id text NOT NULL CHECK (length(source_id) > 0),
+        honeypot_type text NOT NULL CHECK (honeypot_type = 'cowrie'),
+        source_ip inet NOT NULL CHECK (masklen(source_ip) = CASE family(source_ip) WHEN 4 THEN 32 ELSE 128 END),
+        evidence_ids uuid[] NOT NULL CHECK (cardinality(evidence_ids) = threshold AND array_position(evidence_ids, NULL) IS NULL),
+        description text NOT NULL,
+        UNIQUE (rule_key, scope, threshold, window_seconds, evidence_ids)
+      );
+      CREATE TABLE hia.detection_alert_evidence (
+        alert_id uuid NOT NULL REFERENCES hia.detection_alerts(alert_id),
+        raw_event_id uuid NOT NULL REFERENCES hia.normalized_events(raw_event_id),
+        position integer NOT NULL CHECK (position >= 1),
+        PRIMARY KEY (alert_id, raw_event_id), UNIQUE (alert_id, position)
+      );
+      INSERT INTO hia.schema_migrations(version) VALUES (4);`);
+    }
+    const automation = await client.query('SELECT 1 FROM hia.schema_migrations WHERE version = 5');
+    if (!automation.rowCount) {
+      await client.query(`ALTER TABLE hia.normalized_events ADD COLUMN analysis_pending boolean, ADD COLUMN analysis_queued_at timestamptz;
+      ALTER TABLE hia.normalized_events ALTER COLUMN analysis_pending SET DEFAULT true, ALTER COLUMN analysis_queued_at SET DEFAULT clock_timestamp();
+      CREATE INDEX normalized_analysis_pending_idx ON hia.normalized_events (analysis_queued_at, raw_event_id) WHERE analysis_pending = true;
+      CREATE TABLE hia.analysis_configuration (
+        name text PRIMARY KEY CHECK (name = 'automatic'),
+        activated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        scope text NOT NULL CHECK (scope = 'exclude-known-test')
+      );
+      INSERT INTO hia.analysis_configuration(name, scope) VALUES ('automatic', 'exclude-known-test');
+      CREATE TABLE hia.analysis_events (
+        raw_event_id uuid PRIMARY KEY REFERENCES hia.normalized_events(raw_event_id),
+        rule_revision_id uuid NOT NULL REFERENCES hia.detection_rule_settings(revision_id),
+        source_id text NOT NULL, source_ip inet NOT NULL, analysis_time timestamptz NOT NULL
+      );
+      CREATE INDEX analysis_events_stream_idx ON hia.analysis_events (rule_revision_id, source_id, source_ip, analysis_time DESC, raw_event_id DESC);
+      CREATE TABLE hia.analysis_streams (
+        rule_revision_id uuid NOT NULL REFERENCES hia.detection_rule_settings(revision_id),
+        source_id text NOT NULL, source_ip inet NOT NULL,
+        last_seen timestamptz NOT NULL, alert_active boolean NOT NULL,
+        PRIMARY KEY(rule_revision_id, source_id, source_ip)
+      );
+      INSERT INTO hia.schema_migrations(version) VALUES (5);`);
+    }
+    await client.query(`GRANT SELECT ON hia.analysis_configuration TO hia_app;
+      GRANT SELECT, INSERT ON hia.analysis_events TO hia_app;
+      GRANT SELECT, INSERT ON hia.analysis_streams TO hia_app;
+      GRANT UPDATE (last_seen, alert_active) ON hia.analysis_streams TO hia_app;
+      GRANT UPDATE (analysis_pending) ON hia.normalized_events TO hia_app`);
+    await client.query('GRANT SELECT, INSERT ON hia.detection_rule_settings, hia.detection_alerts, hia.detection_alert_evidence TO hia_app');
     await client.query('GRANT SELECT, INSERT ON hia.raw_events, hia.normalized_events, hia.normalization_failures TO hia_app');
     await client.query('COMMIT');
     console.log('Database migrations complete.');
