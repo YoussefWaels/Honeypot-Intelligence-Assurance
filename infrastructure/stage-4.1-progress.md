@@ -9,9 +9,9 @@
 - RabbitMQ snapshot: 103.6 MiB, 0.23% CPU; total running containers approximately 302 MiB at that time.
 - Backend and OpenCanary prior exit-137 status reported OOMKilled=false; the cause is unconfirmed. TLS trusted/negative tests passed during baseline recovery.
 
-## Remaining workflow
+## Review workflow
 
-- Complete the final commit and push the feature branch; do not merge.
+- Pull request #4 is open against main for review. Do not merge without explicit approval.
 
 ## Stage 4.2 — validated
 
