@@ -83,3 +83,7 @@ The optional PostgreSQL service uses its own persistent volume and internal isol
 ## Raw-event storage (Phase 5, Stage 5.2)
 
 The backend has an isolated PostgreSQL connection pool and a raw-event repository. A separate administrative migration command creates a restricted application role and the versioned `hia.raw_events` schema. Original raw event strings are stored as JSONB strings and repeated publication UUIDs are checked for identical envelope data. No messaging consumer is implemented. See the [database operating guide](../infrastructure/README.md#stage-52--database-connection-and-raw-events).
+
+## Permanent raw-event consumer (Phase 5, Stage 5.3)
+
+An opt-in worker uses its own restricted RabbitMQ identity to consume one delivery at a time and persist it through the application database role. It acknowledges only after persistence, retries transient database failures with bounded backoff and stops with poison messages retained unacknowledged. The API publisher remains separate. See the [consumer contract](event-ingestion.md#raw-event-consumer-stage-53).

@@ -8,6 +8,9 @@ export interface RawEnvelope {
   receivedAt: string;
   rawEvent: string;
 }
+export class PublicationConflictError extends Error {
+  constructor() { super('Publication UUID conflicts with a different event'); }
+}
 export interface StoredEvent extends RawEnvelope { insertedAt: Date }
 
 export class RawEventRepository {
@@ -21,7 +24,7 @@ export class RawEventRepository {
     const match = await this.pool.query(`SELECT 1 FROM hia.raw_events WHERE publication_id = $1 AND source_id = $2
       AND honeypot_type = $3 AND received_at = $4::timestamptz AND envelope_version = $5 AND raw_event = $6::jsonb`,
     [event.eventId, event.sourceId, event.sourceType, event.receivedAt, event.version, JSON.stringify(event.rawEvent)]);
-    if (!match.rowCount) throw new Error('Publication UUID conflicts with a different event');
+    if (!match.rowCount) throw new PublicationConflictError();
     return 'duplicate';
   }
   async findByPublicationId(id: string): Promise<StoredEvent | null> {

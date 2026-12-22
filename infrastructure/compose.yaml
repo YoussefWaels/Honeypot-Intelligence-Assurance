@@ -69,6 +69,75 @@ services:
         read_only: true
         bind: {create_host_path: false}
 
+  raw-event-worker:
+    profiles: [worker]
+    image: hia-backend:phase-4
+    build: {context: ../backend}
+    command: ["node", "dist/worker.js"]
+    user: "1000:1000"
+    group_add: ["70", "999"]
+    networks: [database_lab, messaging_lab]
+    dns: [127.0.0.1]
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
+    stop_grace_period: 20s
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_NAME: hia
+      DATABASE_USER: hia_app
+      DATABASE_PASSWORD_FILE: /run/postgres/app-password
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: hia-consumer
+      RABBITMQ_VHOST: hia
+      RABBITMQ_PASSWORD_FILE: /run/rabbitmq/consumer-password
+    volumes:
+      - type: bind
+        source: ./postgres/secrets/app-password
+        target: /run/postgres/app-password
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./rabbitmq/secrets/hia-consumer.password
+        target: /run/rabbitmq/consumer-password
+        read_only: true
+        bind: {create_host_path: false}
+    logging:
+      driver: local
+      options: {max-size: "10m", max-file: "3"}
+
+  worker-verification:
+    profiles: [worker-verification]
+    image: hia-backend:phase-4
+    build: {context: ../backend}
+    command: ["node", "dist/modules/messaging/verify-consumer.js"]
+    user: "1000:1000"
+    group_add: ["70", "999"]
+    networks: [database_lab, messaging_lab]
+    dns: [127.0.0.1]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
+    volumes:
+      - type: bind
+        source: ./postgres/secrets/app-password
+        target: /run/postgres/app-password
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./rabbitmq/secrets/hia-verify.password
+        target: /run/rabbitmq/verify-password
+        read_only: true
+        bind: {create_host_path: false}
+
   rabbitmq:
     profiles: [messaging]
     image: rabbitmq:4.4.2@sha256:adbc4978c0a963c7318bae4ba862473c9ed50d0383c647d27ee22de5af5e13e8

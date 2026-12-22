@@ -792,3 +792,29 @@ docker compose -f infrastructure/compose.yaml --profile ingestion run --rm --no-
 ```
 
 Verification uses the application role and rolls back synthetic rows. Configuration uses `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD_FILE`, optional `DATABASE_PORT` (5432) and `DATABASE_POOL_MAX` (3, maximum 5). Keep password files outside Git. Compose configuration can be checked with `docker compose -f infrastructure/compose.yaml --profile database --profile database-tools --profile ingestion config --quiet`.
+
+## Stage 5.3 ? RabbitMQ consumer and persistent storage
+
+With PostgreSQL migrated and RabbitMQ running, prepare the dedicated consumer identity once. The generator refuses to overwrite existing identities or credentials. The import applies only the new identity and its permissions to the running broker; the generated definitions also preserve it on broker recreation. Existing publisher permissions remain unchanged. Run from the repository root:
+
+```powershell
+python infrastructure/rabbitmq/generate_consumer.py
+python infrastructure/rabbitmq/import_consumer.py
+docker compose -f infrastructure/compose.yaml --profile worker-verification build worker-verification
+docker compose -f infrastructure/compose.yaml --profile worker-verification run --rm --no-deps worker-verification
+```
+
+The verifier uses the existing `hia-verify` identity and a uniquely named synthetic queue and exchange. It verifies a refused PostgreSQL connection and recovery, committed inserts, exact raw text, duplicate and distinct UUIDs, invalid messages and conflict retention. It removes only its own test queue and leaves two `stage53-synthetic` records in the database. The exchange is auto-deleted. It does not consume the application queue.
+
+After verifying the synthetic path, start only the worker:
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile worker up -d --no-deps --no-build raw-event-worker
+docker compose -f infrastructure/compose.yaml logs --tail 20 raw-event-worker
+```
+
+The worker connects to the internal database and messaging networks only. It reads the dedicated application database and consumer password files; neither administrator credential nor publisher credential is mounted. `hia-consumer` has no configure or write permissions and can read only `hia.raw.events`. Worker environment variables are `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER` (`hia_app`), `DATABASE_PASSWORD_FILE`, optional `DATABASE_PORT` and `DATABASE_POOL_MAX`, plus `RABBITMQ_HOST`, `RABBITMQ_USER` (`hia-consumer`), `RABBITMQ_VHOST`, `RABBITMQ_PASSWORD_FILE` and optional `RABBITMQ_PORT`. Stop with `docker compose -f infrastructure/compose.yaml stop raw-event-worker`; unacknowledged work returns to the broker.
+
+The worker holds one unacknowledged message, acknowledges only after the repository commits, retries temporary persistence failures with bounded 5?30 second backoff, and reconnects after broker failures. Invalid or conflicting messages stop consumption and remain unacknowledged; investigate the payload securely and resolve the offending delivery before restarting. No automatic discard or quarantine is configured. See the [consumer contract](../docs/event-ingestion.md#raw-event-consumer-stage-53) for delivery limitations.
+
+Stage 5.3 verification observed 48 queued application events before startup; afterward PostgreSQL contained 17 Cowrie and 31 OpenCanary events and the queue had zero ready or unacknowledged messages with one consumer. The separate test left two labeled synthetic rows. Worker usage at the measurement was 20.7 MiB of its 128 MiB limit and 0.00% CPU. This is a focused queue-to-storage check, not the full Stage 5.4 regression.
