@@ -1,5 +1,6 @@
 import type pg from 'pg';
 import { RawEventRepository, type RawEnvelope } from '../database/repository.js';
+import { QuarantineRepository, type RejectedMessage } from '../messaging/quarantine.js';
 import { CowrieAdapter } from './cowrie.js';
 import { OpenCanaryAdapter } from './opencanary.js';
 import type { NormalizationOutcome } from './adapter.js';
@@ -15,6 +16,7 @@ function normalize(raw: RawEnvelope): NormalizationOutcome {
 /** Serializes processing per publication across deliveries and backfill, without UPDATE privileges. */
 export class NormalizingEventStore {
   constructor(private readonly pool: pg.Pool) {}
+  quarantine(message: RejectedMessage): Promise<void> { return new QuarantineRepository(this.pool).quarantine(message); }
   async insert(raw: RawEnvelope): Promise<'inserted' | 'duplicate'> {
     const client = await this.pool.connect();
     try {

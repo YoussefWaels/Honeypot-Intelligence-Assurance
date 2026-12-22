@@ -3,6 +3,9 @@ import type pg from 'pg';
 import { ruleSettingsSchema, RULE_KEY } from './detection.js';
 import { selectedEventsSql, selectionParameters } from './selection.js';
 
+/** A source clock further ahead than this is not trusted; receipt time is used so it cannot silence its stream. */
+export const MAX_FUTURE_SKEW_SECONDS = 300;
+
 type Client = Pick<pg.PoolClient, 'query'>;
 
 /** Caller owns the transaction. The global lock preserves per-stream processing order across workers. */
@@ -21,14 +24,17 @@ export async function processOneInTransaction(client: Client): Promise<boolean> 
   const revision = revisions.rows[0];
   const settings = ruleSettingsSchema.parse({ enabled: revision.enabled, threshold: revision.threshold, windowSeconds: revision.windowSeconds });
   if (settings.enabled) {
-    const selection = await client.query(`WITH selected AS (${selectedEventsSql})
+    const selection = await client.query(`WITH eligible AS (${selectedEventsSql}), selected AS (
+        SELECT e.raw_event_id, e.source_id, e.source_ip, e.honeypot_type, e.category, e.original_event_type, r.received_at,
+          CASE WHEN e.analysis_time > r.received_at + ($13::integer * interval '1 second') THEN r.received_at ELSE e.analysis_time END AS analysis_time
+        FROM eligible e JOIN hia.raw_events r ON r.publication_id = e.raw_event_id WHERE e.raw_event_id=$12)
       SELECT raw_event_id::text AS id, source_id AS "sourceId", host(source_ip) AS ip,
         to_char(analysis_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS time,
         (extract(epoch FROM analysis_time)*1000000)::bigint::text AS micros
-      FROM selected WHERE raw_event_id=$12 AND source_ip IS NOT NULL AND honeypot_type='cowrie'
+      FROM selected WHERE source_ip IS NOT NULL AND honeypot_type='cowrie'
         AND category='authentication' AND original_event_type='cowrie.login.failed'
-        AND EXISTS (SELECT 1 FROM hia.raw_events r WHERE r.publication_id=selected.raw_event_id AND r.received_at >= (SELECT activated_at FROM hia.analysis_configuration WHERE name='automatic'))`,
-    [...selectionParameters({ scope: 'exclude-known-test' }), id]);
+        AND received_at >= (SELECT activated_at FROM hia.analysis_configuration WHERE name='automatic')`,
+    [...selectionParameters({ scope: 'exclude-known-test' }), id, MAX_FUTURE_SKEW_SECONDS]);
     if (selection.rowCount) {
       const e = selection.rows[0];
       const state = await client.query(`SELECT alert_active AS active,

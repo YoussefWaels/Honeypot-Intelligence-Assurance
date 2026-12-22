@@ -56,7 +56,13 @@ For each enabled rule revision, authenticated instance and source IP, automatic 
 
 An event whose analysis time is earlier than the latest already processed time for its stream is recorded but does not itself trigger or reset an alert; it can contribute to a later non-late event's rolling window. This avoids reopening old streams or flooding alerts after out-of-order arrival but may miss a threshold completed only by late events. Database transaction commit order, source clock skew, duplicate publications, lost ingestion events and delayed normalization can all affect results. Long sustained activity stays one detection instance and can suppress later qualifying bursts until a quiet gap. Progress and state are durable, not an exactly-once or complete-detection guarantee. The shared application database role now has narrowly scoped bookkeeping UPDATE access; a separate detection role and retention policies for analysis state remain future work.
 
-The worker's existing `/ready` continues to report ingestion readiness independently. Its loopback-only `/analysis` reports `starting`, `ready`, `backoff` or `stopped`; `ready` means the most recent poll completed without an error, not that a backlog is empty or every alert was produced. Analysis logs contain only fixed status messages, not event content. A persistent bad event or configuration/database error can keep analysis in backoff while ingestion continues; investigate status, migration state, database health and rule configuration before resuming. No event payload or credential needs to be printed for this check. The worker uses its existing pool, networks and resource limits; analysis contention can still affect performance. Analysis state currently grows with processed failures and streams, so retention and capacity monitoring need later design.
+### Future timestamps
+
+Automatic analysis uses the receipt time instead when an event is dated more than 5 minutes after it was received (`MAX_FUTURE_SKEW_SECONDS`). Otherwise one event from a wrong clock would make every later event from that source IP and honeypot look late, and none could alert. A clock up to 5 minutes ahead is still accepted, so it can delay alerts by at most that long. The original timestamp stays in the raw and normalized records; the replaced time is used in analysis state and in an alert's observed range. Statistics, correlation and manual rule evaluation still use the original occurrence time. Stream state written before this rule is not corrected; the laboratory database had none.
+
+### Status and operation
+
+The worker's existing `/ready` continues to report ingestion readiness independently. Its loopback-only `/analysis` reports `starting`, `ready`, `waiting`, `backoff` or `stopped`, with the worker state. It returns 503 unless `ready`; `waiting` means analysis is idle because the worker or its database is not ready. `ready` means the worker is ready and the most recent poll completed without an error, not that a backlog is empty or every alert was produced. Analysis logs contain only fixed status messages, not event content. A persistent bad event or configuration/database error can keep analysis in backoff while ingestion continues; investigate status, migration state, database health and rule configuration before resuming. No event payload or credential needs to be printed for this check. The worker uses its existing pool, networks and resource limits; analysis contention can still affect performance. Analysis state currently grows with processed failures and streams, so retention and capacity monitoring need later design.
 
 Apply migration 5 with the existing database migration procedure before deploying the rebuilt worker. Deploying the new worker is a separate operational action; do not reset queues, collector offsets or volumes. On an upgraded worker, check `/analysis` from its loopback namespace and verify `/ready` separately. Pending post-migration rows will be processed when that worker starts. Historical rows are not queued. To run the focused PostgreSQL check after building, use the worker-verification container with a read-only `dist` mount and entrypoint `node /app/dist/modules/intelligence/verify-automatic.js`; all its synthetic changes are rolled back.
 
@@ -108,13 +114,30 @@ In the operational database, migrations 1 to 5 are applied. All 64 rows normaliz
 
 All 154 backend tests, typecheck, build and Compose validation for the main, dual and isolated configurations passed sequentially.
 
-### Invalid messages still block ingestion
+### Invalid messages
 
-An invalid envelope or a conflicting publication UUID still pauses the raw-event consumer and blocks every later event. `RawEventConsumer.handle` calls `pause`, which leaves the message unacknowledged and cancels consumption (`backend/src/modules/messaging/consumer.ts`). The unit test `pauses without acknowledging invalid or conflicting events` in `backend/tests/consumer.test.ts` covers the pause. `verify_worker.py` confirmed for both cases that `/ready` returned 503, a later valid event was not stored, and a restart paused again on the same message. Automatic analysis keeps running, so `/analysis` can report `ready` while ingestion is blocked. Recovery needs an operator. This is an outstanding SRS requirement and was deliberately not changed in this stage.
+During Stage 7.5 an invalid or conflicting message still paused the worker and blocked later events. That was fixed afterwards; see [message quarantine](event-ingestion.md#message-quarantine).
 
 ### Remaining limitations
 
-- A Cowrie event with a timestamp far in the future advances its stream's latest time. Later normal events for that source IP and instance are then treated as late and cannot alert until time catches up.
+- Future source timestamps no longer silence a stream; see [future timestamps](#future-timestamps).
 - Sustained activity without a quiet gap stays one alert, and late events cannot trigger one, as described in Stage 7.4.
 - Analysis state has no retention policy, and there is no alert or statistics API yet.
 - Sustained load, complete capture and exactly-once processing remain unverified.
+
+## Quarantine and future-timestamp fix - 22 December 2026
+
+`verify_worker.py` ran the rebuilt worker container in the isolated project and passed. No bad message was sent to the live queue.
+
+| Check | Result |
+| --- | --- |
+| 5 rejected messages (3 invalid, 1 conflict, 1 unpersistable), each followed by a valid event | All 5 quarantined with exact bytes; all 5 valid events stored; the original of the conflict unchanged |
+| Redelivery of the 5 messages, with a worker restart | No additional quarantine rows |
+| Quarantine insert permission removed | Message kept on the broker, `/analysis` 503 `waiting`; completed after recovery |
+| Database paused, then broker connections closed | Events retried and stored, none quarantined |
+| Application role reads content, updates or deletes | Permission denied |
+| Event dated 10 years ahead, then real failures | Original timestamp kept, 1 alert |
+
+The Stage 7.5 detection, restart and crash checks passed again in the same run, as did the older PostgreSQL and broker verifiers in the isolated project. All 160 backend tests, typecheck, build and Compose validation passed sequentially.
+
+Migration 6 was then applied to the live database and only the worker was recreated. It is healthy with 0 quarantined messages. All existing records, the queue and its arguments, volumes and other containers were unchanged.

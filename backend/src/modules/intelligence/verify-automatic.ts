@@ -13,7 +13,7 @@ async function main(): Promise<void> {
     await client.query('BEGIN');
     const source = `automatic-test-${randomUUID()}`;
     const revision = await createRuleRevision(client, { enabled: true, threshold: 3, windowSeconds: 60 });
-    const base = Date.parse('2040-01-01T00:00:00Z');
+    const base = Date.parse('2020-01-01T00:00:00Z');
     const add = async (seconds: number, instance = source, ip: string | null = '192.0.2.25', type = 'cowrie.login.failed', received = new Date().toISOString()) => {
       const id = randomUUID();
       await client.query(`INSERT INTO hia.raw_events(publication_id,source_id,honeypot_type,received_at,envelope_version,raw_event)
@@ -63,6 +63,14 @@ async function main(): Promise<void> {
     const success = await event(1, source, '192.0.2.25', 'cowrie.login.success');
     const historical = await event(1, source, '192.0.2.25', 'cowrie.login.failed', '2020-01-01T00:00:00.000Z');
     for (const id of [noIp,success,historical]) assert.equal((await client.query('SELECT count(*) FROM hia.analysis_events WHERE raw_event_id=$1',[id])).rows[0].count, '0');
+    // A far-future source timestamp must not silence later failures; the original timestamp is kept.
+    const skewed = `${source}-skewed`, now = (Date.now() - base) / 1000;
+    const future = await event(now + 10 * 365 * 86400, skewed);
+    await event(now + 1, skewed); await event(now + 2, skewed);
+    const skew = await client.query(`SELECT n.occurred_at > now() + interval '9 years' AS kept, e.analysis_time = r.received_at AS receipt,
+      (SELECT count(*)::int FROM hia.detection_alerts WHERE source_id=$2) AS alerts FROM hia.normalized_events n
+      JOIN hia.raw_events r ON r.publication_id=n.raw_event_id JOIN hia.analysis_events e USING (raw_event_id) WHERE n.raw_event_id=$1`, [future, skewed]);
+    assert.deepEqual(skew.rows[0], { kept: true, receipt: true, alerts: 1 });
     await createRuleRevision(client, { enabled: false, threshold: 3, windowSeconds: 60 });
     const disabled = await event(200);
     assert.equal((await client.query('SELECT count(*) FROM hia.analysis_events WHERE raw_event_id=$1',[disabled])).rows[0].count, '0');

@@ -29,7 +29,7 @@ async function main(): Promise<void> {
   let consumer = new RawEventConsumer({ ...options, topology: { queue, exchange, routingKey: 'raw' } }, store, log);
   let analysis = new AnalysisProcessor(new AnalysisStore(pool), log);
   const ids: string[] = [];
-  const base = Date.parse('2040-01-01T00:00:00.000Z');
+  const base = Date.parse('2020-01-01T00:00:00.000Z');
   const source = `phase75-cowrie-${suffix}`, canary = `phase75-canary-${suffix}`;
   let previous: { version: number; eventId: string; sourceId: string; sourceType: string; receivedAt: string; rawEvent: string } | undefined;
   const publish = async (time: number, kind: 'cowrie' | 'opencanary' = 'cowrie') => {
@@ -63,10 +63,10 @@ async function main(): Promise<void> {
     assert.equal(first.rows[0].window_seconds, 60); assert.equal(first.rows[0].source_id, source);
     assert.equal(first.rows[0].source_ip, '192.0.2.75'); assert.deepEqual(first.rows[0].ids, ids.slice(0, 5));
     assert.deepEqual(first.rows[0].links, ids.slice(0, 5));
-    assert.equal(first.rows[0].observed_from.toISOString(), '2040-01-01T00:00:00.000Z');
-    assert.equal(first.rows[0].observed_to.toISOString(), '2040-01-01T00:00:04.000Z');
+    assert.equal(first.rows[0].observed_from.toISOString(), '2020-01-01T00:00:00.000Z');
+    assert.equal(first.rows[0].observed_to.toISOString(), '2020-01-01T00:00:04.000Z');
     assert.equal(first.rows[0].rule_revision_id, '00000000-0000-4000-8000-000000000001');
-    const filter = { scope: 'all' as const, from: '2040-01-01T00:00:00Z', to: '2040-01-02T00:00:00Z', instanceIds: [source, canary] };
+    const filter = { scope: 'all' as const, from: '2020-01-01T00:00:00Z', to: '2020-01-02T00:00:00Z', instanceIds: [source, canary] };
     const stats = await new IntelligenceRepository(pool).statistics(filter);
     assert.equal(stats.total, '8'); assert.equal(stats.uniqueSourceIps, '1');
     assert.ok(stats.breakdown.some(x => x.kind === 'instances' && x.value === canary && x.count === '1'));

@@ -128,10 +128,32 @@ Run `npm.cmd test`, `npm.cmd run typecheck`, and `npm.cmd run build` from `backe
 
 The opt-in worker uses a separate `hia-consumer` identity with read access only to `hia.raw.events`, and the restricted PostgreSQL application role. It validates the envelope and AMQP message ID and persists the original raw-event string and trusted envelope fields. Its prefetch and processing concurrency are both one. A database insert uses PostgreSQL autocommit; only after that operation commits, or an identical publication UUID is already stored, does the worker acknowledge. A crash or connection loss before acknowledgment can redeliver; a repeated UUID is idempotent. Different publication UUIDs are retained, even with identical raw events. Publisher retries create new UUIDs, so cross-publication duplicates remain possible.
 
-Database failures leave the delivery unacknowledged and retry after 5, 10, 20 and then at most 30 seconds. Broker reconnections wait five seconds. An invalid envelope, mismatched message ID or conflicting UUID pauses consumption with the delivery unacknowledged, logs a payload-free error and requires operator investigation. The message remains on the broker, and a stopped or disconnected worker requeues it; restarting without resolving the problem will pause again. This is a deliberately simple stop-the-line retention mechanism, not a quarantine queue or automated remediation. Monitor worker logs and queue depth; a poison event can block later events.
+Database failures leave the delivery unacknowledged and retry after 5, 10, 20 and then at most 30 seconds. Broker reconnections wait five seconds. Invalid and conflicting messages are quarantined and do not block later events; see below.
 
 Credentials, raw event contents and database error details are not logged. The database pool permits up to three connections by default (maximum five), with a 5-second connection timeout and 10-second query timeout. The worker is limited to 128 MiB and 0.25 CPU. See the [worker operating guide](../infrastructure/README.md#stage-53--rabbitmq-consumer-and-persistent-storage).
 
+## Message quarantine
+
+The worker sets aside a message it can never process, then continues with the next one (SRS DC-FR-07). Migration 6 adds `hia.quarantined_messages`, which stores the reason, time, any available identifiers and the exact original bytes:
+
+| Reason | Meaning |
+| --- | --- |
+| `invalid_envelope` | Not valid UTF-8 JSON, a failed envelope check, or a message ID that differs from the event ID |
+| `publication_conflict` | The publication UUID already belongs to a different stored event, which is left unchanged |
+| `unpersistable_envelope` | PostgreSQL rejects the envelope data itself, such as a NUL character or out-of-range date (SQLSTATE 22P02, 22P05, 22021, 22007 or 22008) |
+
+The message is acknowledged only after the quarantine insert commits. Every other failure, including lost connections, timeouts, missing permissions or tables, and a full disk, is retried and never quarantined. If the quarantine write itself fails, the message stays unacknowledged and the worker retries, so later events wait until the database recovers.
+
+The primary key is a SHA-256 of the message ID and content, so redelivery does not add a row. Two separate publications with identical bytes and message ID also count once. Identifiers come from the rejected message and are unverified; NUL characters are replaced and values are cut to 255 characters. Logs contain only the fixed reason.
+
+Content can include captured credentials. The application role can insert rows and read the hash, reason and time, but cannot read content or identifiers, or update or delete rows. Review metadata with the administrative role, without selecting `content`:
+
+```powershell
+docker compose -f infrastructure/compose.yaml exec -T postgres psql -U hia_admin -d hia -c "SELECT quarantined_at, reason, source_type, length(content) AS bytes FROM hia.quarantined_messages ORDER BY quarantined_at DESC LIMIT 20"
+```
+
+There is no automatic replay, alerting, size limit or retention policy. A rising count needs investigation, because a publisher fault could quarantine many messages. Apply migration 6 before starting a worker that uses it; without the table the worker reports not ready.
+
 ## Readiness and liveness
 
-API `/health` reports process liveness; `/ready` checks database connectivity and returns 503 when unconfigured or unavailable. Readiness is informational and does not disable RabbitMQ publication when PostgreSQL is unavailable. The worker's loopback-only `/health` reports liveness and `/ready` combines the database check with consumer state. Connecting, backoff, paused and stopped are not ready; `paused` identifies a retained poison delivery needing operator intervention. Neither probe proves complete event capture.
+API `/health` reports process liveness; `/ready` checks database connectivity and returns 503 when unconfigured or unavailable. Readiness is informational and does not disable RabbitMQ publication when PostgreSQL is unavailable. The worker's loopback-only `/health` reports liveness and `/ready` combines the database check with consumer state. Connecting, backoff and stopped are not ready. `/ready` also reports `quarantined`, the number of quarantined messages; if that count cannot be read, the database is reported unavailable. `/analysis` returns 200 only when both analysis and the worker are ready, and 503 with `waiting` when analysis is idle but the worker is not ready. Neither probe proves complete event capture.
