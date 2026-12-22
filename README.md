@@ -169,3 +169,7 @@ The dual-ingestion profile adds a dedicated OpenCanary collector with its own cr
 The isolated RabbitMQ 4.4.2 service stores persistent raw-event envelopes in a durable bounded queue. Only the backend joins its messaging network; no service ports are published to the host. Up to two requests can each pipeline 16 confirmed publications within a 60-second deadline; the collectors wait 75 seconds for a response. HTTP 200 requires confirmation for every accepted record; failures return 503 and a partial result. Retries and ambiguous confirms can produce duplicates, and bounded collector buffers and retry counts can lose events during prolonged outages. There is no consumer or exactly-once guarantee.
 
 See the [Phase 4 operating and verification guide](infrastructure/README.md#stage-43--durable-ingestion-sink) and [ingestion contract](docs/event-ingestion.md) for startup, shutdown, recovery, envelope fields, security boundaries and test limitations.
+
+## Phase 7 - attack intelligence and detection
+
+Internal modules provide event statistics, cross-honeypot correlation and a repeated failed-authentication rule. The worker analyzes newly normalized events automatically and stores evidence-linked alerts; by default, five Cowrie login failures from one source IP within 60 seconds create one alert. There is no alert API or interface yet. See the [intelligence guide](docs/intelligence.md) for behavior, verification and limitations.

@@ -1,0 +1,96 @@
+name: hia-phase75-isolated
+services:
+  postgres:
+    image: postgres:17.12-alpine3.24@sha256:b1a82bbd00d3a590fa07ae000cf6043af30b41589fe4d1bfc758239d5ea610d7
+    environment:
+      POSTGRES_USER: hia_admin
+      POSTGRES_DB: hia
+      POSTGRES_PASSWORD: phase75-synthetic-admin
+    tmpfs: [/var/lib/postgresql/data]
+    mem_limit: 256m
+    cpus: 0.5
+    networks: [lab]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U hia_admin -d hia']
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  rabbitmq:
+    image: rabbitmq:4.4.2@sha256:adbc4978c0a963c7318bae4ba862473c9ed50d0383c647d27ee22de5af5e13e8
+    environment:
+      RABBITMQ_DEFAULT_USER: phase75-test
+      RABBITMQ_DEFAULT_PASS: phase75-synthetic-broker
+      RABBITMQ_DEFAULT_VHOST: hia
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: '+S 2:2 +A 4'
+    tmpfs: [/var/lib/rabbitmq]
+    mem_limit: 384m
+    cpus: 0.5
+    networks: [lab]
+    healthcheck:
+      test: [CMD, rabbitmq-diagnostics, -q, check_port_listener, '5672']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  migrate:
+    image: hia-backend:phase-4
+    user: '0:0'
+    networks: [lab]
+    entrypoint: [/bin/sh, -c]
+    command:
+      - 'mkdir -p /run/postgres; printf phase75-synthetic-admin > /run/postgres/password; printf phase75-synthetic-app > /run/postgres/app-password; exec node /app/dist/modules/database/migrate.js'
+  verify:
+    image: hia-backend:phase-4
+    networks: [lab]
+    mem_limit: 128m
+    cpus: 0.5
+    volumes:
+      - ../../backend/dist:/app/dist:ro
+    entrypoint: [node, /app/dist/modules/intelligence/verify-phase75.js]
+  # Started explicitly by verify_worker.py; the unmodified worker entry point on synthetic credentials.
+  worker:
+    profiles: [worker]
+    image: hia-backend:phase-4
+    networks: [lab]
+    restart: 'no'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_NAME: hia
+      DATABASE_USER: hia_app
+      DATABASE_PASSWORD_FILE: /tmp/app-password
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: hia-consumer
+      RABBITMQ_VHOST: hia
+      RABBITMQ_PASSWORD_FILE: /tmp/consumer-password
+    entrypoint: [/bin/sh, -c]
+    command:
+      - 'printf phase75-synthetic-app > /tmp/app-password; printf phase75-synthetic-consumer > /tmp/consumer-password; exec node /app/dist/worker.js'
+  # Disposable Cowrie with the laboratory configuration; its logs never reach the operational collectors.
+  cowrie:
+    profiles: [worker]
+    image: cowrie/cowrie:3.1.12@sha256:c1eb55a0c1786fb7e29dad77b51974c50ddc8363c6fbcc876cdcfbd79bedf284
+    user: '999:999'
+    networks: [cowrie_lab]
+    dns: [127.0.0.1]
+    restart: 'no'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 128
+    volumes:
+      - ../cowrie/cowrie.cfg:/cowrie/cowrie-git/etc/cowrie.cfg:ro
+      - ../cowrie/userdb.lab.txt:/cowrie/cowrie-git/etc/userdb.txt:ro
+networks:
+  lab:
+    internal: true
+  cowrie_lab:
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.enable_ip_masquerade: 'false'

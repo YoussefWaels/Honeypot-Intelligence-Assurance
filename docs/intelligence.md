@@ -61,3 +61,60 @@ The worker's existing `/ready` continues to report ingestion readiness independe
 Apply migration 5 with the existing database migration procedure before deploying the rebuilt worker. Deploying the new worker is a separate operational action; do not reset queues, collector offsets or volumes. On an upgraded worker, check `/analysis` from its loopback namespace and verify `/ready` separately. Pending post-migration rows will be processed when that worker starts. Historical rows are not queued. To run the focused PostgreSQL check after building, use the worker-verification container with a read-only `dist` mount and entrypoint `node /app/dist/modules/intelligence/verify-automatic.js`; all its synthetic changes are rolled back.
 
 Stage 7.4 validation on 22 December 2026: nine focused automatic-analysis, detection and worker-health tests passed, followed by typecheck, build and Compose configuration validation. Migration 5 was applied and repeated on the existing local PostgreSQL database. The restricted-role PostgreSQL verifier passed using a rolled-back synthetic transaction, covering rolling boundaries, threshold crossings, subsequent and late attempts, quiet-gap rearming, rollback/retry, rule changes, scope exclusion, evidence links and normalized-event field permissions. Existing running worker containers were not rebuilt or recreated, so automatic processing is not active in them; the database schema was updated and newly normalized rows are marked pending for a future upgraded worker.
+
+## End-to-end validation and Phase 7 closure (Stage 7.5)
+
+The live worker was rebuilt and recreated with the Stage 7.4 code on 22 December 2026; no other operational service was recreated, and no queue, volume, credential or collector offset was reset. This supersedes the Stage 7.4 note that automatic processing was not yet active. Every compiled file in the running container matched a fresh build of the Phase 7 source by SHA-256.
+
+### Known-test scope
+
+Six live controlled interactions (two Cowrie, four OpenCanary) passed through the operational pipeline after activation. Their exact publication IDs are now excluded by `exclude-known-test`, in addition to the existing exclusions; nothing was removed from the scope. A list of IDs in the query does not scale: replace it with durable per-publication provenance labels before running further live tests.
+
+### Isolated verification
+
+Alert tests run only in the separate `hia-phase75-isolated` Compose project, which has its own temporary PostgreSQL and RabbitMQ, synthetic credentials and no connection to the operational project. Its database and queue are held in memory and are lost when those containers stop. No test alert was created in the operational database.
+
+- `verify-phase75.ts` uses synthetic events and in-process consumers to check threshold, continuation, replay, quiet-gap, statistics and correlation behavior.
+- `verify_worker.py` runs the actual worker container and a disposable Cowrie using the laboratory configuration. It wraps exact Cowrie JSON log lines from genuine rejected SSH logins in raw envelopes and publishes them to the isolated broker. This bypasses Fluent Bit and HTTPS ingestion, which were validated in earlier phases. It removes its own containers, broker user, queue and exchange, and leaves its uniquely named database rows.
+
+From the repository root, with a current `hia-backend:phase-4` image and a built `backend/dist`:
+
+```powershell
+docker compose -f infrastructure/phase75/compose.yaml up -d --wait postgres rabbitmq
+docker compose -f infrastructure/phase75/compose.yaml run --rm --no-deps migrate
+docker compose -f infrastructure/phase75/compose.yaml run --rm --no-deps verify
+python infrastructure/phase75/verify_worker.py
+docker compose -f infrastructure/phase75/compose.yaml down
+```
+
+The last command discards the isolated evidence. `verify-phase75-live.js` is a read-only check of the six live records and only applies to this laboratory database.
+
+### Results - 22 December 2026
+
+| Check | Result |
+| --- | --- |
+| 5 qualifying failures received before activation, normalized now | Marked processed, 0 alerts, no analysis state |
+| 4 genuine Cowrie failures | 0 alerts |
+| 5th failure within 60 seconds | 1 alert with 5 ordered evidence links |
+| 3 further failures | Still 1 alert |
+| Worker restart and redelivery of all 8 events | Still 1 alert |
+| Worker killed with 2 rows pending and 3 messages queued | All 5 analyzed after start |
+| Second burst after a 60-second quiet gap (the same 5 events) | Exactly 1 new alert, 2 in total |
+| Statistics and correlation, one shared source IP | 8 Cowrie and 1 OpenCanary event; 1 group with matching evidence |
+
+The first alert's scope, threshold, window, severity, source IP, observed range and evidence matched the source events. The OpenCanary event in the correlation check was synthetic.
+
+In the operational database, migrations 1 to 5 are applied. All 64 rows normalized before migration 5 remain unqueued, no event received before activation was queued, all 7 later rows are processed, and there are 0 alerts. No failed login has yet passed through the operational pipeline since activation, so live alert creation has not been observed.
+
+All 154 backend tests, typecheck, build and Compose validation for the main, dual and isolated configurations passed sequentially.
+
+### Invalid messages still block ingestion
+
+An invalid envelope or a conflicting publication UUID still pauses the raw-event consumer and blocks every later event. `RawEventConsumer.handle` calls `pause`, which leaves the message unacknowledged and cancels consumption (`backend/src/modules/messaging/consumer.ts`). The unit test `pauses without acknowledging invalid or conflicting events` in `backend/tests/consumer.test.ts` covers the pause. `verify_worker.py` confirmed for both cases that `/ready` returned 503, a later valid event was not stored, and a restart paused again on the same message. Automatic analysis keeps running, so `/analysis` can report `ready` while ingestion is blocked. Recovery needs an operator. This is an outstanding SRS requirement and was deliberately not changed in this stage.
+
+### Remaining limitations
+
+- A Cowrie event with a timestamp far in the future advances its stream's latest time. Later normal events for that source IP and instance are then treated as late and cannot alert until time catches up.
+- Sustained activity without a quiet gap stays one alert, and late events cannot trigger one, as described in Stage 7.4.
+- Analysis state has no retention policy, and there is no alert or statistics API yet.
+- Sustained load, complete capture and exactly-once processing remain unverified.

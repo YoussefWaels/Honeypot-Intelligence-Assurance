@@ -13,7 +13,11 @@ export const selectedEventsSql = `SELECT n.raw_event_id, n.category, n.original_
     AND ($7::text[] IS NULL OR n.protocol = ANY($7::text[]))
     AND ($8::boolean = false OR (NOT (r.source_id = ANY($9::text[])) AND NOT (
       (r.source_id, r.honeypot_type) IN (('cowrie-lab', 'cowrie'), ('opencanary-lab', 'opencanary'))
-      AND n.occurred_at IS NOT NULL AND n.occurred_at >= $10::timestamptz AND n.occurred_at <= $11::timestamptz)))`;
+      AND n.occurred_at IS NOT NULL AND n.occurred_at >= $10::timestamptz AND n.occurred_at <= $11::timestamptz)
+      AND n.raw_event_id NOT IN (
+        '260c7527-8bb9-4d5f-8897-135de994637a'::uuid, '5d08d0ba-d966-4af7-98af-d123f3c50998'::uuid,
+        'b35be4d5-97e7-4137-9e5a-f2746e33d8b5'::uuid, 'e8e3996c-1e0e-49af-b436-6aae47391860'::uuid,
+        '774aa276-1043-4c72-b110-c7ded9532a56'::uuid, '52e6e493-626e-468a-9d1f-52a3c9bc4074'::uuid)))`;
 
 export function selectionParameters(f: AnalysisFilter): unknown[] {
   return [f.from ?? null, f.to ?? null, f.sourceIps ?? null, f.instanceIds ?? null, f.honeypotTypes ?? null,

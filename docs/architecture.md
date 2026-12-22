@@ -5,7 +5,7 @@
 Honeypot Intelligence & Assurance Workbench uses one backend TypeScript codebase organized into modules by business responsibility. The API and background worker will run as separate Node.js processes, with shared module logic, configuration and infrastructure integrations in the same backend package.
 
 - The API process uses Express to handle HTTP requests. Phase 1 provides the server entry point, application factory and health endpoint.
-- The background worker process will handle asynchronous downstream event processing and attack intelligence in a future phase.
+- The background worker process consumes raw events, normalizes them and runs automatic attack-intelligence analysis.
 - Business modules for honeypot integration, attack intelligence and security assurance will expose internal interfaces for use by the API and worker. Module ownership should guide how future code and data access are organized.
 
 The application factory (`backend/src/app.ts`) constructs Express independently of server startup. The API entry point (`backend/src/server.ts`) validates its environment with Zod, initializes Pino logging and opens the HTTP listener. Future worker startup can reuse the shared configuration and logging infrastructure as its requirements develop.
@@ -95,3 +95,7 @@ A source-independent common event model, adapter outcome contract and additive n
 ## Normalization processing (Phase 6, Stage 6.4)
 
 The worker commits raw evidence with a normalized event or durable fixed failure outcome before acknowledging a delivery. A bounded operator-invoked backfill uses the same transaction for historical raw records. Invalid envelopes and publication conflicts still pause unacknowledged. See the [processing and backfill guide](event-normalization.md#processing-and-backfill-stage-64).
+
+## Attack intelligence (Phase 7)
+
+The worker runs automatic failed-authentication analysis in a loop separate from ingestion, using durable pending markers and per-stream state in PostgreSQL. Statistics, cross-honeypot correlation and explicit rule evaluation are internal modules with no API endpoint. See the [intelligence design and validation](intelligence.md).

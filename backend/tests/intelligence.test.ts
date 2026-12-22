@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { analysisFilterSchema } from '../src/modules/intelligence/filters.js';
 import { IntelligenceRepository } from '../src/modules/intelligence/repository.js';
 import type pg from 'pg';
+import { z } from 'zod';
+import { selectedEventsSql } from '../src/modules/intelligence/selection.js';
 
 describe('analysis filters', () => {
   it('requires explicit scope and rejects invalid inputs', () => {
@@ -10,6 +12,11 @@ describe('analysis filters', () => {
       { scope: 'all', from: '2026-01-01' }, { scope: 'all', unexpected: true }]) {
       expect(analysisFilterSchema.safeParse(input).success).toBe(false);
     }
+  });
+  it('uses valid UUIDs for the documented controlled-event exclusions', () => {
+    const ids = [...selectedEventsSql.matchAll(/'([^']+)'::uuid/g)].map(match => match[1]);
+    expect(ids).toHaveLength(6);
+    for (const id of ids) expect(z.uuid().safeParse(id).success).toBe(true);
   });
   it('accepts combined filters and binds input rather than interpolating it', async () => {
     const query = vi.fn().mockResolvedValue({ rows: [{ total: '0', uniqueSourceIps: '0', breakdown: [] }] });
