@@ -79,3 +79,7 @@ The backend acknowledges accepted records only after positive confirms and manda
 ## PostgreSQL infrastructure (Phase 5, Stage 5.1)
 
 The optional PostgreSQL service uses its own persistent volume and internal isolated bridge, with no published host port. Its locally generated initialization credential is kept outside Git. No existing service joins the database bridge in this stage; a future authorized backend component must be attached explicitly and receive appropriately scoped credentials. Schemas, database clients and queue consumers are not implemented. See the [database operating guide](../infrastructure/README.md#stage-51--postgresql-infrastructure).
+
+## Raw-event storage (Phase 5, Stage 5.2)
+
+The backend has an isolated PostgreSQL connection pool and a raw-event repository. A separate administrative migration command creates a restricted application role and the versioned `hia.raw_events` schema. Original raw event strings are stored as JSONB strings and repeated publication UUIDs are checked for identical envelope data. No messaging consumer is implemented. See the [database operating guide](../infrastructure/README.md#stage-52--database-connection-and-raw-events).

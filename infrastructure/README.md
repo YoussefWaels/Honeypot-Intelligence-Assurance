@@ -768,3 +768,27 @@ The generator refuses to overwrite a nonempty secret directory. The generated pa
 The image uses its password file and initialization settings only when initializing an empty volume. Changing or regenerating the file does not rotate an existing database password; retain the existing credential and use an explicit PostgreSQL password change procedure if rotation is needed. Do not remove volumes or run `compose down -v` during ordinary operation. This stage adds no application schemas, migrations, backend client or consumer.
 
 Focused validation on 22 December 2026 passed combined Compose configuration, healthy startup, authenticated TCP access from a disposable client on `database_lab`, invalid-password rejection, isolated network membership, and absence of published ports. A synthetic table record survived a controlled PostgreSQL restart and the table was removed. The six existing services remained running. A point-in-time `docker stats` snapshot showed PostgreSQL at 13.24 MiB and 0.02% CPU, and all seven containers at approximately 385.4 MiB; these idle figures are not peak capacity guarantees.
+
+## Stage 5.2 ? database connection and raw events
+
+The ingestion backend joins the isolated `database_lab` network and uses `hia_app`, a login without administrative or schema privileges. It has only `CONNECT` on `hia`, `USAGE` on schema `hia`, and `SELECT` and `INSERT` on `hia.raw_events`. The database administrator is used only by the separate, operator-invoked migration container, never mounted in the application. The pool defaults to three connections (maximum configurable limit five), with a five-second connection timeout. The pool opens connections lazily and closes during shutdown. Health remains independent of database readiness.
+
+Generate the application password once; the generator refuses to overwrite it or the administrative password. Keep both ignored local files and existing volumes intact. From the repository root:
+
+```powershell
+python infrastructure/postgres/generate_app_secret.py
+docker compose -f infrastructure/compose.yaml --profile database-tools build database-migrate
+docker compose -f infrastructure/compose.yaml --profile database-tools run --rm --no-deps database-migrate
+```
+
+PostgreSQL must already be healthy. The migration is transactional, takes an advisory lock, records version 1, and is safe to repeat. It creates the application role only if absent and does not rotate existing credentials; if the file and existing role diverge, recover or explicitly rotate the credential administratively. Subsequent migrations should add a new numbered version; never edit an already applied migration.
+
+`hia.raw_events` stores the publication UUID as primary key, authenticated source ID, honeypot type, receipt time, envelope version, original `rawEvent` and insertion time. The raw event is a JSONB **string**, preserving the original event text, including field order and whitespace. Indexes cover source ID, receipt time and insertion time. A repeated UUID with the same envelope is idempotent; a different envelope with that UUID raises an error. Distinct UUIDs remain distinct even if event contents match. JSONB string storage preserves the contract's decoded string, not the original RabbitMQ envelope's byte encoding.
+
+The repository is available for future integration; no queue consumer is started. To run focused verification after building, with the existing application secrets in place:
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile ingestion run --rm --no-deps --entrypoint node backend-ingestion dist/modules/database/verify.js
+```
+
+Verification uses the application role and rolls back synthetic rows. Configuration uses `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD_FILE`, optional `DATABASE_PORT` (5432) and `DATABASE_POOL_MAX` (3, maximum 5). Keep password files outside Git. Compose configuration can be checked with `docker compose -f infrastructure/compose.yaml --profile database --profile database-tools --profile ingestion config --quiet`.

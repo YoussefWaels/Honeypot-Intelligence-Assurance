@@ -43,6 +43,32 @@ services:
       driver: local
       options: {max-size: "10m", max-file: "3"}
 
+  database-migrate:
+    profiles: [database-tools]
+    image: hia-backend:phase-4
+    build: {context: ../backend}
+    user: "70:70"
+    networks: [database_lab]
+    dns: [127.0.0.1]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
+    command: ["node", "dist/modules/database/migrate.js"]
+    volumes:
+      - type: bind
+        source: ./postgres/secrets/password
+        target: /run/postgres/password
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./postgres/secrets/app-password
+        target: /run/postgres/app-password
+        read_only: true
+        bind: {create_host_path: false}
+
   rabbitmq:
     profiles: [messaging]
     image: rabbitmq:4.4.2@sha256:adbc4978c0a963c7318bae4ba862473c9ed50d0383c647d27ee22de5af5e13e8
@@ -245,7 +271,7 @@ services:
     build:
       context: ../backend
     user: "1000:1000"
-    group_add: ["999"]
+    group_add: ["999", "70"]
     environment:
       NODE_ENV: production
       HOST: 0.0.0.0
@@ -254,11 +280,15 @@ services:
       INGESTION_SOURCES_FILE: /run/ingestion/sources.json
       TLS_CERT_FILE: /run/ingestion/server.pem
       TLS_KEY_FILE: /run/ingestion/server-key.pem
+      DATABASE_HOST: postgres
+      DATABASE_NAME: hia
+      DATABASE_USER: hia_app
+      DATABASE_PASSWORD_FILE: /run/postgres/app-password
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_USER: hia-app
       RABBITMQ_VHOST: hia
       RABBITMQ_PASSWORD_FILE: /run/rabbitmq/password
-    networks: [ingestion_lab, messaging_lab]
+    networks: [ingestion_lab, messaging_lab, database_lab]
     dns: [127.0.0.1]
     restart: "no"
     read_only: true
@@ -272,6 +302,11 @@ services:
     stop_grace_period: 20s
     tmpfs: ["/tmp:size=8m,mode=1777,noexec,nosuid,nodev"]
     volumes:
+      - type: bind
+        source: ./postgres/secrets/app-password
+        target: /run/postgres/app-password
+        read_only: true
+        bind: {create_host_path: false}
       - type: bind
         source: ./rabbitmq/secrets/hia-app.password
         target: /run/rabbitmq/password

@@ -1,3 +1,4 @@
+import { createDatabasePool } from './modules/database/pool.js';
 import { createApp } from './app.js';
 import { validateEnvironment } from './config/env.js';
 import { createLogger } from './logger.js';
@@ -28,6 +29,10 @@ function startServer(): void {
       ? ingestionSourcesSchema.parse(JSON.parse(readFileSync(INGESTION_SOURCES_FILE, 'utf8')))
       : INGESTION_SOURCES ?? [];
     if (INGESTION_SINK === 'rabbitmq' && !sources.length) throw new Error('Empty registry');
+    const { DATABASE_HOST, DATABASE_PORT, DATABASE_NAME, DATABASE_USER, DATABASE_PASSWORD_FILE, DATABASE_POOL_MAX } = result.data;
+    const database = DATABASE_HOST && DATABASE_NAME && DATABASE_USER && DATABASE_PASSWORD_FILE
+      ? createDatabasePool({ host: DATABASE_HOST, port: DATABASE_PORT ?? 5432, database: DATABASE_NAME, user: DATABASE_USER, passwordFile: DATABASE_PASSWORD_FILE, max: DATABASE_POOL_MAX ?? 3 })
+      : undefined;
     let publisher: RabbitPublisher | undefined;
     if (RABBITMQ_HOST && RABBITMQ_USER && RABBITMQ_VHOST && RABBITMQ_PASSWORD_FILE) {
       const password = readFileSync(RABBITMQ_PASSWORD_FILE, 'utf8').trim();
@@ -45,19 +50,26 @@ function startServer(): void {
     publisher?.start();
 
     let stopping = false;
+    let resourcesClosing = false;
+    const closeResources = (): void => {
+      if (resourcesClosing) return;
+      resourcesClosing = true;
+      void publisher?.close();
+      void database?.end();
+    };
     const shutdown = (): void => {
       if (stopping) return;
       stopping = true;
-      const timer = setTimeout(() => { server.closeAllConnections(); void publisher?.close(); }, 15000);
+      const timer = setTimeout(() => { server.closeAllConnections(); closeResources(); }, 15000);
       timer.unref();
-      server.close(() => { clearTimeout(timer); void publisher?.close(); });
+      server.close(() => { clearTimeout(timer); closeResources(); });
     };
     process.once('SIGTERM', shutdown);
     process.once('SIGINT', shutdown);
 
     server.on('error', (error: NodeJS.ErrnoException) => {
       logger.error({ code: error.code }, 'HTTP server error');
-      void publisher?.close();
+      closeResources();
       process.exitCode = 1;
     });
   } catch {
