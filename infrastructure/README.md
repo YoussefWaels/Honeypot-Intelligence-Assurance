@@ -697,3 +697,22 @@ Each message body is UTF-8 JSON with `version: 1`, a newly generated UUID `event
 This is at-least-once-oriented publication, not exactly-once processing: a lost confirmation can leave a message in the queue even though the caller sees a failure. Replaying a request creates new UUIDs, so the UUID identifies an individual publication attempt, not a stable idempotency key across retries. Future processing needs a separately designed provenance-based deduplication strategy and must not treat payload similarity alone as identity.
 
 The publisher has focused automated tests for confirms, returns, negative acknowledgments, timeouts, backpressure, bounds and reconnection. A real-broker test declared the empty application topology using the application identity and used the restricted verification identity to publish and retrieve a persistent synthetic envelope from a temporary queue. It did not consume application events.
+
+## Stage 4.3 — durable ingestion sink
+
+The runtime now uses RabbitMQ for ingestion and has no in-memory fallback or laboratory fingerprint endpoint. The old Stage 2.5 and 3.4 operating descriptions above document historical verification; use the Phase 4 commands below for the current deployment. The source registry, HTTPS credentials, certificates, honeypot log volumes and Fluent Bit offsets remain independent of RabbitMQ.
+
+The base Compose service now requires the generated RabbitMQ application password and joins `messaging_lab` in addition to `ingestion_lab`. Only the backend and RabbitMQ join that bridge. For a fresh installation generate the RabbitMQ secrets once with `generate_secrets.py`; the generator now includes a dedicated `hia-inspect` identity with read permission only on `hia.raw.events`. An installation created using the earlier Stage 4.1 generator can add this identity once using `generate_inspector.py`, followed by recreating only RabbitMQ to mount the updated definitions file. Neither command replaces existing credentials. The inspector can read application events, so protect its password and grant it only to authorized laboratory verification clients.
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile messaging up -d --wait rabbitmq
+docker compose -f infrastructure/compose.yaml -f infrastructure/compose.dual.yaml --profile ingestion --profile dual-ingestion --profile messaging build backend-ingestion
+docker compose -f infrastructure/compose.yaml -f infrastructure/compose.dual.yaml --profile ingestion --profile dual-ingestion --profile messaging up -d --no-deps backend-ingestion fluent-bit-ingestion fluent-bit-opencanary-ingestion
+python infrastructure/rabbitmq/verify_sink.py
+```
+
+Starting the honeypots and preparing existing TLS and collector credentials are described in the earlier laboratory instructions. When upgrading a running laboratory, stop both ingestion collectors before recreating the backend, then restart them with their existing state. Backend recreation discards the old in-memory sink; its already-accepted records are not retroactively copied into RabbitMQ. Do not reset the retained offsets or delete volumes.
+
+The verifier sends a uniquely marked synthetic event through authenticated HTTPS, checks rejection of bad credentials and malformed input, and compares its raw-event fingerprint and trusted attribution against the durable queue. It leaves the synthetic event in the application queue. Its bounded inspector takes at most 64 unacknowledged messages and closes the channel to requeue them; run only with no application consumer, and treat reaching the bound as a failed inspection. Requeueing can affect delivery order and redelivery flags. The former `verify_pipeline.py` laboratory-report verifier is retired.
+
+The endpoint returns HTTP 200 only after each valid record has a positive, routable publisher confirmation. Invalid records remain listed in `rejected`; when one or more valid records cannot be confirmed, HTTP 503 includes per-index `failed` entries and the number confirmed before or after those failures. Fluent Bit retries the entire batch on 503, so already confirmed entries can be duplicated. A timeout or lost connection can also make the outcome ambiguous. Do not infer that a failed request published nothing.

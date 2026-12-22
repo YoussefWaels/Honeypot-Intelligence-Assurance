@@ -35,11 +35,12 @@ describe('environment validation', () => {
     expect(validateEnvironment(environment).success).toBe(false);
   });
 
-  it('enables a laboratory sink only with an explicit source registry and loopback listener', () => {
+  it('enables RabbitMQ with a source registry and a loopback listener', () => {
     expect(validateEnvironment({
-      INGESTION_SINK: 'laboratory', INGESTION_SOURCES: sourceRegistry, HOST: '127.0.0.1',
+      INGESTION_SINK: 'rabbitmq', INGESTION_SOURCES: sourceRegistry, HOST: '127.0.0.1',
+      RABBITMQ_HOST: 'rabbitmq', RABBITMQ_USER: 'hia-app', RABBITMQ_VHOST: 'hia', RABBITMQ_PASSWORD_FILE: '/run/password',
     })).toMatchObject({
-      success: true, data: { INGESTION_SINK: 'laboratory', INGESTION_SOURCES: [source] },
+      success: true, data: { INGESTION_SINK: 'rabbitmq', INGESTION_SOURCES: [source] },
     });
   });
 
@@ -54,10 +55,11 @@ describe('environment validation', () => {
       RABBITMQ_VHOST: 'hia', RABBITMQ_PASSWORD_FILE: '/run/password', RABBITMQ_PORT: '5672' }).success).toBe(true);
   });
 
-  it('allows the explicit TLS laboratory deployment with a file-based source registry', () => {
-    expect(validateEnvironment({ NODE_ENV: 'test', HOST: '0.0.0.0', INGESTION_SINK: 'laboratory',
+  it('allows TLS RabbitMQ ingestion with a file-based source registry', () => {
+    expect(validateEnvironment({ NODE_ENV: 'production', HOST: '0.0.0.0', INGESTION_SINK: 'rabbitmq',
       INGESTION_SOURCES_FILE: '/run/sources.json', TLS_CERT_FILE: '/run/server.pem',
-      TLS_KEY_FILE: '/run/server-key.pem', INGESTION_LAB_REPORT: 'enabled',
+      TLS_KEY_FILE: '/run/server-key.pem', RABBITMQ_HOST: 'rabbitmq', RABBITMQ_USER: 'hia-app',
+      RABBITMQ_VHOST: 'hia', RABBITMQ_PASSWORD_FILE: '/run/password',
     }).success).toBe(true);
   });
 

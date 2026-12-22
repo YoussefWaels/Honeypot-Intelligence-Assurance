@@ -283,6 +283,22 @@ describe('ingestion API', () => {
     expect(health.body).toEqual({ status: 'ok' });
   });
 
+  it('does not return success until every accepted event has completed publication', async () => {
+    const releases: Array<() => void> = [];
+    const confirmingSink: IngestionSink = { accept: () => new Promise<void>((resolve) => { releases.push(resolve); }) };
+    const target = await listen(confirmingSink);
+    let completed = false;
+    const pending = authenticatedPost(target).send([{ raw_event: event }, { raw_event: '{"second":true}' }])
+      .then((response) => { completed = true; return response; });
+    await vi.waitFor(() => expect(releases).toHaveLength(1));
+    expect(completed).toBe(false);
+    releases[0]!();
+    await vi.waitFor(() => expect(releases).toHaveLength(2));
+    expect(completed).toBe(false);
+    releases[1]!();
+    expect((await pending).status).toBe(200);
+  });
+
   it('reports sink failures, continues independent records, and hides error details', async () => {
     const retained: IngestedEvent[] = [];
     const failure = 'synthetic-secret-error-payload';

@@ -15,7 +15,7 @@ const environmentSchema = z.object({
   HOST: z.string().trim().min(1).default('127.0.0.1'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
-  INGESTION_SINK: z.enum(['disabled', 'laboratory']).optional(),
+  INGESTION_SINK: z.enum(['disabled', 'rabbitmq']).optional(),
   INGESTION_SOURCES: sourceRegistryEnvironment.optional(),
   INGESTION_SOURCES_FILE: z.string().min(1).optional(),
   TLS_CERT_FILE: z.string().min(1).optional(),
@@ -39,18 +39,18 @@ const environmentSchema = z.object({
   if (environment.INGESTION_SOURCES && environment.INGESTION_SOURCES_FILE) {
     context.addIssue({ code: 'custom', path: ['INGESTION_SOURCES_FILE'], message: 'Configure only one source registry' });
   }
-  if (environment.INGESTION_LAB_REPORT && (!tls || environment.INGESTION_SINK !== 'laboratory')) {
-    context.addIssue({ code: 'custom', path: ['INGESTION_LAB_REPORT'], message: 'Laboratory report requires TLS and the laboratory sink' });
+  if (environment.INGESTION_LAB_REPORT) {
+    context.addIssue({ code: 'custom', path: ['INGESTION_LAB_REPORT'], message: 'Laboratory report is not available at runtime' });
   }
-  if (environment.INGESTION_SINK === 'laboratory') {
-    if (environment.NODE_ENV === 'production') {
-      context.addIssue({ code: 'custom', path: ['INGESTION_SINK'], message: 'Laboratory sink is disabled in production' });
+  if (environment.INGESTION_SINK === 'rabbitmq') {
+    if (!rabbitSettings.every(Boolean)) {
+      context.addIssue({ code: 'custom', path: ['INGESTION_SINK'], message: 'RabbitMQ ingestion requires messaging configuration' });
     }
     if (!tls && environment.HOST !== '127.0.0.1' && environment.HOST !== '::1') {
-      context.addIssue({ code: 'custom', path: ['HOST'], message: 'Laboratory HTTP ingestion requires a loopback listener' });
+      context.addIssue({ code: 'custom', path: ['HOST'], message: 'Remote ingestion requires TLS' });
     }
     if (!environment.INGESTION_SOURCES?.length && !environment.INGESTION_SOURCES_FILE) {
-      context.addIssue({ code: 'custom', path: ['INGESTION_SOURCES'], message: 'Laboratory ingestion requires a source registry' });
+      context.addIssue({ code: 'custom', path: ['INGESTION_SOURCES'], message: 'Ingestion requires a source registry' });
     }
   }
 });

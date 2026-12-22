@@ -199,21 +199,24 @@ services:
 
   backend-ingestion:
     profiles: [ingestion]
-    image: hia-backend:stage-2.5
+    image: hia-backend:phase-4
     build:
       context: ../backend
     user: "1000:1000"
     group_add: ["999"]
     environment:
-      NODE_ENV: test
+      NODE_ENV: production
       HOST: 0.0.0.0
       PORT: "8443"
-      INGESTION_SINK: laboratory
-      INGESTION_LAB_REPORT: enabled
+      INGESTION_SINK: rabbitmq
       INGESTION_SOURCES_FILE: /run/ingestion/sources.json
       TLS_CERT_FILE: /run/ingestion/server.pem
       TLS_KEY_FILE: /run/ingestion/server-key.pem
-    networks: [ingestion_lab]
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: hia-app
+      RABBITMQ_VHOST: hia
+      RABBITMQ_PASSWORD_FILE: /run/rabbitmq/password
+    networks: [ingestion_lab, messaging_lab]
     dns: [127.0.0.1]
     restart: "no"
     read_only: true
@@ -224,8 +227,14 @@ services:
     memswap_limit: 256m
     cpus: 0.5
     pids_limit: 64
+    stop_grace_period: 20s
     tmpfs: ["/tmp:size=8m,mode=1777,noexec,nosuid,nodev"]
     volumes:
+      - type: bind
+        source: ./rabbitmq/secrets/hia-app.password
+        target: /run/rabbitmq/password
+        read_only: true
+        bind: {create_host_path: false}
       - type: bind
         source: ./ingestion/secrets/sources.json
         target: /run/ingestion/sources.json

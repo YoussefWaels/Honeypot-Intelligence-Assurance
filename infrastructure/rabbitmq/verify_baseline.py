@@ -7,6 +7,8 @@ import sys
 import time
 import uuid
 
+raise SystemExit('Historical pre-Phase-4 baseline only; the runtime laboratory sink has been removed.')
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'ingestion'))
 import verify_pipeline as pipeline

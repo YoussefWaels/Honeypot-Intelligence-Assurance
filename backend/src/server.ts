@@ -1,7 +1,6 @@
 import { createApp } from './app.js';
 import { validateEnvironment } from './config/env.js';
 import { createLogger } from './logger.js';
-import { LaboratoryIngestionSink } from './modules/ingestion/sink.js';
 import { RabbitPublisher } from './modules/messaging/publisher.js';
 import { ingestionSourcesSchema } from './modules/ingestion/sources.js';
 import { readFileSync } from 'node:fs';
@@ -21,15 +20,14 @@ function startServer(): void {
   }
 
   const { HOST, PORT, LOG_LEVEL, INGESTION_SINK, INGESTION_SOURCES, INGESTION_SOURCES_FILE,
-    TLS_CERT_FILE, TLS_KEY_FILE, INGESTION_LAB_REPORT, RABBITMQ_HOST, RABBITMQ_PORT,
+    TLS_CERT_FILE, TLS_KEY_FILE, RABBITMQ_HOST, RABBITMQ_PORT,
     RABBITMQ_USER, RABBITMQ_VHOST, RABBITMQ_PASSWORD_FILE } = result.data;
   const logger = createLogger(LOG_LEVEL);
-  const sink = INGESTION_SINK === 'laboratory' ? new LaboratoryIngestionSink() : undefined;
   try {
     const sources = INGESTION_SOURCES_FILE
       ? ingestionSourcesSchema.parse(JSON.parse(readFileSync(INGESTION_SOURCES_FILE, 'utf8')))
       : INGESTION_SOURCES ?? [];
-    if (sink && !sources.length) throw new Error('Empty registry');
+    if (INGESTION_SINK === 'rabbitmq' && !sources.length) throw new Error('Empty registry');
     let publisher: RabbitPublisher | undefined;
     if (RABBITMQ_HOST && RABBITMQ_USER && RABBITMQ_VHOST && RABBITMQ_PASSWORD_FILE) {
       const password = readFileSync(RABBITMQ_PASSWORD_FILE, 'utf8').trim();
@@ -37,7 +35,7 @@ function startServer(): void {
       publisher = new RabbitPublisher({ hostname: RABBITMQ_HOST, port: RABBITMQ_PORT ?? 5672,
         username: RABBITMQ_USER, vhost: RABBITMQ_VHOST, password });
     }
-    const app = createApp({ ingestion: { sources, sink }, laboratoryReport: INGESTION_LAB_REPORT ? sink : undefined });
+    const app = createApp({ ingestion: { sources, sink: INGESTION_SINK === 'rabbitmq' ? publisher : undefined } });
     const server = TLS_CERT_FILE && TLS_KEY_FILE
       ? createHttpsServer({ cert: readFileSync(TLS_CERT_FILE), key: readFileSync(TLS_KEY_FILE), minVersion: 'TLSv1.2' }, app)
       : createHttpServer(app);
@@ -59,6 +57,7 @@ function startServer(): void {
 
     server.on('error', (error: NodeJS.ErrnoException) => {
       logger.error({ code: error.code }, 'HTTP server error');
+      void publisher?.close();
       process.exitCode = 1;
     });
   } catch {

@@ -17,10 +17,11 @@ def user(name):
     digest = base64.b64encode(salt + hashlib.sha256(salt + password.encode()).digest()).decode()
     (directory / (name + '.password')).write_text(password, encoding='utf8')
     return {'name': name, 'password_hash': digest, 'hashing_algorithm': 'rabbit_password_hashing_sha256', 'tags': []}
-users = [user('hia-app'), user('hia-verify')]
+users = [user('hia-app'), user('hia-verify'), user('hia-inspect')]
 definitions = {'users': users, 'vhosts': [{'name': 'hia'}], 'permissions': [
     {'user':'hia-app','vhost':'hia','configure':'^hia\\.raw(\\..*)?$', 'write':'^hia\\.raw(\\..*)?$', 'read':'^hia\\.raw\\.exchange$'},
-    {'user':'hia-verify','vhost':'hia','configure':'^hia\\.verify\\.', 'write':'^hia\\.verify\\.', 'read':'^hia\\.verify\\.'}]}
+    {'user':'hia-verify','vhost':'hia','configure':'^hia\\.verify\\.', 'write':'^hia\\.verify\\.', 'read':'^hia\\.verify\\.'},
+    {'user':'hia-inspect','vhost':'hia','configure':'^$', 'write':'^$', 'read':'^hia\\.raw\\.events$'}]}
 (directory / 'definitions.json').write_text(json.dumps(definitions), encoding='utf8')
 '''
 if __name__ == '__main__':
