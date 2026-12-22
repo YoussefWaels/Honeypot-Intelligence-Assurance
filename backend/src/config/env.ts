@@ -21,8 +21,18 @@ const environmentSchema = z.object({
   TLS_CERT_FILE: z.string().min(1).optional(),
   TLS_KEY_FILE: z.string().min(1).optional(),
   INGESTION_LAB_REPORT: z.enum(['enabled']).optional(),
+  RABBITMQ_HOST: z.string().trim().min(1).optional(),
+  RABBITMQ_PORT: z.coerce.number().int().min(1).max(65535).optional(),
+  RABBITMQ_USER: z.string().min(1).optional(),
+  RABBITMQ_VHOST: z.string().min(1).optional(),
+  RABBITMQ_PASSWORD_FILE: z.string().min(1).optional(),
 }).superRefine((environment, context) => {
   const tls = Boolean(environment.TLS_CERT_FILE && environment.TLS_KEY_FILE);
+  const rabbitSettings = [environment.RABBITMQ_HOST, environment.RABBITMQ_USER,
+    environment.RABBITMQ_VHOST, environment.RABBITMQ_PASSWORD_FILE];
+  if ((rabbitSettings.some(Boolean) || environment.RABBITMQ_PORT !== undefined) && !rabbitSettings.every(Boolean)) {
+    context.addIssue({ code: 'custom', path: ['RABBITMQ_HOST'], message: 'Complete RabbitMQ configuration is required' });
+  }
   if (Boolean(environment.TLS_CERT_FILE) !== Boolean(environment.TLS_KEY_FILE)) {
     context.addIssue({ code: 'custom', path: ['TLS_CERT_FILE'], message: 'TLS requires a certificate and key' });
   }

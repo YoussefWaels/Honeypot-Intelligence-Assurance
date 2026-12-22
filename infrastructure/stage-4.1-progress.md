@@ -11,5 +11,12 @@
 
 ## Pending
 
-- Stages 4.2–4.6: messaging publisher, durable ingestion, recovery and live verification, final regression and documentation.
+- Stages 4.3–4.6: durable ingestion, recovery and live verification, final regression and documentation.
 - Do not delete volumes or reset collectors; do not overwrite existing ingestion credentials or certificates. Do not merge.
+
+## Stage 4.2 — validated
+
+- Added RabbitPublisher with a durable exchange and bounded reject-publish queue, persistent mandatory publications, confirm/return checks, bounded pending work, timeout and reconnect. An optional file-based credential config integrates connection startup and graceful shutdown without replacing the existing sink.
+- Real-broker test declared the empty production topology with the application identity and published and recovered a synthetic envelope through a separate temporary verification topology, then removed only that topology.
+- Backend suite: 63 tests passed; typecheck and build passed. Real outage recovery and end-to-end publishing remain for later stages.
+- Pending: Stages 4.3–4.6, including sink replacement and all failure/recovery and live pipeline tests.

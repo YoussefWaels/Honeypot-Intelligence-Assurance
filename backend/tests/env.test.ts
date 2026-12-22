@@ -47,6 +47,13 @@ describe('environment validation', () => {
     expect(validateEnvironment({ INGESTION_SOURCES: sourceRegistry, INGESTION_SINK: 'disabled' }).success).toBe(true);
   });
 
+  it('requires a complete RabbitMQ configuration and accepts a file-based password', () => {
+    expect(validateEnvironment({ RABBITMQ_HOST: 'rabbitmq' }).success).toBe(false);
+    expect(validateEnvironment({ RABBITMQ_PORT: '5672' }).success).toBe(false);
+    expect(validateEnvironment({ RABBITMQ_HOST: 'rabbitmq', RABBITMQ_USER: 'hia-app',
+      RABBITMQ_VHOST: 'hia', RABBITMQ_PASSWORD_FILE: '/run/password', RABBITMQ_PORT: '5672' }).success).toBe(true);
+  });
+
   it('allows the explicit TLS laboratory deployment with a file-based source registry', () => {
     expect(validateEnvironment({ NODE_ENV: 'test', HOST: '0.0.0.0', INGESTION_SINK: 'laboratory',
       INGESTION_SOURCES_FILE: '/run/sources.json', TLS_CERT_FILE: '/run/server.pem',
