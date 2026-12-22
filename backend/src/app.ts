@@ -4,13 +4,18 @@ import { createHash } from 'node:crypto';
 import { createIngestionRouter, type IngestionOptions } from './modules/ingestion/router.js';
 import { type LaboratoryIngestionSink } from './modules/ingestion/sink.js';
 
-export function createApp(options: { ingestion?: IngestionOptions; laboratoryReport?: LaboratoryIngestionSink } = {}): Express {
+export function createApp(options: { ingestion?: IngestionOptions; laboratoryReport?: LaboratoryIngestionSink; databaseReady?: () => Promise<boolean> } = {}): Express {
   const app = express();
 
   app.disable('x-powered-by');
 
   app.get('/health', (_request, response) => {
     response.status(200).json({ status: 'ok' });
+  });
+
+  app.get('/ready', async (_request, response) => {
+    const ready = options.databaseReady ? await options.databaseReady().catch(() => false) : false;
+    response.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'unavailable', database: ready ? 'ready' : 'unavailable' });
   });
 
   app.use('/api/v1/ingestion', createIngestionRouter(options.ingestion ?? { sources: [] }));

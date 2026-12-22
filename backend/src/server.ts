@@ -40,7 +40,7 @@ function startServer(): void {
       publisher = new RabbitPublisher({ hostname: RABBITMQ_HOST, port: RABBITMQ_PORT ?? 5672,
         username: RABBITMQ_USER, vhost: RABBITMQ_VHOST, password });
     }
-    const app = createApp({ ingestion: { sources, sink: INGESTION_SINK === 'rabbitmq' ? publisher : undefined } });
+    const app = createApp({ databaseReady: async () => { if (!database) return false; await database.query('SELECT 1'); return true; }, ingestion: { sources, sink: INGESTION_SINK === 'rabbitmq' ? publisher : undefined } });
     const server = TLS_CERT_FILE && TLS_KEY_FILE
       ? createHttpsServer({ cert: readFileSync(TLS_CERT_FILE), key: readFileSync(TLS_KEY_FILE), minVersion: 'TLSv1.2' }, app)
       : createHttpServer(app);

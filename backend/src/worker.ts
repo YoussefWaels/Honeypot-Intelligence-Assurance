@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { createLogger } from './logger.js';
 import { createDatabasePool } from './modules/database/pool.js';
 import { RawEventRepository } from './modules/database/repository.js';
+import { createWorkerHealth } from './modules/messaging/health.js';
 import { RawEventConsumer } from './modules/messaging/consumer.js';
 
 const logger = createLogger();
@@ -24,11 +25,14 @@ else {
       user: c.DATABASE_USER, passwordFile: c.DATABASE_PASSWORD_FILE, max: c.DATABASE_POOL_MAX });
     const consumer = new RawEventConsumer({ hostname: c.RABBITMQ_HOST, port: c.RABBITMQ_PORT,
       username: c.RABBITMQ_USER, password, vhost: c.RABBITMQ_VHOST }, new RawEventRepository(pool), logger);
+    const health = createWorkerHealth(() => consumer.getStatus(), async () => { await pool.query('SELECT 1'); return true; });
+    health.listen(3001, '127.0.0.1');
     consumer.start();
     let stopping = false;
     const shutdown = (): void => {
       if (stopping) return;
       stopping = true;
+      health.close();
       void consumer.close().then(() => pool.end()).catch(() => { logger.error('Worker shutdown failed'); process.exitCode = 1; });
     };
     process.once('SIGTERM', shutdown); process.once('SIGINT', shutdown);

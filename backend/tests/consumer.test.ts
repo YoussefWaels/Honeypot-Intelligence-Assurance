@@ -28,20 +28,29 @@ describe('raw event consumer', () => {
   });
   it('pauses without acknowledging invalid or conflicting events', async () => {
     const invalid = fixture(vi.fn()); await invalid.internal.handle(invalid.channel, message({ ...event, version: 2 }));
-    expect(invalid.channel.ack).not.toHaveBeenCalled(); expect(invalid.channel.cancel).toHaveBeenCalledTimes(1);
+    expect(invalid.consumer.getStatus()).toBe('paused'); expect(invalid.channel.ack).not.toHaveBeenCalled(); expect(invalid.channel.cancel).toHaveBeenCalledTimes(1);
     const conflict = fixture(async () => { throw new PublicationConflictError(); });
     await conflict.internal.handle(conflict.channel, message());
     expect(conflict.channel.ack).not.toHaveBeenCalled(); expect(conflict.channel.cancel).toHaveBeenCalledTimes(1);
+  });
+  it('does not report backoff after shutdown during a failed insert', async () => {
+    let fail!: (error: Error) => void;
+    const { channel, internal, consumer } = fixture(() => new Promise((_resolve, reject) => { fail = reject; }));
+    const work = internal.handle(channel, message());
+    await consumer.close();
+    fail(new Error('offline')); await work;
+    expect(consumer.getStatus()).toBe('stopped'); expect(channel.ack).not.toHaveBeenCalled();
   });
   it('backs off on temporary database failure before acknowledging recovery', async () => {
     vi.useFakeTimers();
     try {
       const insert = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue('inserted');
-      const { channel, internal } = fixture(insert); const work = internal.handle(channel, message());
+      const { channel, internal, consumer } = fixture(insert); const work = internal.handle(channel, message());
       await vi.advanceTimersByTimeAsync(CONSUMER_LIMITS.retryMinMs - 1);
       expect(channel.ack).not.toHaveBeenCalled(); expect(insert).toHaveBeenCalledTimes(1);
+      expect(consumer.getStatus()).toBe('backoff');
       await vi.advanceTimersByTimeAsync(1); await work;
-      expect(insert).toHaveBeenCalledTimes(2); expect(channel.ack).toHaveBeenCalledTimes(1);
+      expect(consumer.getStatus()).toBe('ready'); expect(insert).toHaveBeenCalledTimes(2); expect(channel.ack).toHaveBeenCalledTimes(1);
       expect(CONSUMER_LIMITS.prefetch).toBe(1); expect(CONSUMER_LIMITS.retryMaxMs).toBe(30000);
     } finally { vi.useRealTimers(); }
   });

@@ -25,6 +25,8 @@ export function parseEnvelope(message: ConsumeMessage): RawEnvelope | undefined 
 
 /** One unacknowledged delivery at a time. Poison messages remain on the broker. */
 export class RawEventConsumer {
+  private state: 'connecting' | 'ready' | 'backoff' | 'paused' | 'stopped' = 'stopped';
+  getStatus() { return this.state; }
   private connection?: ChannelModel;
   private channel?: Channel;
   private retry?: NodeJS.Timeout;
@@ -36,9 +38,10 @@ export class RawEventConsumer {
   private tag?: string;
   private active?: Promise<void>;
   constructor(private readonly options: MessagingOptions, private readonly store: EventStore, private readonly log: ConsumerLog) {}
-  start(): void { if (!this.stopped) return; this.stopped = false; void this.connect(); }
+  start(): void { if (!this.stopped) return; this.stopped = false; this.state = 'connecting'; void this.connect(); }
   private schedule(): void {
     if (this.stopped || this.halted || this.retry) return;
+    this.state = 'connecting';
     this.retry = setTimeout(() => { this.retry = undefined; void this.connect(); }, CONSUMER_LIMITS.reconnectMs);
     this.retry.unref();
   }
@@ -64,6 +67,7 @@ export class RawEventConsumer {
         this.active = this.handle(channel, message).finally(() => { this.active = undefined; });
       }, { noAck: false });
       this.tag = consumerTag;
+      if (!this.stopped && this.channel === channel && !this.halted && !this.backoff) this.state = 'ready';
       this.log.info('Raw-event consumer connected');
     } catch {
       this.log.warn('Raw-event consumer connection unavailable');
@@ -74,6 +78,7 @@ export class RawEventConsumer {
   }
   private async pause(channel: Channel, message: ConsumeMessage): Promise<void> {
     this.halted = true;
+    this.state = 'paused';
     this.log.error('Raw-event consumer paused with an unacknowledged invalid or conflicting message; operator intervention required');
     await channel.cancel(this.tag ?? message.fields.consumerTag).catch(() => {});
   }
@@ -84,10 +89,13 @@ export class RawEventConsumer {
     while (!this.stopped && this.channel === channel) {
       try {
         await this.store.insert(event);
+        if (!this.stopped && this.channel === channel) this.state = 'ready';
         if (!this.stopped && this.channel === channel) channel.ack(message);
         return;
       } catch (error) {
+        if (this.stopped || this.channel !== channel) return;
         if (error instanceof PublicationConflictError) { await this.pause(channel, message); return; }
+        this.state = 'backoff';
         this.log.warn('Raw-event persistence unavailable; retaining delivery and retrying');
         await new Promise<void>((resolve) => {
           this.wake = resolve;
@@ -99,6 +107,7 @@ export class RawEventConsumer {
   }
   async close(): Promise<void> {
     this.stopped = true;
+    this.state = 'stopped';
     if (this.retry) clearTimeout(this.retry);
     this.retry = undefined;
     if (this.backoff) clearTimeout(this.backoff);

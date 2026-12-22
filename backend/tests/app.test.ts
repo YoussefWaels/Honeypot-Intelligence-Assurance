@@ -32,3 +32,15 @@ describe('HTTP application', () => {
     expect(response.body).toEqual({ error: 'Not found' });
   });
 });
+
+
+describe('database readiness', () => {
+  it('reports readiness only when the database check succeeds', async () => {
+    expect((await request(createApp({ databaseReady: async () => true })).get('/ready')).status).toBe(200);
+    const failed = await request(createApp({ databaseReady: async () => { throw new Error('offline'); } })).get('/ready');
+    expect(failed.status).toBe(503);
+    expect(failed.body).toEqual({ status: 'unavailable', database: 'unavailable' });
+    expect((await request(createApp()).get('/ready')).status).toBe(503);
+    expect((await request(createApp()).get('/health')).status).toBe(200);
+  });
+});
