@@ -4,8 +4,8 @@ import { expect, test } from 'vitest';
 import type { AssessmentSummary, CheckStatus } from '@/api/types';
 import { assessmentStatus, checkStatus, honeypotHealth, StatusBadge } from '@/components/status';
 import { visibleText } from '@/components/captured';
-import { fillBuckets, formatTime, periodStart } from '@/lib/time';
-import { E1, details, event, events, honeypot, open, overview, signedIn, unassessed } from './server';
+import { fillBuckets, formatShort, periodStart } from '@/lib/time';
+import { alert, E1, details, event, events, honeypot, open, overview, signedIn, unassessed, week } from './server';
 
 const latest = honeypot().latestAssessment!;
 test('only a current, available honeypot that passed every check is healthy', () => {
@@ -24,44 +24,48 @@ test('only a current, available honeypot that passed every check is healthy', ()
 test('Not Assessed never looks like Passed', () => {
   const { container } = render(<>{(['Passed', 'Warning', 'Failed', 'Not Assessed'] as const).map((status) => <StatusBadge key={status} {...checkStatus(status)} />)}</>);
   const badges = [...container.children];
-  expect(badges.map((badge) => badge.textContent)).toEqual(['Passed', 'Warning', 'Failed', 'Not Assessed']);
+  expect(badges.map((badge) => badge.textContent)).toEqual(['Passed', 'Warning', 'Failed', 'Not assessed']);
   expect(new Set(badges.map((badge) => badge.querySelector('svg')!.innerHTML)).size).toBe(4);
   expect(badges[3]!.className).toContain('border-dashed');
-  expect(badges[3]!.className).not.toContain('success');
+  expect(badges[3]!.className).not.toContain('passed');
   expect(checkStatus('Something new' as never).tone).toBe('unknown');
   expect(assessmentStatus({ ...latest, state: 'running', overallResult: null })).toEqual({ tone: 'unknown', label: 'Running' });
 });
 
 test('the overview shows the API numbers and counts only healthy honeypots', async () => {
-  signedIn();
+  signedIn({ 'GET /alerts': { body: { items: [alert], nextCursor: null, includesTestActivity: false, total: 1 } } });
   open();
-  const card = async (name: string) => within((await screen.findByRole('heading', { name })).parentElement!);
-  expect((await card('Events')).getByText('42')).toBeInTheDocument();
-  expect((await card('Alerts')).getByText('1')).toBeInTheDocument();
-  expect((await card('Healthy honeypots')).getByText('1/2').className).not.toContain('success');
-  expect(screen.getByText('Healthy')).toBeInTheDocument();
-  expect(screen.getByText('Not assessed')).toBeInTheDocument();
-  expect(within(screen.getByRole('navigation', { name: 'Main' })).getAllByRole('link').map((link) => link.textContent)).toEqual(['Overview', 'Honeypots', 'Events', 'Alerts', 'Assurance']);
+  const numbers = await screen.findByRole('region', { name: 'In numbers' });
+  expect(within(numbers).getByRole('link', { name: '42 events, show them' })).toBeInTheDocument();
+  expect(within(numbers).getByRole('link', { name: '1 alerts, show them' })).toBeInTheDocument();
+  expect(within(numbers).getByText('30')).toBeInTheDocument();
+  expect(within(numbers).getByText('71% of all events')).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { level: 1, name: '1 alert this week' })).toBeInTheDocument();
+  // One was never assessed, so the page must not say that everything passed.
+  expect(screen.getByText(/OpenCanary laboratory has not been assessed\./)).toBeInTheDocument();
+  expect(screen.queryByText(/passed every check/)).toBeNull();
+  expect(within(screen.getByRole('navigation', { name: 'Main' })).getAllByRole('link').map((link) => link.textContent)).toEqual(['Overview', 'Events', 'Alerts1, 1 alert in the last 7 days', 'Honeypots', 'Assurance', 'Report']);
 });
 test('empty data gives explanations, not an empty chart', async () => {
-  signedIn({ 'GET /overview': { body: overview([], { totals: { events: 0, uniqueSourceIps: 0, honeypots: 0, alerts: 0 }, activity: { bucket: 'day', points: [] }, recentAlerts: [] }) } });
+  signedIn({ 'GET /overview': { body: overview([], { totals: { events: 0, uniqueSourceIps: 0, failedLogins: 0, honeypots: 0, alerts: 0 }, activity: { bucket: 'day', points: [] }, breakdown: { instances: [], categories: [], services: [], eventTypes: [], sources: [] }, recentAlerts: [] }) }, 'GET /honeypots': { body: { items: [] } }, 'GET /event-filters': { body: { instances: [], eventTypes: [], services: [] } }, 'GET /overview/week': { body: week({ hours: [], totals: { events: 0, uniqueSourceIps: 0, failedLogins: 0, alerts: 0 } }) } });
   open();
   expect(await screen.findByText('No events in this period')).toBeInTheDocument();
-  expect(screen.getByText('No alerts in this period')).toBeInTheDocument();
-  expect(screen.getByText('0/0').className).not.toContain('success');
+  expect(await screen.findByRole('heading', { level: 1, name: 'Nothing caught yet' })).toBeInTheDocument();
+  expect(screen.getByText('No honeypots registered')).toBeInTheDocument();
+  expect(screen.queryByText(/passed every check/)).toBeNull();
 });
 test('an error replaces old data and can be retried', async () => {
   const { routes } = signedIn();
   const good = routes['GET /overview']!;
   open();
-  await screen.findByText('Repeated failed logins');
+  await screen.findByText('6 failed logins from 192.0.2.10');
   routes['GET /overview'] = { status: 500, body: { error: 'internal_error' } };
   await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('The server could not complete the request.');
-  expect(screen.queryByText('Repeated failed logins')).toBeNull();
+  expect(screen.queryByText('6 failed logins from 192.0.2.10')).toBeNull();
   routes['GET /overview'] = good;
   await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  expect(await screen.findByText('Repeated failed logins')).toBeInTheDocument();
+  expect(await screen.findByText('6 failed logins from 192.0.2.10')).toBeInTheDocument();
 });
 test('a wrong filter says so, and an unknown honeypot or page is explained', async () => {
   signedIn({ 'GET /events': { status: 400, body: { error: 'invalid_request' } } });
@@ -81,8 +85,8 @@ test('hostile content stays plain text everywhere', async () => {
     [`GET /events/${E1}`]: { body: details({ message: HOSTILE, service: HOSTILE, eventType: HOSTILE, sessionId: HOSTILE, attributes: { [HOSTILE]: HOSTILE, direction: 'abc\u202Egpj.exe' } }) } });
   const { baseElement } = open('/events?event=nonsense');
   await userEvent.click(await screen.findByRole('button', { name: /^View details of the event/ }));
-  const dialog = await screen.findByRole('dialog', { name: 'Event details' });
-  expect((await within(dialog).findAllByText(HOSTILE)).length).toBe(4);
+  const dialog = await screen.findByRole('complementary', { name: 'Event details' });
+  expect((await within(dialog).findAllByText(HOSTILE)).length).toBe(5);
   expect(dialog.querySelector('pre')!.textContent).toContain('onerror=');
   expect(dialog.querySelector('pre')!.textContent).toContain('abc\\u{202e}gpj.exe');
   expect(baseElement.querySelector('img, script, iframe, [onerror], a[href*="evil"], a[href^="javascript"]')).toBeNull();
@@ -94,7 +98,7 @@ test('hidden and direction-changing characters are written out', () => {
 });
 
 test('events are paged forwards and back, and a new filter starts again', async () => {
-  const { calls } = signedIn({ 'GET /events': ({ url }) => ({ body: events([event({ message: url.searchParams.has('cursor') ? 'second page' : 'first page' })], { nextCursor: url.searchParams.has('cursor') ? null : 'next', total: 30 }) }) });
+  const { calls } = signedIn({ 'GET /events': ({ url }) => ({ body: events([event({ service: url.searchParams.has('cursor') ? 'second page' : 'first page' })], { nextCursor: url.searchParams.has('cursor') ? null : 'next', total: 30 }) }) });
   open('/events');
   await screen.findByText('first page');
   await userEvent.click(screen.getByRole('button', { name: 'Next' }));
@@ -112,24 +116,23 @@ test('events are paged forwards and back, and a new filter starts again', async 
 });
 test('honeypot details list every check with its status', async () => {
   const check = (checkId: string, status: CheckStatus) => ({ checkId, category: 'health', status, title: `Check ${checkId}`, explanation: 'Is it running?', startedAt: latest.startedAt, endedAt: latest.startedAt, findings: ['A finding'], evidence: { restartCount: 0, findings: ['A finding'] }, recommendation: 'Look at it.' });
-  signedIn({ 'GET /honeypots/cowrie-lab': { body: honeypot() }, 'GET /honeypots/cowrie-lab/assessments/latest': { body: { report: { ...latest, overallResult: 'Not Assessed', counts: { Passed: 1, Failed: 0, Warning: 0, 'Not Assessed': 1 }, instanceId: 'cowrie-lab', notAssessed: ['two'], notes: [], checks: [check('one', 'Passed'), check('two', 'Not Assessed')] } } } });
+  signedIn({ 'GET /honeypots/cowrie-lab': { body: honeypot() }, 'GET /honeypots/cowrie-lab/assessments/latest': { body: { report: { ...latest, overallResult: 'Not Assessed', counts: { Passed: 1, Failed: 0, Warning: 0, 'Not Assessed': 1 }, instanceId: 'cowrie-lab', instance: { instanceId: 'cowrie-lab', name: 'Cowrie laboratory', honeypotType: 'cowrie' }, notAssessed: ['two'], notes: [], checks: [check('one', 'Passed'), check('two', 'Not Assessed')] } } } });
   open('/honeypots/cowrie-lab');
-  expect(await screen.findByRole('heading', { name: 'Cowrie laboratory' })).toBeInTheDocument();
-  expect(await screen.findByText('1 passed, 1 not assessed')).toBeInTheDocument();
-  expect(screen.getByText('Not assessed: Check two')).toBeInTheDocument();
-  expect(within(screen.getByText('Check two').closest('li')!).getByText('Not Assessed')).toHaveAttribute('data-tone', 'unknown');
+  expect(await screen.findByRole('heading', { level: 1, name: 'Cowrie laboratory' })).toBeInTheDocument();
+  expect(await screen.findByText('Not assessed: Check two')).toBeInTheDocument();
+  expect(within(screen.getByText('Check two').closest('li')!).getByText('Not assessed')).toHaveAttribute('data-tone', 'unknown');
   expect(within(screen.getByText('Check one').closest('li')!).getAllByText('A finding')).toHaveLength(1);
 });
 
 test('times are local or UTC, and the switch changes them', async () => {
   signedIn();
   open();
-  await screen.findByText('Repeated failed logins');
-  const time = () => screen.getByText('Repeated failed logins').closest('li')!.querySelector('time')!;
-  expect(time()).toHaveTextContent(formatTime('2026-01-14T08:15:04.000Z', 'local'));
+  await screen.findByText('6 failed logins from 192.0.2.10');
+  const time = () => screen.getByText('6 failed logins from 192.0.2.10').closest('li')!.querySelector('time')!;
+  expect(time()).toHaveTextContent('08:15');
   expect(time().title).toBe('14 Jan 2026, 08:15:04 UTC');
   await userEvent.click(screen.getByRole('button', { name: 'UTC' }));
-  expect(time()).toHaveTextContent('14 Jan 2026, 08:15:04 UTC');
+  expect(time()).toHaveTextContent(formatShort('2026-01-14T08:15:04.000Z', 'utc'));
 });
 test('a period without a record is not zero, and periods start on whole units', () => {
   const now = Date.parse('2026-01-14T10:20:00Z');

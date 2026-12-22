@@ -1,34 +1,99 @@
 @import "tailwindcss";
+@import "@fontsource-variable/bricolage-grotesque/opsz.css";
+@import "@fontsource-variable/instrument-sans/index.css";
+@import "@fontsource-variable/jetbrains-mono/index.css";
 
 @theme {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: ui-monospace, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
-  --color-background: #111827;
-  --color-card: #1f2937;
-  --color-border: #374151;
-  --color-foreground: #f9fafb;
-  --color-muted-foreground: #9ca3af;
-  --color-subtle: #d1d5db;
-  --color-accent: #1e3a5f;
-  --color-accent-foreground: #93c5fd;
-  --color-primary: #2563eb;
-  --color-ring: #93c5fd;
-  /* A control's edge needs more contrast than a card's. */
-  --color-input: #6b7280;
-  --color-info: #60a5fa;
-  --color-warning: #fbbf24;
-  --color-success: #34d399;
-  --color-danger: #f87171;
-  --radius-card: 10px;
+  --font-sans: "Instrument Sans Variable", system-ui, sans-serif;
+  --font-display: "Bricolage Grotesque Variable", system-ui, sans-serif;
+  /* Captured data only. */
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  --text-xs: 0.8125rem;
+  --text-base: 0.9375rem;
+  --text-base--line-height: 1.5;
+  --breakpoint-nav: 50rem;
+  --breakpoint-wide: 68.75rem;
+  --radius-card: 12px;
+  --radius-control: 8px;
+
+  --color-page: #0d1c21;
+  --color-sidebar: #0a161a;
+  --color-panel: #14282f;
+  --color-panel-sunken: #102227;
+  --color-panel-hover: #1b343c;
+  --color-selected: #21404a;
+  --color-line: #284650;
+  --color-line-strong: #4d6d77;
+  --color-text: #edf4f2;
+  --color-text-muted: #a9bfc1;
+  --color-ink: #12242a;
+  /* Honey means captured activity. It is never a status or a button. */
+  --color-honey: #e8ad35;
+  --color-honey-bar: #d99a22;
+  --color-cowrie: #3f97e0;
+  --color-opencanary: #d9629b;
+  /* Only for status, always with an icon and a word. */
+  --color-passed: #5fd3a0;
+  --color-warning: #ff9f4f;
+  --color-failed: #ff7468;
+  --color-unknown: #a9bfc1;
+  --color-unknown-line: #7f9aa0;
+
+  /* The names that shadcn/ui components use. */
+  --color-background: var(--color-page);
+  --color-card: var(--color-panel);
+  --color-border: var(--color-line);
+  --color-input: var(--color-line-strong);
+  --color-foreground: var(--color-text);
+  --color-muted-foreground: var(--color-text-muted);
+  --color-subtle: #c3d3d3;
+  --color-primary: var(--color-text);
+  --color-primary-foreground: var(--color-ink);
+  --color-ring: #ffffff;
 }
 
 @layer base {
-  * { border-color: var(--color-border); }
+  * { border-color: var(--color-line); }
   html { color-scheme: dark; }
-  body { background: var(--color-background); color: var(--color-foreground); font-family: var(--font-sans); min-height: 100dvh; }
+  body { background: var(--color-page); color: var(--color-text); font-family: var(--font-sans); font-size: var(--text-base); line-height: 1.5; min-height: 100dvh; }
   :focus-visible { outline: 2px solid var(--color-ring); outline-offset: 2px; }
   button:not(:disabled), select, label:has(input[type="checkbox"]) { cursor: pointer; }
 }
+@utility link {
+  border-radius: 4px;
+  text-decoration: underline;
+  text-decoration-color: #6f8f98;
+  text-underline-offset: 3px;
+  &:hover { text-decoration-color: #ffffff; }
+}
+/** One line of a list that fills its panel. With a `row-link` inside, all of it can be clicked. */
+@utility row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 13px 20px;
+  border-top: 1px solid var(--color-line);
+  &:hover { background: var(--color-panel-hover); }
+}
+@utility row-link {
+  border-radius: 4px;
+  &::after { content: ""; position: absolute; inset: 0; }
+}
+/** Periods without any delivery. */
+@utility no-record { background: repeating-linear-gradient(135deg, #335560 0 2px, transparent 2px 7px); }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}
+/** The report: only its page, without the application around it. */
+@media print {
+  @page { size: A4; margin: 14mm; }
+  html { color-scheme: light; }
+  body { background: #ffffff; }
+  .no-print { display: none !important; }
+  tr, .keep-together { break-inside: avoid; }
+  thead { display: table-header-group; }
+  h2, h3 { break-after: avoid; }
 }

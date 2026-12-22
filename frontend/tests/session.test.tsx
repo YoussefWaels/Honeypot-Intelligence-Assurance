@@ -13,7 +13,7 @@ const enter = async (password = 'synthetic-password'): Promise<void> => {
 test('a signed-out user sees only the sign-in page, whatever the address', async () => {
   const { calls } = serve({ 'GET /auth/session': EXPIRED });
   open('/events');
-  expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'Sign in to your honeypots' })).toBeInTheDocument();
   expect(screen.queryByRole('navigation')).toBeNull();
   expect(screen.queryByText(/session has ended/)).toBeNull();
   expect(calls.map(({ key }) => key)).toEqual(['GET /auth/session']);
@@ -22,11 +22,11 @@ test('signs in, then out with the CSRF token', async () => {
   const { calls } = serve({ 'GET /auth/session': EXPIRED, 'POST /auth/sign-in': () => ({ body: session() }), 'GET /overview': { body: overview([honeypot()]) }, 'POST /auth/sign-out': { status: 204 } });
   open();
   await enter();
-  expect(await screen.findByRole('heading', { name: 'Security overview' })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { level: 1, name: 'Overview' })).toBeInTheDocument();
   expect(screen.getByText('test-user')).toBeInTheDocument();
   expect(JSON.parse(calls.find(({ key }) => key === 'POST /auth/sign-in')!.body)).toEqual({ username: 'test-user', password: 'synthetic-password' });
   await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
-  expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'Sign in to your honeypots' })).toBeInTheDocument();
   expect(screen.queryByText(/session has ended/)).toBeNull();
   expect(calls.find(({ key }) => key === 'POST /auth/sign-out')!.headers.get('X-CSRF-Token')).toBe('csrf-one');
 });
@@ -55,41 +55,41 @@ test('empty fields are not sent', async () => {
 test('an expired session removes the data and returns to the sign-in page', async () => {
   const { routes } = signedIn();
   open();
-  expect(await screen.findByText('Repeated failed logins')).toBeInTheDocument();
+  expect(await screen.findByText('6 failed logins from 192.0.2.10')).toBeInTheDocument();
   routes['GET /overview'] = EXPIRED;
   await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   expect(await screen.findByText('Your session has ended. Sign in again to continue.')).toBeInTheDocument();
-  expect(screen.queryByText('Repeated failed logins')).toBeNull();
+  expect(screen.queryByText('6 failed logins from 192.0.2.10')).toBeNull();
   // The next user must not see anything from before.
   routes['POST /auth/sign-in'] = () => ({ body: session() });
   routes['GET /overview'] = { unreachable: true };
   await enter();
-  expect(await screen.findByRole('heading', { name: 'Security overview' })).toBeInTheDocument();
-  expect(screen.queryByText('Repeated failed logins')).toBeNull();
+  expect(await screen.findByRole('heading', { level: 1, name: '1 alert this week' })).toBeInTheDocument();
+  expect(screen.queryByText('6 failed logins from 192.0.2.10')).toBeNull();
 });
 test('an idle page is cleared once the session has expired', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const { routes, calls } = signedIn();
   open();
-  expect(await screen.findByText('Repeated failed logins')).toBeInTheDocument();
+  expect(await screen.findByText('6 failed logins from 192.0.2.10')).toBeInTheDocument();
   routes['GET /auth/session'] = EXPIRED;
   const before = calls.length;
   await act(() => vi.advanceTimersByTimeAsync(29 * 60_000));
   // Checking in the background would keep the session alive for ever.
   expect(calls).toHaveLength(before);
-  expect(screen.getByText('Repeated failed logins')).toBeInTheDocument();
+  expect(screen.getByText('6 failed logins from 192.0.2.10')).toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(70_000));
   expect(screen.getByText(/session has ended/)).toBeInTheDocument();
-  expect(screen.queryByText('Repeated failed logins')).toBeNull();
+  expect(screen.queryByText('6 failed logins from 192.0.2.10')).toBeNull();
 });
 test('a replaced CSRF token is fetched again once', async () => {
   let token = 'csrf-one';
   const { calls } = signedIn({ 'GET /auth/session': () => ({ body: { ...session(), csrfToken: token } }), 'POST /auth/sign-out': ({ headers }) => headers.get('X-CSRF-Token') === 'csrf-two' ? { status: 204 } : { status: 403, body: { error: 'invalid_csrf_token' } } });
   open();
-  await screen.findByText('Repeated failed logins');
+  await screen.findByText('6 failed logins from 192.0.2.10');
   token = 'csrf-two';
   await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
-  expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'Sign in to your honeypots' })).toBeInTheDocument();
   expect(calls.filter(({ key }) => key === 'POST /auth/sign-out')).toHaveLength(2);
 });
 test('a failed sign-out is reported, not hidden', async () => {
@@ -104,5 +104,5 @@ test('an unreachable server is not mistaken for being signed out', async () => {
   expect(await screen.findByRole('heading', { name: 'The server did not answer' })).toBeInTheDocument();
   routes['GET /auth/session'] = EXPIRED;
   await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  await waitFor(() => { expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument(); });
+  await waitFor(() => { expect(screen.getByRole('heading', { name: 'Sign in to your honeypots' })).toBeInTheDocument(); });
 });

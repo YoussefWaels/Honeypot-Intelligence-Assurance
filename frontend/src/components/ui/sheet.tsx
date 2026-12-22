@@ -18,12 +18,12 @@ export function Sheet({ title, side = 'right', onClose, children }: { title: str
   return (
     <dialog ref={dialog} aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); onClose(); }}
       onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
-      className={cn('fixed inset-y-0 m-0 h-dvh max-h-none max-w-none bg-card text-foreground backdrop:bg-black/60',
+      className={cn('fixed inset-y-0 m-0 h-dvh max-h-none max-w-none bg-panel text-text backdrop:bg-black/60',
         side === 'right' ? 'right-0 left-auto w-full border-l sm:w-[34rem]' : 'left-0 w-64 border-r')}>
       <div className="flex h-full flex-col">
         <div className="flex items-center justify-between gap-4 border-b px-5 py-3">
-          <h2 id={titleId} className="text-base font-semibold">{title}</h2>
-          <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}><X aria-hidden /></Button>
+          <h2 id={titleId} className="font-display text-[21px] font-[650]">{title}</h2>
+          <Button variant="outline" size="icon" aria-label="Close" onClick={onClose}><X aria-hidden /></Button>
         </div>
         <div className="flex-1 overflow-y-auto p-5">{children}</div>
       </div>

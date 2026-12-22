@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useLocation, useNavigate, type LinkProps } from 'react-router';
 import type { Query } from '@/api/client';
-import { isPeriod, periodStart, type Period } from './time';
+import { isPeriod, periodStart, type Period, type Zone } from './time';
 
 export type EventPeriod = Period | 'custom';
 /** Filters whose values came from an event. They stay out of the address. */
@@ -53,14 +53,15 @@ export function readSearch(address: URLSearchParams, state: unknown): { search: 
       ...UUID.test(relatedTo) && (by === 'source' || by === 'session') && { related: { eventId: relatedTo, by } } },
     missing: CAPTURED.filter((name) => applied.includes(name) && !captured[name]), cursors: Array.isArray(entry.cursors) ? entry.cursors.filter((cursor) => typeof cursor === 'string') : [], eventId: eventId && UUID.test(eventId) ? eventId : null };
 }
-export const searchRange = ({ period, from, to }: EventSearch): { from?: string; to?: string } => period === 'custom' ? { from, to } : { from: periodStart(period) };
-export function toQuery(search: EventSearch): Query {
-  return { ...searchRange(search), instanceId: search.instanceId, sourceIp: search.sourceIp, eventType: search.eventType, service: search.service, includeTestActivity: search.includeTestActivity,
+/** Days start at midnight in the chosen time zone. */
+export const searchRange = ({ period, from, to }: EventSearch, zone: Zone): { from?: string; to?: string } => period === 'custom' ? { from, to } : { from: periodStart(period, Date.now(), zone) };
+export function toQuery(search: EventSearch, zone: Zone): Query {
+  return { ...searchRange(search, zone), instanceId: search.instanceId, sourceIp: search.sourceIp, eventType: search.eventType, service: search.service, includeTestActivity: search.includeTestActivity,
     order: search.order, relatedTo: search.related?.eventId, relation: search.related?.by };
 }
 
 /** What the alerts API accepts. */
-export const toAlertQuery = (search: EventSearch): Query => ({ ...searchRange(search), instanceId: search.instanceId, sourceIp: search.sourceIp, severity: search.severity, includeTestActivity: search.includeTestActivity });
+export const toAlertQuery = (search: EventSearch, zone: Zone): Query => ({ ...searchRange(search, zone), instanceId: search.instanceId, sourceIp: search.sourceIp, severity: search.severity, includeTestActivity: search.includeTestActivity });
 
 export function useEventSearch(page: SearchPage = '/events') {
   const location = useLocation(), navigate = useNavigate(), entry = useMemo(() => readSearch(new URLSearchParams(location.search), location.state), [location]);

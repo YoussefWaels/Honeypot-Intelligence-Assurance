@@ -2,22 +2,24 @@ import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import type { AssessmentRequest, CheckComparison, Report } from '@/api/types';
-import { assessment, check, EXPIRED, honeypot, open, report, requested, shown, signedIn, type Handler } from './server';
+import { assessment, check, EXPIRED, honeypot, open, past, report, requested, shown, signedIn, type Handler } from './server';
 
 const COMMAND = 'python infrastructure/assurance/assess.py --watch', LATEST = 'GET /honeypots/cowrie-lab/assessments/latest', HISTORY = 'GET /honeypots/cowrie-lab/assessments', REQUEST = 'GET /honeypots/cowrie-lab/assessment-requests/latest', START = 'POST /honeypots/cowrie-lab/assessment-requests';
-const page = (request: AssessmentRequest | null, latest: Report | null = report([check('one', 'Passed')]), more: Record<string, Handler> = {}) => signedIn({ 'GET /honeypots': { body: { items: [honeypot()] } }, [LATEST]: { body: { report: latest } }, [HISTORY]: { body: { items: [], nextBefore: null } }, [REQUEST]: { body: { request } }, ...more });
-const start = () => screen.findByRole('button', { name: 'Start assessment of Cowrie laboratory' });
+const page = (request: AssessmentRequest | null, latest: Report | null = report([check('one', 'Passed')]), more: Record<string, Handler> = {}) => signedIn({ 'GET /honeypots': { body: { items: [honeypot({ latestAssessment: latest })] } }, [LATEST]: { body: { report: latest } }, [HISTORY]: { body: { items: [], nextBefore: null } }, [REQUEST]: { body: { request } }, ...more });
+const start = () => screen.findByRole('button', { name: 'Request assessment of Cowrie laboratory' });
 
 test('checks that were not assessed stay visible whatever the overall result', async () => {
   for (const overallResult of ['Failed', 'Warning'] as const) {
     page(null, report([check('one', 'Passed'), check('two', overallResult, { findings: ['It stopped'], recommendation: 'Restart it.', evidence: { restartCount: 4 } }), check('three', 'Not Assessed', { category: 'pipeline' }), check('four', 'Passed', { category: 'network' })], { overallResult }));
     const { unmount } = open('/assurance');
-    expect(await screen.findByText('Not assessed: Check three')).toBeInTheDocument();
-    const totals = within(screen.getByLabelText('Checks by status'));
-    expect(['Passed', 'Warning', 'Failed', 'Not Assessed'].map((status) => totals.getByText(status).nextSibling!.textContent)).toEqual(['2', overallResult === 'Warning' ? '1' : '0', overallResult === 'Failed' ? '1' : '0', '1']);
-    // Areas in a fixed order. Only those where everything passed start closed.
-    expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => [heading.textContent, heading.closest('details')!.open])).toEqual([['Health', true], ['Network', false], ['Event pipeline', true]]);
-    expect(within(screen.getByText('Check three').closest('li')!).getByText('Not Assessed')).toHaveAttribute('data-tone', 'unknown');
+    const row = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
+    await screen.findByRole('heading', { name: 'All checks' });
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(overallResult === 'Failed' ? '1 check failed, and 1 more needs a look' : 'Nothing failed, but 2 checks need a look');
+    expect(row('Check three')).toHaveTextContent('Not assessed');
+    expect(row('Check three').querySelector('[data-tone="unknown"]')).not.toBeNull();
+    // The first failed check starts open; a warning does not.
+    expect(row('Check two')).toHaveAttribute('aria-expanded', String(overallResult === 'Failed'));
+    if (overallResult === 'Warning') await userEvent.click(row('Check two'));
     expect(screen.getByText('Restart it.')).toBeInTheDocument();
     expect(screen.getByText('Restart count').nextSibling).toHaveTextContent('4');
     unmount();
@@ -36,18 +38,18 @@ test('a new request waits for the runner and never looks like a running assessme
   const { calls, routes } = page(null, null, { [START]: () => { routes[REQUEST] = { body: { request: requested('pending') } }; return { status: 202, body: requested('pending') }; } });
   open('/assurance');
   await userEvent.click(await start());
-  expect(await screen.findByText('Waiting for the assessment runner')).toBeInTheDocument();
-  expect(screen.getByText(/The assessment has not started/)).toBeInTheDocument();
+  expect(await screen.findByText('Waiting for the assessment runner on this computer')).toBeInTheDocument();
+  expect(screen.getByText(/Nothing is running yet/)).toBeInTheDocument();
   expect(screen.getByText(COMMAND)).toBeInTheDocument();
-  expect(screen.queryByText('Assessment running')).toBeNull();
+  expect(screen.queryByText('Assessment is running')).toBeNull();
   expect(calls.find(({ key }) => key === START)!.headers.get('X-CSRF-Token')).toBe('csrf-one');
   await userEvent.click(await start());
   expect(calls.filter(({ key }) => key === START)).toHaveLength(1);
 });
-test.each<[AssessmentRequest['state'], string, RegExp]>([['running', 'Assessment running', /The runner started it/], ['interrupted', 'Assessment interrupted', /has no overall result/], ['expired', 'Request expired', /nothing was assessed/], ['completed', 'Requested assessment completed', /Requested .* completed/]])('explains a request that is %s', async (state, title, text) => {
+test.each<[AssessmentRequest['state'], string, RegExp]>([['running', 'Assessment is running', /The runner started it/], ['interrupted', 'Assessment was interrupted', /has no overall result/], ['expired', 'Request expired', /nothing was assessed/], ['completed', 'Assessment finished', /Requested .* completed/]])('explains a request that is %s', async (state, title, text) => {
   page(requested(state));
   open('/assurance');
-  const box = (await screen.findByText(title)).parentElement!;
+  const box = (await screen.findByText(title)).closest<HTMLElement>('[data-state]')!;
   expect(box).toHaveTextContent(text);
   expect(within(box).queryByText(COMMAND)).toBeNull();
   if (state === 'completed') expect(within(box).getByText('Warning')).toHaveAttribute('data-tone', 'warning');
@@ -72,7 +74,7 @@ test('a refused request, an unreadable state and an ended session are explained'
   routes[REQUEST] = { status: 500, body: { error: 'internal_error' } };
   open('/assurance');
   expect(await screen.findByRole('alert')).toHaveTextContent('The server could not complete the request.');
-  expect(screen.queryByText('Waiting for the assessment runner')).toBeNull();
+  expect(screen.queryByText('Waiting for the assessment runner on this computer')).toBeNull();
 });
 
 const clock = () => { vi.useFakeTimers({ shouldAdvanceTime: true }); };
@@ -81,16 +83,16 @@ test('follows a request to its report, only with requests that do not extend the
   clock();
   const { routes, calls } = page(requested('pending'));
   open('/assurance');
-  await screen.findByText('Waiting for the assessment runner');
+  await screen.findByText('Waiting for the assessment runner on this computer');
   await screen.findByText('Check one');
   const before = calls.length;
   routes[REQUEST] = { body: { request: requested('running') } };
   await pass(5500);
-  expect(screen.getByText('Assessment running')).toBeInTheDocument();
+  expect(screen.getByText('Assessment is running')).toBeInTheDocument();
   routes[REQUEST] = { body: { request: requested('completed') } };
   routes[LATEST] = { body: { report: report([check('two', 'Warning')], { assessmentId: 'a2', completedAt: '2026-01-14T10:01:00.000Z', overallResult: 'Warning' }) } };
   await pass(5500);
-  expect(await screen.findByText('Requested assessment completed')).toBeInTheDocument();
+  expect(await screen.findByText('Assessment finished')).toBeInTheDocument();
   expect(await screen.findByText('Check two')).toBeInTheDocument();
   await pass(60_000);
   const after = calls.slice(before);
@@ -102,7 +104,7 @@ test('stops asking after 15 minutes, while hidden and when the page is left', as
   clock();
   const { calls } = page(requested('pending')), polls = () => calls.filter(({ key }) => key === REQUEST).length;
   open('/assurance');
-  await screen.findByText('Waiting for the assessment runner');
+  await screen.findByText('Waiting for the assessment runner on this computer');
   await pass(10_500);
   expect(polls()).toBe(3);
   const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
@@ -127,7 +129,7 @@ test('a waiting page still signs out when it has been idle', async () => {
   clock();
   const { routes } = page(requested('pending'));
   open('/assurance');
-  await screen.findByText('Waiting for the assessment runner');
+  await screen.findByText('Waiting for the assessment runner on this computer');
   await pass(14 * 60_000);
   routes['GET /auth/session'] = EXPIRED;
   await pass(16 * 60_000 + 10_000);
@@ -135,17 +137,16 @@ test('a waiting page still signs out when it has been idle', async () => {
 });
 
 test('history shows every state, and two completed assessments can be compared', async () => {
-  page(null, null, { [HISTORY]: { body: { nextBefore: null, items: [assessment('a3'), assessment('a2', { state: 'interrupted', overallResult: null, completedAt: null }), assessment('a1', { overallResult: 'Failed' }), assessment('a0')] } }, 'GET /assessments/comparison': { status: 409, body: { error: 'assessment_conflict' } } });
+  page(null, null, { [HISTORY]: { body: { nextBefore: null, items: [past('a3'), past('a2', { state: 'interrupted', overallResult: null, completedAt: null }), past('a1', { overallResult: 'Failed' }), past('a0', { startedAt: '2026-01-13T09:00:00.000Z' })] } }, 'GET /assessments/comparison': { status: 409, body: { error: 'assessment_conflict' } } });
   open('/assurance/history/cowrie-lab');
-  const rows = within(await screen.findByRole('region', { name: 'Assessments' }));
+  const rows = within(await screen.findByRole('list', { name: 'Assessments of Cowrie laboratory' }));
+  expect(rows.getAllByRole('listitem')).toHaveLength(4);
   expect(rows.getByText('Interrupted')).toHaveAttribute('data-tone', 'unknown');
-  const boxes = rows.getAllByRole('checkbox');
-  expect(boxes).toHaveLength(3);
-  expect(screen.getByRole('button', { name: 'Compare selected' })).toBeDisabled();
-  await userEvent.click(boxes[0]!); await userEvent.click(boxes[1]!);
-  expect(boxes[2]).toBeDisabled();
-  await userEvent.click(screen.getByRole('button', { name: 'Compare selected' }));
-  expect(shown.pathname + shown.search).toBe('/assurance/compare?first=a3&second=a1');
+  // An unfinished assessment is never one side of a comparison.
+  const compare = rows.getAllByRole('link', { name: /^Compare/ });
+  expect(compare.map((link) => link.getAttribute('href'))).toEqual(['/assurance/compare?first=a1&second=a3', '/assurance/compare?first=a0&second=a1']);
+  await userEvent.click(compare[0]!);
+  expect(shown.pathname + shown.search).toBe('/assurance/compare?first=a1&second=a3');
   expect(await screen.findByRole('alert')).toHaveTextContent('These assessments cannot be compared');
 });
 test('the comparison highlights only what changed', async () => {
@@ -153,17 +154,37 @@ test('the comparison highlights only what changed', async () => {
   page(null, null, { 'GET /assessments/comparison': { body: { instanceId: 'cowrie-lab', earlier: assessment('a1'), later: assessment('a2', { overallResult: 'Failed' }), checks: [row('same', 'unchanged', check('same', 'Passed'), check('same', 'Passed')), row('worse', 'worsened', check('worse', 'Passed'), check('worse', 'Failed', { findings: ['Stopped'], recommendation: 'Restart it.' })),
     row('lost', 'no longer assessed', check('lost', 'Passed'), check('lost', 'Not Assessed')), row('found', 'unchanged', check('found', 'Warning', { findings: ['A'] }), check('found', 'Warning', { findings: ['B'] }), true), row('new', 'only in later', null, check('new', 'Passed'))] } } });
   open('/assurance/compare?first=a1&second=a2');
-  expect(await screen.findByText('4 of 5 checks changed')).toBeInTheDocument();
-  expect(screen.queryByText('Check same')).toBeNull();
+  expect(await screen.findByRole('heading', { name: '4 of 5 checks changed on Cowrie laboratory' })).toBeInTheDocument();
   const item = (name: string) => screen.getByRole('heading', { name }).closest('li')!;
-  expect(item('Check worse')).toHaveTextContent(/Worsened.*Earlier.*Passed.*Later.*Failed.*Stopped.*Restart it\./);
-  expect(within(item('Check lost')).getByText('Not Assessed')).toHaveAttribute('data-tone', 'unknown');
-  expect(item('Check found')).toHaveTextContent('Same status, different findings');
+  // Changed checks come first and say so in words, not only with a colour.
+  expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['Check worse', 'Check lost', 'Check found', 'Check new', 'Check same']);
+  expect(item('Check worse')).toHaveTextContent(/Changed\..*got worse.*Passed.*Failed.*Stopped.*Restart it\./);
+  expect(within(item('Check lost')).getByText('Not assessed')).toHaveAttribute('data-tone', 'unknown');
+  expect(item('Check found')).toHaveTextContent('The status is the same, but the findings differ');
   expect(item('Check new')).toHaveTextContent('Not in this assessment');
-  await userEvent.click(screen.getByRole('button', { name: 'All checks' }));
   expect(item('Check same')).toHaveAttribute('data-changed', 'false');
-  expect(item('Check worse')).toHaveAttribute('data-changed', 'true');
-  expect(shown.search).toContain('show=all');
+  expect(item('Check same')).not.toHaveTextContent('Changed');
+});
+test('compare starts with the latest two, and asks for nothing without them', async () => {
+  const { calls, routes } = page(null, null, { [HISTORY]: { body: { nextBefore: null, items: [past('a3'), past('a2', { state: 'interrupted', overallResult: null }), past('a1')] } }, 'GET /assessments/comparison': { body: { instanceId: 'cowrie-lab', earlier: assessment('a1'), later: assessment('a3'), checks: [] } } });
+  const first = open('/assurance/compare');
+  expect(await screen.findByRole('heading', { name: 'No check changed on Cowrie laboratory' })).toBeInTheDocument();
+  expect(shown.search).toBe('?first=a1&second=a3');
+  expect(screen.getByRole('combobox', { name: 'Earlier' })).toHaveValue('a1');
+  first.unmount(); calls.length = 0;
+  routes[HISTORY] = { body: { nextBefore: null, items: [past('a1')] } };
+  open('/assurance/compare');
+  expect(await screen.findByText('Nothing to compare yet')).toBeInTheDocument();
+  expect(calls.some(({ key }) => key === 'GET /assessments/comparison')).toBe(false);
+});
+test('a check picked in the honeycomb opens in the list and gets the focus', async () => {
+  page(null, report([check('container_running', 'Passed', { explanation: 'Is the container running?' })]));
+  open('/assurance');
+  const row = await screen.findByRole('button', { name: /^Check container_running.*Cowrie/ });
+  expect(row).toHaveAttribute('aria-expanded', 'false');
+  await userEvent.click(within(screen.getByRole('region', { name: 'Cowrie laboratory' })).getAllByRole('button', { name: /Check container_running/ })[0]!);
+  expect(row).toHaveAttribute('aria-expanded', 'true');
+  await vi.waitFor(() => { expect(row).toHaveFocus(); });
 });
 test('a full report shows hostile text as plain text, and an unfinished one has no result', async () => {
   const HOSTILE = '<img src=x onerror="window.pwned=1">\u202E';

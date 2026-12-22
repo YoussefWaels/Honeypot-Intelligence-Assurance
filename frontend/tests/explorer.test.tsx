@@ -12,17 +12,17 @@ const choose = async (label: string, option: string) => { await userEvent.select
 test('each filter alone, then all together', async () => {
   const { calls } = signedIn(PAGE), at = (query: object) => waitFor(() => { expect(asked(calls)).toMatchObject(query); });
   open('/events?period=all');
-  await screen.findByText('login failed');
+  await screen.findByRole('button', { name: /^View details/ });
   expect(asked(calls)).toEqual({ includeTestActivity: 'false', order: 'newest', limit: '25' });
-  const steps: Array<[() => Promise<void>, object]> = [[() => choose('Honeypot', 'Cowrie laboratory'), { instanceId: 'cowrie-lab' }], [() => choose('Event type', '3000'), { eventType: '3000' }], [() => choose('Service', 'http'), { service: 'http' }],
+  const steps: Array<[() => Promise<void>, object]> = [[() => choose('Honeypot', 'Cowrie laboratory'), { instanceId: 'cowrie-lab' }], [() => choose('Event type', 'Page requested (3000)'), { eventType: '3000' }], [() => choose('Service', 'HTTP'), { service: 'http' }],
     [async () => { await userEvent.type(screen.getByLabelText('Source IP'), '192.0.2.10{Enter}'); }, { sourceIp: '192.0.2.10' }], [async () => { await userEvent.click(screen.getByLabelText('Include test activity')); }, { includeTestActivity: 'true' }]];
   for (const [step, query] of steps) {
     await step(); await at(query);
     expect(Object.keys(asked(calls))).toHaveLength(3 + ('includeTestActivity' in query ? 0 : 1));
-    await userEvent.click(screen.getByRole('button', { name: 'Clear all' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(shown.search).toBe('');
     expect(shown.state).toMatchObject({ captured: {} });
-    expect(screen.queryByRole('button', { name: 'Clear all' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
     await choose('Period', 'All time');
   }
   for (const [step] of steps) await step();
@@ -31,7 +31,7 @@ test('each filter alone, then all together', async () => {
 test('captured values stay out of the address but survive a reload', async () => {
   const { calls } = signedIn(PAGE);
   const first = open('/events');
-  await choose('Event type', 'cowrie.login.failed');
+  await choose('Event type', 'Login failed (cowrie.login.failed)');
   await userEvent.type(screen.getByLabelText('Source IP'), '192.0.2.10{Enter}');
   await waitFor(() => { expect(asked(calls)).toMatchObject({ sourceIp: '192.0.2.10', eventType: 'cowrie.login.failed' }); });
   expect(shown.search).toBe('?with=sourceIp+eventType');
@@ -61,7 +61,7 @@ test('unusable addresses fall back to safe values', () => {
 test('a wrong address or range is explained and not sent', async () => {
   const { calls } = signedIn(PAGE);
   open('/events');
-  await screen.findByText('login failed');
+  await screen.findByRole('button', { name: /^View details/ });
   const before = calls.length;
   for (const wrong of ['999.1.1.1', '1.2.3', 'abc', '::g']) {
     await userEvent.clear(screen.getByLabelText('Source IP')); await userEvent.type(screen.getByLabelText('Source IP'), `${wrong}{Enter}`);
@@ -91,7 +91,7 @@ test('the timeline groups events by day in the chosen zone', async () => {
   await userEvent.click(await screen.findByRole('button', { name: 'UTC' }));
   const day = await screen.findByRole('region', { name: 'Wednesday, 14 January 2026 (UTC)' });
   expect(within(day).getAllByRole('listitem').map((item) => item.querySelector('time')!.textContent)).toEqual(['23:30:00', '00:10:00']);
-  expect(within(day).getAllByText('Not available')).toHaveLength(2);
+  expect(within(day).getAllByText('Not available')).toHaveLength(1);
   expect(within(day).getByText('Test')).toBeInTheDocument();
   expect(screen.getByText('Test activity is included.')).toBeInTheDocument();
   expect(formatDay('2026-01-13T12:00:00Z', 'utc')).toBe('Tuesday, 13 January 2026 (UTC)');
@@ -106,46 +106,45 @@ test('the raw event is loaded only on request, once, and forgotten when hidden',
   const { calls, routes } = signedIn({ ...PAGE, [`GET /events/${E1}`]: { body: details() }, [`GET /events/${E1}/raw`]: { status: 500, body: { error: 'internal_error' } } });
   const views = () => calls.filter(({ key }) => key.endsWith('/raw')).length;
   open(`/events?event=${E1}`);
-  const dialog = within(await screen.findByRole('dialog')), button = await dialog.findByRole('button', { name: 'Show raw event' });
-  expect(dialog.getByText(/can contain captured user names and passwords/)).toBeInTheDocument();
+  const dialog = within(await screen.findByRole('complementary', { name: 'Event details' })), button = await dialog.findByRole('button', { name: 'Show original record' });
+  expect(dialog.getByText(/can contain passwords that attackers typed/)).toBeInTheDocument();
   expect(views()).toBe(0);
   await userEvent.click(button);
   expect(await dialog.findByRole('alert')).toHaveTextContent('The server could not complete the request.');
   routes[`GET /events/${E1}/raw`] = { body: { eventId: E1, receivedAt: '', rawEvent: '{"password":"captured-one"}' } };
-  await userEvent.click(dialog.getByRole('button', { name: 'Show raw event' }));
+  await userEvent.click(dialog.getByRole('button', { name: 'Show original record' }));
   expect(await dialog.findByText('{"password":"captured-one"}')).toBeInTheDocument();
   expect(views()).toBe(2);
-  await userEvent.click(dialog.getByRole('button', { name: 'Hide raw event' }));
+  await userEvent.click(dialog.getByRole('button', { name: 'Hide original record' }));
   expect(dialog.queryByText(/captured-one/)).toBeNull();
 });
 test('details link to alerts and related activity without the shared values', async () => {
   const { calls } = signedIn({ ...PAGE, [`GET /events/${E1}`]: { body: details({ sessionId: 'captured-session', alerts: [alert] }) } });
   open(`/events?event=${E1}`);
   expect(await screen.findByRole('link', { name: 'Repeated failed logins' })).toHaveAttribute('href', '/alerts/b1');
-  await userEvent.click(screen.getByRole('link', { name: 'Events in the same session' }));
+  await userEvent.click(screen.getByRole('link', { name: 'Same session' }));
   expect(await screen.findByText(/does not prove that the same attacker/)).toBeInTheDocument();
-  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByRole('complementary', { name: 'Event details' })).toBeNull();
   await waitFor(() => { expect(asked(calls)).toMatchObject({ relatedTo: E1, relation: 'session', order: 'oldest' }); });
   expect(shown.search + JSON.stringify(shown.state)).not.toContain('captured-session');
 });
 test('overview items open the matching page with the same period and test setting', async () => {
   const { calls } = signedIn({ ...PAGE, 'GET /overview': { body: overview([honeypot()], { includesTestActivity: true }) }, 'GET /alerts/b1': { body: alertDetails() } });
   open('/?period=all&test=1');
-  await userEvent.click(await screen.findByRole('link', { name: 'cowrie.login.failed' }));
+  await userEvent.click(await screen.findByRole('link', { name: 'Login failed' }));
   await waitFor(() => { expect(asked(calls)).toEqual({ includeTestActivity: 'true', order: 'newest', limit: '25', eventType: 'cowrie.login.failed' }); });
   expect(shown.search).not.toContain('cowrie.login');
   await userEvent.click(screen.getByRole('link', { name: 'Overview' }));
-  await userEvent.click(await screen.findByRole('link', { name: 'Repeated failed logins' }));
-  expect(await screen.findByRole('heading', { name: 'What was observed' })).toBeInTheDocument();
+  await userEvent.click(await screen.findByRole('link', { name: '6 failed logins from 192.0.2.10' }));
+  expect(await screen.findByRole('heading', { level: 1, name: '192.0.2.10 failed to log in 6 times in 20 seconds' })).toBeInTheDocument();
   expect(shown.pathname).toBe('/alerts/b1');
 });
 test('breakdowns add up to the total and show missing values as not available', async () => {
-  signedIn({ 'GET /overview': { body: overview([honeypot({ latestAssessment: null, status: 'unknown', statusReason: 'never_assessed' })], { breakdown: { instances: [], categories: [], services: [{ value: 'ssh', count: 30 }, { value: null, count: 2 }], eventTypes: Array.from({ length: 8 }, (_, n) => ({ value: `type-${n}`, count: 5 })) } }) } });
+  signedIn({ 'GET /overview': { body: overview([honeypot({ latestAssessment: null, status: 'unknown', statusReason: 'never_assessed' })], { breakdown: { instances: [], categories: [], services: [{ value: 'ssh', count: 40 }, { value: null, count: 2 }], sources: [], eventTypes: Array.from({ length: 8 }, (_, n) => ({ value: `type-${n}`, count: 5 })) } }) } });
   open();
-  const card = async (name: string) => within((await screen.findByRole('heading', { name })).parentElement!);
-  expect((await card('Events by type')).getByText('All others').closest('li')).toHaveTextContent('All others12');
-  expect((await card('Events by service')).getByText('Not available')).toBeInTheDocument();
-  expect(screen.getByText(/^Latest assessment:/)).toHaveTextContent('Latest assessment: Not available');
+  expect((await screen.findByText('All others')).closest('p')).toHaveTextContent('All others17');
+  expect(within(screen.getByRole('heading', { name: 'By service' }).parentElement!).getByText('Not available').closest('li')).toHaveTextContent('Not available2');
+  expect(await screen.findByText('No assessment yet')).toBeInTheDocument();
 });
 test('empty results say why', async () => {
   signedIn({ 'GET /events': { body: events([]) } });

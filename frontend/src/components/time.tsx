@@ -1,5 +1,5 @@
 import { createContext, use, useState, type ReactNode } from 'react';
-import { formatTime, type Zone } from '@/lib/time';
+import { formatShort, formatTime, type Zone } from '@/lib/time';
 
 const ZoneContext = createContext<{ zone: Zone; setZone: (zone: Zone) => void }>({ zone: 'local', setZone: () => {} });
 export const useZone = () => use(ZoneContext);
@@ -8,11 +8,11 @@ export function ZoneProvider({ children }: { children: ReactNode }): ReactNode {
   const [zone, setZone] = useState<Zone>('local');
   return <ZoneContext value={{ zone, setZone }}>{children}</ZoneContext>;
 }
-/** Local time or UTC, as chosen in the top bar. The other one is in the tooltip, or beside it with `both`. */
-export function Time({ value, both }: { value: string | null; both?: boolean }): ReactNode {
+/** Local time or UTC, as chosen in the top bar. The other one is in the tooltip, or beside it with `both`. `short` leaves out the seconds. */
+export function Time({ value, both, short }: { value: string | null; both?: boolean; short?: boolean }): ReactNode {
   const { zone } = useZone();
-  if (!value) return <span className="text-muted-foreground">Not available</span>;
+  if (!value) return <span className="text-text-muted">Not available</span>;
   const local = formatTime(value, 'local'), utc = formatTime(value, 'utc');
-  if (both) return <time dateTime={value}>{local} <span className="text-muted-foreground">({utc})</span></time>;
-  return <time dateTime={value} title={zone === 'utc' ? `${local} local time` : utc} className="whitespace-nowrap tabular-nums">{zone === 'utc' ? utc : local}</time>;
+  if (both) return <time dateTime={value}>{local} <span className="text-text-muted">({utc})</span></time>;
+  return <time dateTime={value} title={zone === 'utc' ? `${local} local time` : utc} className="whitespace-nowrap tabular-nums">{short ? formatShort(value, zone) : zone === 'utc' ? utc : local}</time>;
 }

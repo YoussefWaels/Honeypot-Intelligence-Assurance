@@ -1,28 +1,33 @@
-import { useQueryClient, useIsFetching } from '@tanstack/react-query';
-import { RefreshCw } from 'lucide-react';
+import { ChevronLeft } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
+import { Link, NavLink, type LinkProps } from 'react-router';
 import { cn } from '@/lib/utils';
-import { Button } from './ui/button';
-import { Link, type LinkProps } from 'react-router';
-import { Card } from './ui/card';
 
-/** A page's title and refresh button. New pages receive the focus, so keyboard and screen reader users start at the top. */
-export function PageHeader({ title, subtitle, children }: { title: string; subtitle?: ReactNode; children?: ReactNode }): ReactNode {
-  const heading = useRef<HTMLHeadingElement>(null), queries = useQueryClient(), busy = useIsFetching() > 0;
-  useEffect(() => { document.title = `${title} - HIA Workbench`; }, [title]);
+/** New pages receive the focus, so keyboard and screen reader users start at the top. `name` is for the browser tab if the title states a result. */
+export function PageTitle({ title, name = title }: { title: string; name?: string }): ReactNode {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { document.title = `${name} - HIA Workbench`; }, [name]);
   useEffect(() => { heading.current?.focus({ preventScroll: true }); window.scrollTo?.(0, 0); }, []);
-  return <header className="space-y-5">
-    <div className="flex items-start justify-between gap-4">
-      <div className="min-w-0"><h1 ref={heading} tabIndex={-1} className="text-2xl font-bold outline-none [overflow-wrap:anywhere]">{title}</h1>{subtitle && <div className="mt-1 text-sm text-muted-foreground">{subtitle}</div>}</div>
-      <Button variant="outline" size="sm" aria-disabled={busy} onClick={() => { if (!busy) void queries.invalidateQueries(); }}><RefreshCw aria-hidden className={cn(busy && 'animate-spin')} />Refresh</Button>
-    </div>{children}</header>;
+  return <h1 ref={heading} tabIndex={-1} className="font-display text-[32px] leading-[1.15] font-[650] tracking-[-0.015em] text-balance outline-none [overflow-wrap:anywhere]">{title}</h1>;
 }
-/** The whole card is the link. */
-export function NumberCard({ label, value, tone, note, link }: { label: string; value: string; tone: 'info' | 'warning' | 'success' | 'plain'; note?: ReactNode; link: LinkProps }): ReactNode {
-  return <Card className="relative hover:border-input"><h2 className="text-sm text-muted-foreground"><Link {...link} className="rounded after:absolute after:inset-0 after:rounded-card">{label}</Link></h2>
-    <p className={cn('mt-2 text-3xl font-bold', { info: 'text-info', warning: 'text-warning', success: 'text-success', plain: 'text-subtle' }[tone])}>{value}</p>
-    {note && <p className="mt-1 text-xs text-muted-foreground">{note}</p>}</Card>;
+export function PageHeader({ title, name, subtitle, actions }: { title: string; name?: string; subtitle?: ReactNode; actions?: ReactNode }): ReactNode {
+  return <header className="no-print flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
+    <div className="min-w-0"><PageTitle title={title} name={name} />{subtitle && <div className="mt-2 max-w-[70ch] text-text-muted">{subtitle}</div>}</div>
+    {actions}</header>;
 }
-export function Facts({ items }: { items: Array<[string, ReactNode]> }): ReactNode {
-  return <dl className="divide-y text-sm">{items.map(([name, value]) => <div key={name} className="grid gap-x-4 gap-y-0.5 py-2.5 sm:grid-cols-[10rem_minmax(0,1fr)]"><dt className="text-muted-foreground">{name}</dt><dd className="min-w-0 [overflow-wrap:anywhere]">{value}</dd></div>)}</dl>;
+/** The parts of one page, each with its own address. */
+export function Tabs({ label, items }: { label: string; items: Array<{ to: string; text: string; end?: boolean }> }): ReactNode {
+  return <nav aria-label={label} className="no-print inline-flex w-fit rounded-control bg-sidebar p-[3px] text-sm">{items.map(({ to, text, end }) => <NavLink key={to} to={to} end={end} className={({ isActive }) => cn('inline-flex min-h-[34px] items-center whitespace-nowrap rounded-[6px] px-3', isActive ? 'bg-[#2d535f] font-semibold text-white' : 'text-subtle hover:text-white')}>{text}</NavLink>)}</nav>;
+}
+export function BackLink({ children, ...props }: LinkProps): ReactNode {
+  return <Link {...props} className="link inline-flex w-fit items-center gap-1.5"><ChevronLeft aria-hidden className="size-4.5" />{children}</Link>;
+}
+export function Facts({ items, className }: { items: Array<[string, ReactNode]>; className?: string }): ReactNode {
+  return <dl className={cn('divide-y', className)}>{items.map(([name, value]) => <div key={name} className="grid gap-x-3 gap-y-0.5 py-2 sm:grid-cols-[8.5rem_minmax(0,1fr)]"><dt className="text-text-muted">{name}</dt><dd className="min-w-0 [overflow-wrap:anywhere]">{value}</dd></div>)}</dl>;
+}
+export function Bars({ children }: { children: ReactNode }): ReactNode { return <ul className="grid gap-3.5">{children}</ul>; }
+/** One labelled bar. `share` is 0 to 1 of the longest one. */
+export function BarRow({ label, count, share, color = '#d99a22' }: { label: ReactNode; count: number; share: number; color?: string }): ReactNode {
+  return <li className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-[5px]"><span className="min-w-0 truncate">{label}</span><span className="tabular-nums">{count.toLocaleString()}</span>
+    <span aria-hidden className="col-span-2 h-1.5 overflow-hidden rounded-[3px] bg-selected"><span className="block h-full rounded-r-[3px]" style={{ background: color, width: `${Math.max(1, share * 100)}%` }} /></span></li>;
 }

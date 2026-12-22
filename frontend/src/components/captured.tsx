@@ -11,4 +11,4 @@ export function Captured({ value, truncate, className }: { value: string | null;
   const text = visibleText(value);
   return <bdi dir="ltr" className={cn(truncate ? 'block max-w-full truncate' : 'whitespace-pre-wrap [overflow-wrap:anywhere]', className)} title={truncate ? text : undefined}>{text}</bdi>;
 }
-export function None({ children = 'Not available' }: { children?: ReactNode }): ReactNode { return <span className="text-muted-foreground">{children}</span>; }
+export function None({ children = 'Not available' }: { children?: ReactNode }): ReactNode { return <span className="text-text-muted">{children}</span>; }

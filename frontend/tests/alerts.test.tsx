@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test } from 'vitest';
 import { formatWindow } from '@/lib/time';
-import { alert, alertDetails, E1, details, event, EXPIRED, open, settings, shown, signedIn, type Handler } from './server';
+import { alert, alertDetails, E1, details, evidence as failed, EXPIRED, open, settings, shown, signedIn, type Handler } from './server';
 
 const E2 = '00000000-0000-4000-8000-000000000002', E3 = '00000000-0000-4000-8000-000000000003';
 const none = { body: { from: '', to: '', total: 0, items: [] } }, SETTINGS = { 'GET /detection-settings': { body: settings() }, 'GET /detection-settings/revisions': { body: { items: [settings()] } } };
@@ -50,20 +50,20 @@ test('without alerts the page says what would raise one, from the current settin
 });
 
 test('an alert keeps facts and interpretation apart, and lists its evidence in order', async () => {
-  const evidence = [event({ eventId: E1, time: '2026-01-14T08:15:00.000001Z' }), event({ eventId: E2, time: '2026-01-14T08:15:01.000000Z' }), event({ eventId: E3, time: '2026-01-14T08:15:03.000000Z' })];
+  const evidence = [failed({ eventId: E1, time: '2026-01-14T08:15:00.000001Z' }), failed({ eventId: E2, time: '2026-01-14T08:15:01.000000Z' }), failed({ eventId: E3, time: '2026-01-14T08:15:03.000000Z' })];
   signedIn({ ...SETTINGS, 'GET /alerts/b1': { body: alertDetails({ evidence, rule: { ...alertDetails().rule, threshold: 3, windowSeconds: 90 } }) }, 'GET /alerts/b1/correlations': none, [`GET /events/${E2}`]: { body: details({ eventId: E2 }) } });
   open('/alerts/b1');
-  const card = async (name: string) => (await screen.findByRole('heading', { name })).closest('section')!;
+  const card = async (name: string) => (await screen.findByRole('heading', { name })).parentElement!;
   const observed = await card('What was observed'), meaning = await card('What this may mean');
   expect(observed).toHaveTextContent('3 failed logins from one source IP on one honeypot within 90 seconds.');
   expect(observed).toHaveTextContent('192.0.2.10');
   expect(observed).not.toHaveTextContent(/attack|suspicious|guess|may warrant/i);
-  expect(meaning).toHaveTextContent('This is an interpretation, not something the events prove.');
+  expect(meaning).toHaveTextContent('This is an interpretation, not proof.');
   // The settings are those of the alert, not the current ones.
-  const rule = await card('Rule and settings used');
+  const rule = await card('How the rule was met');
   expect(rule).toHaveTextContent('90 seconds');
   await waitFor(() => { expect(rule).toHaveTextContent('The rule now uses 5 failed logins within 60 seconds (1 minute).'); });
-  const items = within(await card('Evidence')).getAllByRole('listitem');
+  const items = within(await card('Evidence events')).getAllByRole('row').slice(1);
   expect(items.map((item) => item.querySelector('time')!.dateTime)).toEqual(evidence.map(({ time }) => time));
   await userEvent.click(within(items[1]!).getByRole('button'));
   expect(await within(await screen.findByRole('dialog', { name: 'Event details' })).findByText('Recorded attributes')).toBeInTheDocument();
@@ -88,7 +88,7 @@ test('an unknown alert and failed related activity are explained', async () => {
 });
 test('hostile text in evidence and related activity stays plain text', async () => {
   const HOSTILE = '<img src=x onerror="window.pwned=1"><a href="https://evil.example/">x</a>\u202E';
-  signedIn({ ...SETTINGS, 'GET /alerts/b1': { body: alertDetails({ evidence: [event({ message: HOSTILE, eventType: HOSTILE, service: HOSTILE })] }) }, 'GET /alerts/b1/correlations': { body: { ...none.body, total: 1, items: [{ from: '2026-01-14T08:15:00Z', to: '2026-01-14T08:20:00Z', eventCount: 2, instances: [], evidence: [{ publicationId: E2, time: '2026-01-14T08:20:00Z', instanceId: 'other', category: 'other', protocol: HOSTILE }], evidenceTruncated: false }] } } });
+  signedIn({ ...SETTINGS, 'GET /alerts/b1': { body: alertDetails({ evidence: [failed({ username: HOSTILE, password: HOSTILE, message: HOSTILE, eventType: HOSTILE, service: HOSTILE })] }) }, 'GET /alerts/b1/correlations': { body: { ...none.body, total: 1, items: [{ from: '2026-01-14T08:15:00Z', to: '2026-01-14T08:20:00Z', eventCount: 2, instances: [], evidence: [{ publicationId: E2, time: '2026-01-14T08:20:00Z', instanceId: 'other', category: 'other', protocol: HOSTILE }], evidenceTruncated: false }] } } });
   const { baseElement } = open('/alerts/b1');
   await screen.findByRole('region', { name: 'Events on other honeypots' });
   expect(screen.getAllByText(/onerror=.*\\u\{202e\}/)).toHaveLength(4);
@@ -97,11 +97,11 @@ test('hostile text in evidence and related activity stays plain text', async () 
 
 const input = (name: string) => screen.getByRole('textbox', { name });
 const enter = async (name: string, value: string) => { await userEvent.clear(input(name)); if (value) await userEvent.type(input(name), value); };
-const review = () => userEvent.click(screen.getByRole('button', { name: 'Review changes' }));
+const review = () => userEvent.click(screen.getByRole('button', { name: 'Save rule' }));
 async function form(put: Handler, more: Record<string, Handler> = {}) {
   const server = signedIn({ ...SETTINGS, ...more, 'PUT /detection-settings': put });
   open('/alerts/settings');
-  await screen.findByRole('heading', { name: 'Change settings' });
+  await screen.findByRole('heading', { name: 'Repeated failed logins' });
   return { ...server, saved: () => server.calls.filter(({ key }) => key === 'PUT /detection-settings') };
 }
 test('invalid settings are explained and never sent', async () => {
@@ -112,52 +112,52 @@ test('invalid settings are explained and never sent', async () => {
     expect(input('Failed logins')).toHaveAttribute('aria-invalid', 'true');
   }
   await enter('Failed logins', '5');
-  for (const value of ['0', '86401']) { await enter('Time window in seconds', value); await review(); expect(screen.getByText('Enter a whole number from 1 to 86,400.')).toBeInTheDocument(); }
-  await enter('Time window in seconds', '60'); await review();
+  for (const value of ['0', '86401']) { await enter('Within, in seconds', value); await review(); expect(screen.getByText('Enter a whole number from 1 to 86,400.')).toBeInTheDocument(); }
+  await enter('Within, in seconds', '60'); await review();
   expect(screen.getByRole('alert')).toHaveTextContent('These values are already in use.');
-  expect(screen.queryByRole('button', { name: 'Save settings' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Change rule' })).toBeNull();
   expect(saved()).toHaveLength(0);
 });
 test('settings are saved only after confirmation, with the revision that was reviewed and the CSRF token', async () => {
   const updated = settings({ revisionId: 'r2', threshold: 7 }), { saved, routes } = await form(() => { routes['GET /detection-settings'] = { body: updated }; routes['GET /detection-settings/revisions'] = { body: { items: [updated, settings()] } }; return { body: updated }; });
   await enter('Failed logins', '7'); await review();
-  expect(screen.getByRole('heading', { name: 'Save these settings?' })).toHaveFocus();
+  expect(screen.getByRole('heading', { name: 'Change the rule to 7 failed logins within 60 seconds?' })).toHaveFocus();
   expect(screen.getByText('5 failed logins, changes to')).toBeInTheDocument();
   expect(saved()).toHaveLength(0);
-  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Keep current rule' }));
   expect(saved()).toHaveLength(0);
-  await review(); await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+  await review(); await userEvent.click(screen.getByRole('button', { name: 'Change rule' }));
   expect(await screen.findByText('Saved. Events analysed from now on use these settings.')).toBeInTheDocument();
   expect(saved()).toHaveLength(1);
   expect(JSON.parse(saved()[0]!.body)).toEqual({ baseRevisionId: 'r1', enabled: true, threshold: 7, windowSeconds: 60 });
   expect(saved()[0]!.headers.get('X-CSRF-Token')).toBe('csrf-one');
-  await waitFor(() => { expect(within(screen.getByRole('region', { name: 'Revision history' })).getAllByRole('row').map((row) => row.textContent?.includes('Current'))).toEqual([false, true, false]); });
+  await waitFor(() => { expect(within(screen.getByRole('list', { name: 'Rule history' })).getAllByRole('listitem').map((row) => row.textContent?.includes('In use'))).toEqual([true, false]); });
 });
 test('a conflicting edit is not overwritten, and can be reviewed again', async () => {
   const theirs = settings({ revisionId: 'r9', threshold: 20 }), { saved, routes } = await form(({ body }) => JSON.parse(body).baseRevisionId === 'r9' ? { body: settings({ revisionId: 'r10', threshold: 7 }) } : { status: 409, body: { error: 'settings_changed' } });
   await enter('Failed logins', '7'); await review();
   routes['GET /detection-settings'] = { body: theirs };
-  await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Change rule' }));
   expect(await screen.findByText(/^Not saved: the settings were changed by someone else/)).toBeInTheDocument();
   expect(input('Failed logins')).toHaveValue('7');
-  expect(await screen.findByText('20 failed logins')).toBeInTheDocument();
+  expect(await screen.findByText(/after 20 failed logins within/)).toBeInTheDocument();
   await review();
   expect(screen.getByText('20 failed logins, changes to')).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Change rule' }));
   expect(await screen.findByText(/^Saved\./)).toBeInTheDocument();
   expect(saved().map(({ body }) => JSON.parse(body).baseRevisionId)).toEqual(['r1', 'r9']);
 });
 test('saving with an expired session, a lost answer or a wrong token never claims success', async () => {
   const { routes } = await form({ unreachable: true });
-  await enter('Failed logins', '7'); await review(); await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+  await enter('Failed logins', '7'); await review(); await userEvent.click(screen.getByRole('button', { name: 'Change rule' }));
   expect(await screen.findByText(/it is not known whether the change was saved/)).toBeInTheDocument();
   routes['PUT /detection-settings'] = { status: 403, body: { error: 'invalid_csrf_token' } };
-  await review(); await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+  await review(); await userEvent.click(screen.getByRole('button', { name: 'Change rule' }));
   expect(await screen.findByText(/^Not saved\. Your sign-in has changed/)).toBeInTheDocument();
   routes['PUT /detection-settings'] = EXPIRED;
-  await review(); await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+  await review(); await userEvent.click(screen.getByRole('button', { name: 'Change rule' }));
   expect(await screen.findByText('Your session has ended. Sign in again to continue.')).toBeInTheDocument();
-  expect(screen.queryByText('Change settings')).toBeNull();
+  expect(screen.queryByText('Detection rule')).toBeNull();
 });
 test('windows are shown in seconds with whole larger units', () => {
   expect([1, 45, 60, 90, 300, 3600, 86_400].map(formatWindow)).toEqual(['1 second', '45 seconds', '60 seconds (1 minute)', '90 seconds', '300 seconds (5 minutes)', '3,600 seconds (1 hour)', '86,400 seconds (24 hours)']);
