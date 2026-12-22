@@ -58,7 +58,17 @@ async function migrate(): Promise<void> {
       );
       INSERT INTO hia.schema_migrations(version) VALUES (2);`);
     }
-    await client.query('GRANT SELECT, INSERT ON hia.raw_events, hia.normalized_events TO hia_app');
+    const failures = await client.query('SELECT 1 FROM hia.schema_migrations WHERE version = 3');
+    if (!failures.rowCount) {
+      await client.query(`CREATE TABLE hia.normalization_failures (
+        raw_event_id uuid PRIMARY KEY REFERENCES hia.raw_events(publication_id),
+        outcome text NOT NULL CHECK (outcome IN ('malformed', 'unsupported')),
+        reason text NOT NULL CHECK (reason IN ('invalid_cowrie_event', 'invalid_opencanary_event', 'unsupported_source', 'unpersistable_normalized_event')),
+        recorded_at timestamptz NOT NULL DEFAULT now()
+      );
+      INSERT INTO hia.schema_migrations(version) VALUES (3);`);
+    }
+    await client.query('GRANT SELECT, INSERT ON hia.raw_events, hia.normalized_events, hia.normalization_failures TO hia_app');
     await client.query('COMMIT');
     console.log('Database migrations complete.');
   } catch (error) {
