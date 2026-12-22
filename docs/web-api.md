@@ -17,6 +17,7 @@ The honeypot list is therefore view only. The two laboratory honeypots are regis
 | 10.2 | [Frontend foundation](frontend.md) | Done |
 | 10.3 | [Dashboard and event explorer](frontend.md#overview) | Done |
 | 10.4 | [Intelligence and assurance pages](frontend.md#alerts) | Done |
+| Redesign | [New design](frontend.md#design), CSV export (DR-FR-07) and report (DR-FR-08) | Done |
 
 ## Set up and start
 
@@ -57,7 +58,7 @@ Every user has the one role, `administrator`. There is no command to remove a us
 | Rate limit | 5 failed sign-ins per user name and 30 in total within 15 minutes, counted before the password is checked |
 | Host name | Only `127.0.0.1:3100` and `localhost:3100` are answered, so another site cannot point its own name at this API |
 | Access | Everything under `/api/v1` except sign-in needs a session with the administrator role, including unknown paths |
-| Logs | User ID and action for sign-in, sign-out, raw event views, settings changes and assessment requests. No passwords, tokens, entered user names or captured data |
+| Logs | User ID and action for sign-in, sign-out, raw event views, exports (with the number of rows), settings changes and assessment requests. No passwords, tokens, entered user names or captured data |
 
 **Network.** Docker publishes port 3100 on `127.0.0.1` only, so other computers cannot connect. The container is on its own `web_lab` network and on `database_lab`. Honeypots and collectors are on neither. It has no broker credentials, ingestion secrets or Docker access.
 
@@ -65,11 +66,13 @@ Every user has the one role, `administrator`. There is no command to remove a us
 
 **Resources.** 128 MiB of memory for the container, 0.5 CPU, at most 3 database connections and a 10-second query limit. `MALLOC_MMAP_THRESHOLD_` in the image returns the memory of each password hash to the system. Without it, up to four threads each kept about 20 MiB after sign-ins, which could exceed the limit.
 
+The web API's connections turn off PostgreSQL's just-in-time compilation (`jit=off`). With it, the weekly summary took 6 to 10 seconds in some cases and could reach the query limit, because compiling a query costs far more here than running it. Without it, the same query took 24 to 86 ms. Other services are not affected.
+
 ## Captured data
 
 Everything a honeypot recorded is untrusted, including user names, messages, event types and attributes. The API returns it as JSON strings with markup characters escaped, `nosniff` and a policy that blocks all content. The [web interface](frontend.md#security) shows these values as text and never as HTML, links or styles.
 
-Event lists, details and alert evidence mask credential-like values as `[masked]`:
+Event lists, details, alert evidence and exports mask credential-like values as `[masked]`:
 
 - fields named like a password, secret, token, key, cookie or authorization;
 - the password in Cowrie's login messages, and other copies of a password of four or more characters in the same event;
@@ -105,9 +108,11 @@ Operational data is the default. `includeTestActivity=true` adds [known test act
 | 404 | `not_found` | No such item or path |
 | 409 | `settings_changed` | Someone changed the settings first. Load them again |
 | 409 | `assessment_conflict` | For example, comparing an unfinished assessment |
+| 409 | `export_in_progress` | Another export is being written. Try again when it is finished |
 | 413, 415 | `request_too_large`, `unsupported_media_type` | Body too large or not JSON |
 | 421 | `unknown_host` | Host name not allowed |
 | 422 | `selection_too_large` | More than 5,000 events to correlate. Narrow the filters |
+| 422 | `export_too_large`, `nothing_to_export` | More than 10,000 events match, or none |
 | 429 | `too_many_attempts` | Wait for the seconds in `Retry-After` |
 | 500 | `internal_error` | Unexpected failure |
 
@@ -118,13 +123,17 @@ Operational data is the default. `includeTestActivity=true` adds [known test act
 | `POST /auth/sign-in` | Sign in with `username` and `password` |
 | `GET /auth/session` | Current user, CSRF token and expiry. This also counts as activity |
 | `POST /auth/sign-out` | End the session (204) |
-| `GET /overview` | Totals, activity over time, breakdowns, 5 latest alerts and honeypot status. Optional `from`, `to` |
+| `GET /overview` | Totals, activity over time, breakdowns, 5 latest alerts and honeypot status. Optional `from`, `to`, `timeZone` |
+| `GET /overview/week` | Today and the 6 days before it: events per hour, daily totals, the week before, and the same for each honeypot. Optional `timeZone` |
 | `GET /events` | Events in time order. Optional `from`, `to`, `sourceIp`, `instanceId`, `eventType`, `service`, `category`, `order` (`newest` or `oldest`), `limit`, `cursor`, and `relatedTo` with `relation` |
+| `GET /events/activity` | Number of matching events per hour or day. The filters of `GET /events`, and optional `timeZone` |
+| `POST /events/export` | All matching events as a [CSV file](#csv-export). Changes nothing |
 | `GET /event-filters` | Instances, event types and services of stored events, at most 100 of each |
 | `GET /events/{id}` | One event with masked attributes, and the `alerts` that use it as evidence |
 | `GET /events/{id}/raw` | The exact captured text, unmasked. Each view is logged |
 | `GET /alerts` | Alerts, latest detection first. Optional `from`, `to`, `severity` (only `medium` exists), `sourceIp`, `instanceId`, `limit`, `cursor`. `total` counts all that match |
 | `GET /alerts/{id}` | One alert with its rule, explanation and evidence events |
+| `GET /alerts/{id}/source` | Everything recorded from the alert's source IP, counted by honeypot and event type |
 | `GET /alerts/{id}/correlations` | Related events from the same source IP across honeypots, within an hour of the alert. Optional `windowSeconds`, `limit`, `offset` |
 | `GET /correlations` | The same for any range up to 31 days. Requires `from` and `to`; optional `sourceIp`, `instanceId`, `service`, `windowSeconds`, `limit`, `offset` |
 | `GET /detection-settings` | Current rule settings |
@@ -137,23 +146,62 @@ Operational data is the default. `includeTestActivity=true` adds [known test act
 | `GET /honeypots/{id}/assessments` | History, newest first. Optional `limit`, `before`; the next page is `nextBefore` |
 | `GET /honeypots/{id}/assessments/latest` | `{ "report": … }`, or `null` if never assessed |
 | `GET /assessments/{id}` | A full report |
+| `GET /report` | [Activity report](#report) for one period. Requires `from`; optional `to` |
 | `GET /assessments/comparison?first=…&second=…` | Two completed assessments of one honeypot, check by check |
 
-`includeTestActivity` applies to the overview, events, alerts and correlations.
+`includeTestActivity` applies to the overview, events, export, alerts, correlations and report.
 
 `GET /health` and `GET /ready`, outside the base path, need no sign-in and return only a status.
 
 ### Rules to know
 
-- **Activity:** points are per hour if `from` is given and the period is 3 days or less, otherwise per day. A count of 0 means that a registered honeypot delivered something in that period, such as test activity, so collection was working at some time in it. A period without such a record is omitted: it may have been quiet or not collected. At most the latest 1,000 points are returned.
+- **Time zone:** `timeZone` is an IANA name such as `Africa/Cairo`, default `UTC`. It decides where an hour or a day starts, also for zones with a half-hour offset. Results are still UTC times.
+- **Failed logins:** Cowrie's `cowrie.login.failed`, and OpenCanary's FTP (`2000`) and HTTP (`3001`) login attempts, because OpenCanary never accepts one. The detection rule still counts Cowrie logins only.
+- **Failed logins of an alert:** `failedLogins` counts the logins that raised the alert and those after them, until none came for a full time window. It looks at most one day ahead and counts at most 5,000; `countIsMinimum` is then true. `offsetsMs` gives the first 200 times in milliseconds after the first login. This is calculated for display and does not change the alert.
+- **Week:** `available` is false for a day on which nothing was delivered, so its zeros mean "not known". `previous` is `null` unless something was delivered on every day of both weeks. It covers the week before up to the same time of day.
+- **Activity:** points are per hour if `from` is given and the period is 3 days or less (8 days for `GET /events/activity`), otherwise per day. In the overview, `instances` splits each point by honeypot. In the overview, a count of 0 means that a registered honeypot delivered something in that period, such as test activity, so collection was working at some time in it. A period without such a record is omitted: it may have been quiet or not collected. At most the latest 1,000 points are returned.
 - **Event totals:** `total` counts all matching events, not only the page. Counting stops at 100,000; `totalIsMinimum` is then true.
 - **Related events:** `relatedTo` is an event ID and `relation` is `source` (same source IP) or `session` (same session on the same honeypot). The server looks up the shared value, so it never appears in an address. Other filters still apply. The answer is 404 if the event does not exist or has no such value. A relation does not prove one attacker.
-- **Breakdowns:** the 20 most frequent values of each kind.
+- **Breakdowns:** the 20 most frequent values of each kind, and the 5 most frequent source IPs.
 - **Honeypot status:** taken from the availability checks of the latest completed assessment. `available` or `unavailable` applies as of `statusAsOf`, not now. It is `unknown` if the honeypot was never assessed (`never_assessed`), the assessment is more than 24 hours old (`outdated`), or those checks could not run (`not_assessed`). Show `latestAssessment.overallResult` separately: an available honeypot can still have failed other checks.
 - **Repeated requests:** a page that repeats a `GET` by itself must send `X-Background: 1`. The session is checked as usual, but its idle time is not extended.
 - **Assessment requests:** a request stays `pending` until [`assess.py`](assurance.md#requested-assessments) runs on the Docker host. The API cannot start it.
 - **Detection settings:** send the `revisionId` you loaded as `baseRevisionId`. A change adds a revision and applies to later events; counting starts again. Earlier alerts keep their settings. Sending equal values changes nothing.
 - **Correlation:** a shared source IP suggests a relation but does not prove one actor. At most 100 evidence events are returned per group, and `evidenceTruncated` shows when there are more.
+
+### CSV export
+
+`POST /events/export` takes the filters of `GET /events` in a JSON body, with lists instead of repeated parameters and without `limit` and `cursor`. This keeps captured values out of addresses, and the CSRF token is required. The list and the export share their filter code, so both select the same events.
+
+```json
+{ "from": "2026-01-14T00:00:00Z", "service": ["ssh"], "includeTestActivity": false, "order": "newest" }
+```
+
+| Topic | Behavior |
+| --- | --- |
+| Columns | `time_utc`, `instance_id`, `service`, `event_type`, `source_ip`, `source_port`, `session_id`, `username`, `password`, `command_or_path`, `test_activity` |
+| File | UTF-8 with a byte order mark, named `hia-events-<UTC date and time>.csv` |
+| Limit | 10,000 rows. If more match, nothing is exported. One export at a time |
+| Reading | In batches of 50 events, waiting for a slow browser, so the file is never held in memory |
+| Log | User and number of rows, without filters or captured data |
+
+Values match the stored data, with these exceptions:
+
+1. Credentials are masked by the same rules as on the pages.
+2. A value that starts with `=`, `+`, `-`, `@`, a tab or a line break, also after spaces, gets an apostrophe in front, so that a spreadsheet does not run it as a formula.
+3. Hidden characters are written out, such as `\u{202e}`.
+
+The original record is never included.
+
+### Report
+
+`GET /report` reads everything in one database snapshot, so the totals agree with each other. The period is at most 366 days. The response contains:
+
+- `totals`, `eventTypes`, and `services` by honeypot;
+- the latest 100 `alerts`, with the settings used for each, and the current `rule`. `totals.alerts` counts all of them;
+- for each honeypot, the latest assessment that was completed in the period, with all counts and every check that did not pass. `assessment` is `null` if there was none.
+
+It contains no passwords, commands, session IDs or original records.
 
 ## Example responses
 
@@ -175,13 +223,14 @@ All values are invented.
 ```json
 {
   "from": "2026-01-14T00:00:00Z", "to": null, "includesTestActivity": false,
-  "totals": { "events": 42, "uniqueSourceIps": 3, "honeypots": 2, "alerts": 1 },
-  "activity": { "bucket": "hour", "points": [{ "start": "2026-01-14T08:00:00Z", "count": 42 }] },
+  "totals": { "events": 42, "uniqueSourceIps": 3, "failedLogins": 42, "honeypots": 2, "alerts": 1 },
+  "activity": { "bucket": "hour", "points": [{ "start": "2026-01-14T08:00:00Z", "count": 42, "instances": { "cowrie-lab": 30, "opencanary-lab": 12 } }] },
   "breakdown": {
     "instances": [{ "value": "cowrie-lab", "count": 30 }, { "value": "opencanary-lab", "count": 12 }],
     "categories": [{ "value": "authentication", "count": 42 }],
     "services": [{ "value": "ssh", "count": 30 }, { "value": "http", "count": 12 }],
-    "eventTypes": [{ "value": "cowrie.login.failed", "count": 30 }, { "value": "3001", "count": 12 }]
+    "eventTypes": [{ "value": "cowrie.login.failed", "count": 30 }, { "value": "3001", "count": 12 }],
+    "sources": [{ "value": "192.0.2.10", "count": 40 }, { "value": "192.0.2.11", "count": 1 }, { "value": "192.0.2.12", "count": 1 }]
   },
   "recentAlerts": [],
   "honeypots": [{
@@ -196,6 +245,27 @@ All values are invented.
 ```
 
 `recentAlerts` holds items like those of `GET /alerts`.
+
+`GET /overview/week?timeZone=Africa/Cairo`, shortened to one hour, day and honeypot
+
+```json
+{
+  "from": "2026-01-07T22:00:00Z", "timeZone": "Africa/Cairo", "includesTestActivity": false,
+  "hours": [{ "start": "2026-01-14T08:00:00Z", "count": 42 }],
+  "days": [{ "start": "2026-01-13T22:00:00Z", "available": true, "events": 42, "uniqueSourceIps": 3, "failedLogins": 42, "alerts": 1 }],
+  "totals": { "events": 42, "uniqueSourceIps": 3, "failedLogins": 42, "alerts": 1 }, "previous": null,
+  "instances": [{
+    "instanceId": "cowrie-lab", "events": 30, "uniqueSourceIps": 2, "alerts": 1,
+    "days": [{ "start": "2026-01-13T22:00:00Z", "count": 30, "available": true }], "services": [{ "value": "ssh", "count": 30 }]
+  }]
+}
+```
+
+`GET /events/activity?service=ssh`. `of` counts the events of the same period without the other filters.
+
+```json
+{ "from": null, "to": null, "bucket": "day", "points": [{ "start": "2026-01-14T00:00:00Z", "count": 30 }], "of": 42, "ofIsMinimum": false, "includesTestActivity": false }
+```
 
 `GET /events?service=ssh&limit=1`
 
@@ -242,11 +312,12 @@ All values are invented.
     "key": "repeated_failed_authentication", "title": "Repeated failed authentication", "explanation": "Counts failed Cowrie logins …",
     "revisionId": "00000000-0000-4000-8000-000000000001", "threshold": 5, "windowSeconds": 60
   },
+  "failedLogins": { "count": 6, "countIsMinimum": false, "lastAt": "2026-01-14T08:15:20.000000Z", "offsetsMs": [0, 1000, 2000, 3000, 4000, 20000] },
   "evidence": []
 }
 ```
 
-`evidence` holds events like those of `GET /events`, in time order.
+`evidence` holds the events that raised the alert, like those of `GET /events` with `username` and the masked `password`, in time order.
 
 `GET /alerts/{id}/correlations`
 
@@ -284,7 +355,7 @@ All values are invented.
 }
 ```
 
-`GET /honeypots` returns `items` with the overview's honeypot fields plus `managementMode`, `sourceId`, `connection` and `expectedServices`. History returns `items` like `latestAssessment`, each with `instanceId`.
+`GET /honeypots` returns `items` with the overview's honeypot fields plus `managementMode`, `sourceId`, `connection` and `expectedServices`. History returns `items` like `latestAssessment`, each with `instanceId` and `results`, the status of every check by its ID.
 
 `GET /assessments/{id}`. The [assurance guide](assurance.md#backend-operations) explains reports and comparisons.
 

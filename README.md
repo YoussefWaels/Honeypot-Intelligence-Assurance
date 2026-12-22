@@ -182,7 +182,7 @@ Run `python infrastructure/assurance/assess.py cowrie-lab` (or `opencanary-lab`)
 
 Stage 10.1 adds the web API with administrator sign-in, on `http://127.0.0.1:3100` and reachable only from this computer. It serves events, alerts, detection settings, honeypot status and assessments. See the [web API guide](docs/web-api.md) for setup, creating the first user, endpoints and limitations.
 
-Stages 10.2 to 10.4 add the web interface at the same address: sign-in, an overview, honeypot status and details, an event explorer with a timeline, alerts with their evidence, detection settings, and assessments with reports, history and comparison. See the [web interface guide](docs/frontend.md).
+Stages 10.2 to 10.4 add the web interface at the same address: sign-in, an overview, honeypot status and details, an event explorer with a timeline, alerts with their evidence, detection settings, and assessments with reports, history and comparison. See the [web interface guide](docs/frontend.md). The redesign adds a CSV export of the filtered events and an activity report to print or save as PDF.
 
 An assessment started in the interface waits for the assessment runner. Start it in the project folder on the Docker host and leave it open:
 
