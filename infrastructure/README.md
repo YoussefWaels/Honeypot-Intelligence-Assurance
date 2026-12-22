@@ -658,3 +658,30 @@ python infrastructure/ingestion/verify_python_tls.py
 The Python verifier uses the existing Cowrie image as a temporary non-root client attached only to the ingestion network. It explicitly enables strict X.509 checks, verifies the trusted health endpoint, and confirms that an untrusted CA and incorrect hostname are rejected. It does not attach either honeypot to the backend network. The old TLS files remain in the ignored secrets directory for controlled recovery. The `--tls-only` option is a one-time migration to `tls-v2`, and certificate renewal requires a separate coordinated rotation procedure.
 
 On 22 December 2026, offline inspection confirmed the certificate signatures, server private-key match and all listed extensions. Python 3.13.5 strict verification passed the trusted HTTPS request and rejected both negative cases. Node.js and disposable Fluent Bit probes also rejected an untrusted CA and hostname mismatch. With the corrected chain, both real collectors delivered two new Cowrie and four new OpenCanary records with exact fingerprints and authenticated attribution. The four credential and registry files matched their pre-rotation fingerprints, and all named volumes remained present. Backend typecheck, build and all 56 tests passed. The old backend report could not be read with the new CA immediately before recreation, so its final receipt count was not independently captured at rotation time.
+
+## Stage 4.1 — RabbitMQ infrastructure
+
+The optional `messaging` profile runs RabbitMQ 4.4.2 pinned to its image digest. The 4.4 series is community-supported through July 2027 according to [RabbitMQ release information](https://www.rabbitmq.com/release-information). Only the broker is initially attached to the internal, isolated `messaging_lab` network. No AMQP, management or metrics ports are published; plugins are disabled. The existing ingestion sink is unchanged at this stage.
+
+The `hia` virtual host has separate generated `hia-app` and `hia-verify` users with no administrative tags. The application is restricted to `hia.raw` resources and cannot consume from application queues; the verification user is restricted to uniquely named `hia.verify.*` resources. Definitions contain salted password hashes; the separate password files and definitions are ignored by Git. Protect the entire secrets directory and back it up securely alongside the persistent broker data. Re-running the generator refuses to replace existing files. Permissions and identities are imported at broker startup; editing credentials requires coordinated rotation and corresponding definitions updates, not regeneration of existing ingestion credentials.
+
+The `rabbitmq_data` named volume retains broker state. The service runs as UID/GID 999 with a read-only root, dropped capabilities, no-new-privileges, 384 MiB memory including swap, 0.5 CPU, two Erlang schedulers, a 60% memory watermark, and a 100 MB disk-free alarm. The health check requires the AMQP listener, not just an Erlang node. These limits are laboratory settings, not a production sizing guarantee.
+
+From the repository root, after existing Phase 3 services are running:
+
+```powershell
+# Once only; does not replace existing secrets.
+python infrastructure/rabbitmq/generate_secrets.py
+npm.cmd --prefix backend ci
+docker compose -f infrastructure/compose.yaml --profile messaging config --quiet
+docker compose -f infrastructure/compose.yaml --profile messaging up -d --no-deps --wait rabbitmq
+python infrastructure/rabbitmq/verify_runtime.py
+```
+
+The verifier uses an isolated temporary client, authenticates both correctly and incorrectly, checks a forbidden resource, publishes a persistent confirmed message to a uniquely named durable test queue, restarts the broker, and checks and removes that message and its temporary queue and exchange. It requires the existing `hia-backend:stage-2.5` image and installed backend dependencies. A failed verification prints the synthetic resource identifier for diagnosis; do not remove unrelated queues. For recovery, retain both `rabbitmq_data` and the secret files and start the service again. Never use `down -v` or remove existing volumes. Stop only the broker with:
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile messaging stop rabbitmq
+```
+
+Stage 4.1 runtime verification: the broker became healthy, accepted the application identity and rejected an incorrect password and an out-of-scope declaration. A confirmed persistent test message survived a controlled restart and was recovered. Network inspection showed only RabbitMQ on the messaging network and no host port bindings; connection probes from the existing Cowrie, OpenCanary and ingestion networks failed. Fresh controlled source events reached the existing temporary sink with matching fingerprints and attribution. One initial baseline check encountered Cowrie's normal date-based log rotation; a subsequent check passed. A snapshot showed RabbitMQ at 103.6 MiB and 0.23% CPU; resource use varies. The pre-existing 56 backend tests, type check and build passed. These checks do not demonstrate production availability or delivery guarantees.
