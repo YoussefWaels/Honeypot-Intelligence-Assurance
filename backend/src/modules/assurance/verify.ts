@@ -6,6 +6,8 @@ import { labInstances } from './lab.js';
 import { AssuranceError } from './model.js';
 import { AssuranceRepository } from './repository.js';
 import { AssuranceService } from './service.js';
+import { fileInput } from './input.js';
+import { createPlatformChecks } from './platform-checks.js';
 
 /** Uses the restricted application role; everything is rolled back. */
 async function main(): Promise<void> {
@@ -28,11 +30,11 @@ async function main(): Promise<void> {
     await assert.rejects(repository.register({ ...instance, instanceId: `other-${suffix}` }), AssuranceError);
     assert.deepEqual(await repository.find(instance.instanceId), instance);
 
-    const service = new AssuranceService(repository);
-    const placeholder = await service.assess(instance.instanceId);
-    assert.equal(placeholder.state, 'completed'); assert.equal(placeholder.overallResult, 'Not Assessed');
-    assert.equal(placeholder.checks.length, 4); assert.ok(placeholder.checks.every((c) => c.status === 'Not Assessed'));
-    assert.ok(Date.parse(placeholder.completedAt!) >= Date.parse(placeholder.startedAt));
+    const service = new AssuranceService(repository, createPlatformChecks({ input: fileInput('/nonexistent'), quarantineCount: async () => 0 }));
+    const unavailable = await service.assess(instance.instanceId);
+    assert.equal(unavailable.state, 'completed'); assert.equal(unavailable.overallResult, 'Not Assessed');
+    assert.ok(unavailable.checks.every((c) => c.status === 'Not Assessed' || c.checkId === 'pipeline.postgresql'));
+    assert.ok(Date.parse(unavailable.completedAt!) >= Date.parse(unavailable.startedAt));
     const passed = await new AssuranceService(repository, [{ id: 'synthetic', category: 'health',
       run: async () => ({ status: 'Passed', evidence: { list: ['a'], n: 1 } }) }]).assess(instance.instanceId);
     assert.equal(passed.overallResult, 'Passed'); assert.deepEqual(passed.checks[0]!.evidence, { list: ['a'], n: 1 });

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { checkTimeout, currentChecks, runCheck, validateChecks, type AssuranceCheck } from './checks.js';
+import { checkTimeout, runCheck, validateChecks, type AssuranceCheck } from './checks.js';
 import { AssuranceError, identifierSchema, overallResult, type Assessment, type CheckStatus, type HoneypotInstance } from './model.js';
 import type { AssuranceRepository } from './repository.js';
 
@@ -8,7 +8,7 @@ const RECORDING_MARGIN_MS = 60_000;
 
 export class AssuranceService {
   constructor(private readonly repository: Pick<AssuranceRepository, 'list' | 'find' | 'start' | 'record' | 'complete' | 'interrupt' | 'get'>,
-    private readonly checks: readonly AssuranceCheck[] = currentChecks) { validateChecks(checks); }
+    private readonly checks: readonly AssuranceCheck[]) { validateChecks(checks); }
 
   listInstances(): Promise<HoneypotInstance[]> { return this.repository.list(); }
 

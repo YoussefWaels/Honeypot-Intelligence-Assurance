@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type pg from 'pg';
-import { currentChecks, runCheck, type AssuranceCheck, type CheckOutcome } from '../src/modules/assurance/checks.js';
+import { runCheck, type AssuranceCheck, type CheckOutcome } from '../src/modules/assurance/checks.js';
 import { labInstances } from '../src/modules/assurance/lab.js';
 import { AssuranceError, instanceSchema, overallResult, type Assessment, type CheckResult, type CheckStatus, type HoneypotInstance } from '../src/modules/assurance/model.js';
 import { AssuranceRepository } from '../src/modules/assurance/repository.js';
@@ -127,16 +127,10 @@ describe('check execution', () => {
 describe('assessments', () => {
   it('assesses only registered instances', async () => {
     const { repository } = memory();
-    const service = new AssuranceService(repository);
+    const service = new AssuranceService(repository, []);
     for (const id of ['unknown', '', "x' OR true --"]) await expect(service.assess(id)).rejects.toThrow('Instance is not registered');
     expect(repository.start).not.toHaveBeenCalled();
     for (const id of ['not-a-uuid', '7a0a4d0e-6b43-4f0f-8a53-9d3a5a0b1c2d']) await expect(service.getAssessment(id)).rejects.toBeInstanceOf(AssuranceError);
-  });
-  it('reports every category as Not Assessed until real checks exist', async () => {
-    const result = await new AssuranceService(memory().repository, currentChecks).assess('cowrie-lab');
-    expect(result).toMatchObject({ state: 'completed', overallResult: 'Not Assessed' });
-    expect(result.checks.map((c) => [c.category, c.status])).toEqual([
-      ['health', 'Not Assessed'], ['configuration', 'Not Assessed'], ['network', 'Not Assessed'], ['pipeline', 'Not Assessed']]);
   });
   it('leaves a stopped assessment interrupted without an overall result', async () => {
     const { repository } = memory();

@@ -27,7 +27,8 @@ services:
     cpus: 0.5
     networks: [lab]
     healthcheck:
-      test: [CMD, rabbitmq-diagnostics, -q, check_port_listener, '5672']
+      # Running the tool first would create the Erlang cookie as root and stop the server from starting.
+      test: [CMD-SHELL, 'test -s /var/lib/rabbitmq/.erlang.cookie && rabbitmq-diagnostics -q check_port_listener 5672']
       interval: 5s
       timeout: 5s
       retries: 30

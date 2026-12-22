@@ -174,6 +174,6 @@ See the [Phase 4 operating and verification guide](infrastructure/README.md#stag
 
 Internal modules provide event statistics, cross-honeypot correlation and a repeated failed-authentication rule. The worker analyzes newly normalized events automatically and stores evidence-linked alerts; by default, five Cowrie login failures from one source IP within 60 seconds create one alert. There is no alert API or interface yet. See the [intelligence guide](docs/intelligence.md) for behavior, verification and limitations.
 
-## Phase 8, Stage 8.1 - assurance foundation
+## Phase 8, Stages 8.1 and 8.2 - honeypot assurance
 
-An operator command registers the laboratory honeypots, runs assessments and shows their results. Until the real checks are added in later stages, every assessment reports Not Assessed. See the [assurance guide](docs/assurance.md) for commands, result rules and limitations.
+Run `python infrastructure/assurance/assess.py cowrie-lab` (or `opencanary-lab`) to check a laboratory honeypot's services, isolation, container settings and event pipeline components. Event collection itself is not checked yet, so a healthy honeypot currently reports Not Assessed overall. See the [assurance guide](docs/assurance.md) for the checks, access rules, probe side effects and limitations.

@@ -87,10 +87,3 @@ export async function runCheck(check: AssuranceCheck, instance: HoneypotInstance
     endedAt: new Date(Math.max(Date.now(), startedAt.getTime())).toISOString(),
     evidence: cleanEvidence(outcome.evidence), recommendation: outcome.recommendation === undefined ? null : clean(outcome.recommendation) };
 }
-
-/** Placeholders keep every category visibly unassessed. Replace each one as its real checks are added. */
-export const currentChecks: readonly AssuranceCheck[] = CHECK_CATEGORIES.map((category) => ({
-  id: `${category}.not-implemented`, category,
-  run: async () => ({ status: 'Not Assessed', evidence: { reason: 'not_implemented' },
-    recommendation: 'No check exists for this category yet; do not treat it as assessed.' }),
-}));
