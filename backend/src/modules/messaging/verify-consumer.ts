@@ -5,6 +5,7 @@ import { connect } from 'amqplib';
 import { createDatabasePool } from '../database/pool.js';
 import { RawEventRepository } from '../database/repository.js';
 import { RawEventConsumer } from './consumer.js';
+import type { RejectedMessage } from './quarantine.js';
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function waitFor(predicate: () => boolean): Promise<void> {
@@ -28,10 +29,12 @@ async function main(): Promise<void> {
   const offlineRepository = new RawEventRepository(offlinePool);
   const event = { version: 1, eventId: randomUUID(), sourceId: 'stage53-synthetic', sourceType: 'cowrie',
     receivedAt: '2026-01-02T03:04:05.000Z', rawEvent: '{  "synthetic": "\u03a9", "order": [2,1] }' };
-  let failures = 0; let success = 0; let pauses = 0;
-  const log = { info: () => {}, warn: () => { failures++; }, error: () => { pauses++; } };
+  let failures = 0; let success = 0; const rejected: RejectedMessage[] = [];
+  const log = { info: () => {}, warn: (message: string) => { if (message.startsWith('Event processing unavailable')) failures++; }, error: () => {} };
   const store = { insert: async (envelope: typeof event) => { if (failures === 0) return offlineRepository.insert(envelope);
-    const result = await repository.insert(envelope); success++; return result; } };
+    const result = await repository.insert(envelope); success++; return result; },
+    // Captured in memory so this check never adds rows to the durable quarantine.
+    quarantine: async (message: RejectedMessage) => { rejected.push(message); } };
   const consumer = new RawEventConsumer({ ...options, topology: { queue, exchange, routingKey: 'raw' } }, store, log);
   const publish = async (body: unknown, id: string) => {
     channel.publish(exchange, 'raw', Buffer.from(JSON.stringify(body)), { persistent: true, messageId: id });
@@ -53,22 +56,15 @@ async function main(): Promise<void> {
     await waitFor(() => success === 3);
     assert.equal((await repository.findByPublicationId(distinct.eventId))?.rawEvent, event.rawEvent);
     await publish({ ...event, rawEvent: '{"changed":true}' }, event.eventId);
-    await waitFor(() => pauses > 0);
-    assert.equal(success, 3);
-    await consumer.close();
-    const rejected = await channel.get(queue, { noAck: false });
-    assert.ok(rejected); channel.ack(rejected);
-    let invalidPaused = false;
-    const invalidConsumer = new RawEventConsumer({ ...options, topology: { queue, exchange, routingKey: 'raw' } }, repository,
-      { info: () => {}, warn: () => {}, error: () => { invalidPaused = true; } });
-    try {
-      invalidConsumer.start();
-      await publish({ ...event, version: 2 }, event.eventId);
-      await waitFor(() => invalidPaused);
-      await invalidConsumer.close();
-      const invalid = await channel.get(queue, { noAck: false }); assert.ok(invalid); channel.ack(invalid);
-    } finally { await invalidConsumer.close(); }
-    console.log('Isolated RabbitMQ to PostgreSQL verified: recovery, persistence, exact raw event, redelivery, conflict and invalid retention.');
+    await waitFor(() => rejected.length === 1);
+    assert.equal(rejected[0]!.reason, 'publication_conflict');
+    await publish({ ...event, version: 2 }, event.eventId);
+    await waitFor(() => rejected.length === 2);
+    assert.equal(rejected[1]!.reason, 'invalid_envelope');
+    await publish(distinct, distinct.eventId); // A valid delivery continues after both rejections.
+    await waitFor(() => success === 4);
+    assert.equal((await repository.findByPublicationId(event.eventId))?.rawEvent, event.rawEvent);
+    console.log('Isolated RabbitMQ to PostgreSQL verified: recovery, persistence, exact raw event, redelivery, conflict and invalid rejection without blocking.');
   } finally { await consumer.close(); await offlinePool.end(); await pool.end(); await channel.deleteQueue(queue); await channel.close(); await connection.close(); }
 }
 main().catch(() => { console.error('Isolated consumer verification failed'); process.exitCode = 1; });

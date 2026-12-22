@@ -1,10 +1,11 @@
-"""Exercise the real worker process with genuine Cowrie failures in the isolated Phase 7.5 project.
+"""Exercise the real worker process in the isolated project: detection, recovery and message quarantine.
 
 Requires the isolated postgres and rabbitmq services, already migrated. Adds uniquely named
 synthetic records there and never contacts the operational project. The second burst needs a
 real 60-second quiet gap, so a run takes roughly three minutes. Payloads are never printed.
 """
 
+import base64
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
@@ -21,7 +22,7 @@ CLIENT = f"{PROJECT}-client"
 PYTHON = "/cowrie/cowrie-env/bin/python3"
 LOG = "/cowrie/cowrie-git/var/log/cowrie/cowrie.json"
 RUN = uuid.uuid4().hex[:12]
-SOURCE, CANARY, HISTORY = (f"phase75-{name}-{RUN}" for name in ("worker-cowrie", "worker-canary", "history"))
+SOURCE, CANARY, HISTORY, SKEWED = (f"phase75-{name}-{RUN}" for name in ("worker-cowrie", "worker-canary", "history", "skewed"))
 QUEUE, EXCHANGE = "hia.raw.events", "hia.raw.exchange"
 
 
@@ -62,7 +63,8 @@ def publish(messages):
       await ch.assertExchange('hia.raw.exchange', 'direct', { durable: true });
       await ch.assertQueue('hia.raw.events', { durable: true });
       await ch.bindQueue('hia.raw.events', 'hia.raw.exchange', 'raw');
-      for (const m of input) ch.publish('hia.raw.exchange', 'raw', Buffer.from(JSON.stringify(m)), { persistent: true, messageId: m.eventId });
+      for (const m of input) ch.publish('hia.raw.exchange', 'raw', m.base64 ? Buffer.from(m.base64, 'base64') : Buffer.from(JSON.stringify(m)),
+        { persistent: true, messageId: m.base64 ? m.messageId : m.eventId });
       await ch.waitForConfirms(); await c.close();""", messages)
 
 
@@ -128,7 +130,7 @@ def real_failures(count):
 
 
 def setup():
-    require(sql("SELECT max(version) FROM hia.schema_migrations") == "5", "Isolated database is not migrated")
+    require(sql("SELECT max(version) FROM hia.schema_migrations") == "6", "Isolated database is not migrated")
     users = docker("exec", MQ, "rabbitmqctl", "-q", "list_users")
     if "hia-consumer" not in users:
         docker("exec", MQ, "rabbitmqctl", "-q", "add_user", "hia-consumer", "phase75-synthetic-consumer")
@@ -143,7 +145,89 @@ def setup():
         "print('ready' if any(':08AE ' in l and ' 0A ' in l for l in open('/proc/net/tcp')) else '')", check=False))
 
 
+def delivery(content, message_id):
+    """An arbitrary broker message; content is sent byte for byte."""
+    return {"base64": base64.b64encode(content).decode(), "messageId": message_id}
+
+
+def stored(messages):
+    return sql(f"SELECT count(*) FROM hia.raw_events WHERE publication_id IN ({in_ids(messages)})") == str(len(messages))
+
+
+def quarantined():
+    return int(sql("SELECT count(*) FROM hia.quarantined_messages"))
+
+
+def verify_quarantine(existing, canary_raw):
+    valid = lambda: envelope(CANARY, "opencanary", canary_raw)
+    as_bytes = lambda value: json.dumps(value).encode()
+    start = quarantined()
+    original = f"SELECT md5(raw_event::text) FROM hia.raw_events WHERE publication_id='{existing['eventId']}'"
+    before = sql(original)
+    invalid, nul, mismatch = {**valid(), "version": 2}, {**valid(), "rawEvent": "\0"}, valid()
+    cases = [("invalid_envelope", delivery(as_bytes(invalid), invalid["eventId"])),
+             ("invalid_envelope", delivery(b"\xff\x00{not json " + RUN.encode(), None)),
+             ("invalid_envelope", delivery(as_bytes(mismatch), "other-id")),
+             ("publication_conflict", delivery(as_bytes({**existing, "rawEvent": "{}"}), existing["eventId"])),
+             ("unpersistable_envelope", delivery(as_bytes(nul), nul["eventId"]))]
+    later = [valid() for _ in cases]
+    publish([m for (_, bad), good in zip(cases, later) for m in (bad, good)])
+    wait("valid events after rejected messages", lambda: stored(later) and queued() == 0)
+    require(quarantined() == start + len(cases), "Unexpected quarantine count")
+    for reason, bad in cases:
+        rows = sql(f"SELECT reason, quarantined_at IS NOT NULL FROM hia.quarantined_messages WHERE content=decode('{bad['base64']}','base64')")
+        require(rows == f"{reason}|t", "Quarantined reason or bytes differ")
+    require(sql(original) == before, "A conflict changed the original event")
+    state = status()
+    require(state[0][0] == 200 and state[0][1]["quarantined"] == start + len(cases) and state[1][0] == 200, "Status output differs")
+    print("5 rejected messages interleaved with 5 valid: exact bytes quarantined, every valid event stored", flush=True)
+
+    publish([bad for _, bad in cases])
+    docker("restart", WORKER)
+    wait("worker readiness", ready)
+    wait("redelivered rejections", lambda: queued() == 0)
+    require(quarantined() == start + len(cases), "Redelivery duplicated a quarantine row")
+    print("Redelivery and restart: no duplicate quarantine rows", flush=True)
+
+    waiting = lambda: (lambda v: bool(v) and v[0][1]["worker"] == "backoff" and v[1][0] == 503 and v[1][1]["analysis"] == "waiting")(status())
+    sql("REVOKE INSERT ON hia.quarantined_messages FROM hia_app")
+    blocked, after = {**valid(), "version": 3}, valid()
+    publish([blocked, after])
+    wait("backoff while quarantine is unavailable", waiting)
+    require(queued() == 2 and quarantined() == start + len(cases) and not stored([after]), "Message was not retained")
+    sql("GRANT INSERT ON hia.quarantined_messages TO hia_app")
+    wait("quarantine recovery", lambda: stored([after]) and queued() == 0)
+    require(quarantined() == start + len(cases) + 1, "Message was not quarantined after recovery")
+    print("Failed quarantine write: message retained, /analysis 503 waiting, both messages completed after recovery", flush=True)
+
+    during = valid()
+    docker("pause", PG)
+    try:
+        publish([during])
+        # Analysis also loses the database here, so it may report its own backoff instead of waiting.
+        wait("backoff during database outage", lambda: (lambda v: bool(v) and v[0][1]["worker"] == "backoff"
+             and v[0][0] == v[1][0] == 503)(status()), 60)
+        require(int(docker("exec", MQ, "rabbitmqctl", "-q", "list_queues", "-p", "hia", "messages").split()[-1]) == 1,
+                "Event was not retained during the database outage")
+    finally:
+        docker("unpause", PG)
+    wait("database recovery", lambda: stored([during]) and queued() == 0, 60)
+    docker("exec", MQ, "rabbitmqctl", "-q", "close_all_connections", "synthetic broker failure")
+    reconnected = valid()
+    publish([reconnected])
+    wait("broker recovery", lambda: stored([reconnected]) and queued() == 0)
+    require(quarantined() == start + len(cases) + 1, "A temporary failure was quarantined")
+    print("Database and broker outages: events retried and stored, none quarantined", flush=True)
+
+    for statement in ("SELECT content FROM hia.quarantined_messages", "UPDATE hia.quarantined_messages SET reason=reason",
+                      "DELETE FROM hia.quarantined_messages"):
+        result = subprocess.run(["docker", "exec", PG, "psql", "-U", "hia_app", "-d", "hia", "-c", statement], capture_output=True, timeout=30)
+        require(b"permission denied" in result.stderr, "Application role has excess quarantine access")
+    print("Application role cannot read content, update or delete", flush=True)
+
+
 def cleanup():
+    docker("unpause", PG, check=False)
     docker("rm", "-f", "-v", WORKER, COWRIE, CLIENT, check=False)
     for expression in (f'rabbit_amqqueue:delete_with(rabbit_misc:r(<<"hia">>, queue, <<"{QUEUE}">>), false, false, <<"phase75">>).',
                        f'rabbit_exchange:delete(rabbit_misc:r(<<"hia">>, exchange, <<"{EXCHANGE}">>), false, <<"phase75">>).'):
@@ -231,25 +315,13 @@ def main():
     print("Worker restarted, 8 redeliveries: still 1 alert, no duplicate events", flush=True)
 
     # These checks also use up the quiet gap that the second burst needs.
-    for label, bad in (("invalid envelope", {**envelope(SOURCE, "cowrie", "{}"), "version": 2}),
-                       ("conflicting UUID", {**first[0], "rawEvent": "{}"})):
-        later = [envelope(CANARY, "opencanary", canary[0]["rawEvent"])]
-        wait("worker readiness", ready)
-        publish([bad] + later)
-        wait("paused worker", lambda: (status() or [[0, {}]])[0][1].get("worker") == "paused")
-        time.sleep(3)
-        blocked = lambda: sql(f"SELECT count(*) FROM hia.raw_events WHERE publication_id IN ({in_ids(later)})") == "0"
-        state = status()
-        require(state[0][0] == 503 and blocked() and queued() == 2, "Expected the later event to be blocked")
-        docker("restart", WORKER)
-        wait("paused again", lambda: (status() or [[0, {}]])[0][1].get("worker") == "paused")
-        require(blocked() and queued() == 2, "Restart unexpectedly cleared the blockage")
-        docker("stop", WORKER)
-        docker("exec", MQ, "rabbitmqctl", "-q", "purge_queue", "-p", "hia", QUEUE)
-        docker("start", WORKER)
-        print(f"{label}: worker paused (503), analysis {state[1][1]['analysis']}, later valid event blocked, also after restart", flush=True)
+    verify_quarantine(first[0], canary[0]["rawEvent"])
+    # A far-future source timestamp on another stream; the second burst must still alert there.
+    future = json.loads(first[0]["rawEvent"]) | {"timestamp": (datetime.now(timezone.utc) + timedelta(days=3650)).isoformat()}
     wait("worker readiness", ready)
     time.sleep(max(0, 62 - (time.monotonic() - ended)))
+    skewed = [envelope(SKEWED, "cowrie", json.dumps(future))]
+    publish(skewed)
     second = [envelope(SOURCE, "cowrie", r) for r in real_failures(5)]
     # Hold the analysis lock so two rows are certainly pending when the worker is killed.
     holder = subprocess.Popen(["docker", "exec", "-i", PG, "psql", "-qAt", "-U", "hia_admin", "-d", "hia"],
@@ -273,12 +345,19 @@ def main():
     require(alerts() == 2, "Second burst did not produce exactly one new alert")
     latest = sql(f"SELECT array_to_string(evidence_ids, ',') FROM hia.detection_alerts WHERE source_id='{SOURCE}' ORDER BY observed_from DESC LIMIT 1")
     require(latest == ",".join(m["eventId"] for m in second), "Second alert evidence differs")
+    skewed += [envelope(SKEWED, "cowrie", m["rawEvent"]) for m in second]
+    publish(skewed[1:])
+    wait("failures after a future timestamp", lambda: analyzed(skewed))
+    require(alerts(SKEWED) == 1, "A future timestamp silenced later failures")
+    require(sql(f"SELECT occurred_at > now() + interval '9 years' FROM hia.normalized_events WHERE raw_event_id='{skewed[0]['eventId']}'") == "t",
+            "Original timestamp was not kept")
+    print("Timestamp 10 years ahead: original kept, later failures still produced 1 alert", flush=True)
     everything = first + extra + second + canary + old
     require(analyzed(everything), "An event was skipped")
     print("Killed with 2 pending + 3 queued: all analyzed after start, second burst -> 2 alerts total", flush=True)
 
     logs = docker("logs", WORKER)
-    require("synthetic-invalid" not in logs and row["ip"] not in logs, "Worker logs contain event content")
+    require(not any(text in logs for text in ("synthetic-invalid", row["ip"], "not json", first[0]["eventId"])), "Worker logs contain event content")
     print("Isolated worker verification passed")
 
 

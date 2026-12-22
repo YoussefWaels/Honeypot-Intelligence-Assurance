@@ -130,6 +130,19 @@ async function migrate(): Promise<void> {
       );
       INSERT INTO hia.schema_migrations(version) VALUES (5);`);
     }
+    const quarantine = await client.query('SELECT 1 FROM hia.schema_migrations WHERE version = 6');
+    if (!quarantine.rowCount) {
+      await client.query(`CREATE TABLE hia.quarantined_messages (
+        delivery_sha256 bytea PRIMARY KEY CHECK (length(delivery_sha256) = 32),
+        reason text NOT NULL CHECK (reason IN ('invalid_envelope', 'publication_conflict', 'unpersistable_envelope')),
+        quarantined_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        message_id text, event_id text, source_id text, source_type text,
+        content bytea NOT NULL
+      );
+      INSERT INTO hia.schema_migrations(version) VALUES (6);`);
+    }
+    // The application can add and count quarantined messages but cannot read their content.
+    await client.query(`GRANT INSERT, SELECT (delivery_sha256, reason, quarantined_at) ON hia.quarantined_messages TO hia_app`);
     await client.query(`GRANT SELECT ON hia.analysis_configuration TO hia_app;
       GRANT SELECT, INSERT ON hia.analysis_events TO hia_app;
       GRANT SELECT, INSERT ON hia.analysis_streams TO hia_app;

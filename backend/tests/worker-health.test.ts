@@ -15,4 +15,10 @@ describe('worker health reporting', () => {
     const ready = createWorkerHealth(() => 'ready', async () => true);
     expect((await request(ready).get('/ready')).status).toBe(200);
   });
+  it('reports the quarantine count and is unready when it cannot be read', async () => {
+    const counted = await request(createWorkerHealth(() => 'ready', async () => true, undefined, async () => 3)).get('/ready');
+    expect(counted.status).toBe(200); expect(counted.body.quarantined).toBe(3);
+    const missing = await request(createWorkerHealth(() => 'ready', async () => true, undefined, async () => { throw new Error('missing'); })).get('/ready');
+    expect(missing.status).toBe(503); expect(missing.body).toMatchObject({ database: 'unavailable', quarantined: null });
+  });
 });

@@ -33,7 +33,7 @@ async function main(): Promise<void> {
     if (entered === 1) await gate;
     const result = await processor.insert(raw); completed++;
     return result;
-  } };
+  }, quarantine: async () => { throw new Error('Unexpected quarantine'); } };
   const consumer = new RawEventConsumer({ ...options, topology: { queue, exchange, routingKey: 'raw' } }, store,
     { info: () => {}, warn: () => {}, error: () => {} });
   const base = { version: 1, sourceId: 'stage65-broker-synthetic', sourceType: 'cowrie', receivedAt: new Date().toISOString() };
