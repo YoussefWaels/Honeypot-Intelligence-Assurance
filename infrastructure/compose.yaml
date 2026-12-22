@@ -68,6 +68,81 @@ services:
         target: /run/postgres/app-password
         read_only: true
         bind: {create_host_path: false}
+      - type: bind
+        source: ./postgres/secrets/web-password
+        target: /run/postgres/web-password
+        read_only: true
+        bind: {create_host_path: false}
+
+  # Operator command: creates a web user or changes a password, prompting for it. See docs/web-api.md.
+  web-user:
+    profiles: [database-tools]
+    image: hia-backend:phase-4
+    build: {context: ../backend}
+    user: "70:70"
+    networks: [database_lab]
+    dns: [127.0.0.1]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    entrypoint: ["node", "dist/modules/auth/cli.js"]
+    volumes:
+      - type: bind
+        source: ./postgres/secrets/password
+        target: /run/postgres/password
+        read_only: true
+        bind: {create_host_path: false}
+
+  web-api:
+    profiles: [web]
+    image: hia-backend:phase-4
+    build: {context: ../backend}
+    command: ["node", "--max-old-space-size=64", "dist/web.js"]
+    healthcheck:
+# A second Node.js process here would share, and could exhaust, this container's memory.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/3100 && printf 'GET /ready HTTP/1.0\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 200 '"]
+      interval: 30s
+      timeout: 10s
+      retries: 2
+      start_period: 15s
+    user: "1000:1000"
+    group_add: ["70"]
+    # Honeypots and collectors are on neither network.
+    networks: [web_lab, database_lab]
+    # Only this computer can connect. Never remove the address.
+    ports: ["127.0.0.1:3100:3100"]
+    dns: [127.0.0.1]
+    restart: "no"
+    read_only: true
+    privileged: false
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    stop_grace_period: 15s
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3100"
+      WEB_ORIGINS: http://127.0.0.1:3100,http://localhost:3100
+      DATABASE_HOST: postgres
+      DATABASE_NAME: hia
+      DATABASE_USER: hia_web
+      DATABASE_PASSWORD_FILE: /run/postgres/web-password
+    volumes:
+      - type: bind
+        source: ./postgres/secrets/web-password
+        target: /run/postgres/web-password
+        read_only: true
+        bind: {create_host_path: false}
+    logging:
+      driver: local
+      options: {max-size: "10m", max-file: "3"}
 
   raw-event-worker:
     profiles: [worker]
@@ -489,6 +564,12 @@ services:
       options: {max-size: "10m", max-file: "3"}
 
 networks:
+  # Not internal, because Docker cannot publish a port from an internal network.
+  web_lab:
+    driver: bridge
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
   database_lab:
     driver: bridge
     internal: true

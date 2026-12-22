@@ -24,7 +24,7 @@ It starts, stops and changes no laboratory service. Only one assessment of an in
 
 ## Requested assessments
 
-The backend can also record that an assessment is wanted, for the host-side script to carry out. This is how the Phase 10 interface will start one.
+The backend can also record that an assessment is wanted, for the host-side script to carry out. This is how the [web API](web-api.md) starts one.
 
 ```text
 backend records a request (pending)
@@ -47,7 +47,7 @@ A request's state is `pending` or `expired`, and once claimed it is that of its 
 
 ## Backend operations
 
-`AssuranceManagement` in `management.ts` returns structured data for the Phase 10 API. There are no HTTP endpoints until authentication exists.
+`AssuranceManagement` in `management.ts` returns structured data. The [web API](web-api.md) provides these operations to signed-in administrators.
 
 | Operation | Returns |
 | --- | --- |
@@ -149,7 +149,7 @@ Another client on the same honeypot at the same time therefore stays operational
 
 Each assessment stores two labels: the service probe by address for 90 seconds, and the interaction by marker for 60 seconds. The probe container reports its address and waits for the label before connecting. Migration 8 also labels earlier probes from their stored evidence.
 
-To label other tests, such as Phase 9 experiments, call `TestActivityRepository.record` with the purpose `experiment` and wait for it before sending anything. An assessment ID is optional there. The database sets the start time and the application role cannot change or delete labels, so existing events cannot be labelled later.
+To label other tests, such as the postponed Phase 9 experiments, call `TestActivityRepository.record` with the purpose `experiment` and wait for it before sending anything. An assessment ID is optional there. The database sets the start time and the application role cannot change or delete labels, so existing events cannot be labelled later.
 
 An excluded event is matched when it is read, so a test session's connection event counts as operational until its login event is stored, usually within seconds. If the login event is lost, the rest of that session stays operational.
 
@@ -357,5 +357,5 @@ The `all` scope rose from 81 to 89 events. The `exclude-known-test` scope stayed
 - A check that blocks the Node.js process without yielding cannot be timed out. The assessment is then reported as interrupted after its limit.
 - Nothing starts a runner automatically, and the backend cannot tell whether one is active. It can only show that a request is still pending.
 - Assessments and requests have no retention policy.
-- Requests do not record who made them, because there are no users yet.
-- Anyone who can run the command can register or assess instances. User authentication is planned for Phase 10.
+- Requests do not record who made them. The web API logs the user ID.
+- Anyone who can run the command on the Docker host can register or assess instances. Only the web API requires sign-in.

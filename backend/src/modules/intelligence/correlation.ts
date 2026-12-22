@@ -4,6 +4,7 @@ import { analysisFilterSchema, type AnalysisFilter } from './filters.js';
 import { selectedEventsSql, selectionParameters } from './selection.js';
 
 const MAX_EVENTS = 5000;
+export class SelectionTooLargeError extends Error {}
 const correlationSchema = z.strictObject({
   filters: analysisFilterSchema,
   windowSeconds: z.number().int().min(1).max(86400),
@@ -84,7 +85,7 @@ export class CorrelationRepository {
         source_id AS "instanceId", honeypot_type AS "honeypotType", category, protocol
       FROM selected WHERE source_ip IS NOT NULL
       ORDER BY analysis_time, raw_event_id LIMIT $12`, [...selectionParameters(filters), MAX_EVENTS + 1]);
-    if (result.rows.length > MAX_EVENTS) throw new Error('Correlation selection exceeds 5000 events; narrow the filters');
+    if (result.rows.length > MAX_EVENTS) throw new SelectionTooLargeError('Correlation selection exceeds 5000 events; narrow the filters');
     return { scope: filters.scope, correlations: groupCorrelations(result.rows as SelectedEvent[], windowSeconds) };
   }
 }

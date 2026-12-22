@@ -16,7 +16,7 @@ const evaluationSchema = z.strictObject({
 'Rule evaluation requires a time range no longer than 31 days');
 export type EvaluationOptions = z.input<typeof evaluationSchema>;
 
-type QueryClient = Pick<pg.PoolClient, 'query'>;
+type QueryClient = Pick<pg.Pool, 'query'>;
 interface FailedEvent {
   publicationId: string; sourceIp: string; instanceId: string; honeypotType: string;
   time: string; timeMicros: string;
@@ -98,6 +98,41 @@ export async function evaluateInTransaction(client: QueryClient, input: Evaluati
     createdAlertIds.push(id);
   }
   return { createdAlertIds, candidateCount: candidates.length };
+}
+
+export interface CurrentRule extends RuleSettings { revisionId: string; createdAt: string }
+/** The revision that automatic analysis uses. */
+async function currentRule(client: QueryClient): Promise<CurrentRule> {
+  const result = await client.query(`SELECT revision_id::text AS "revisionId", enabled, threshold, window_seconds AS "windowSeconds",
+      to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt"
+    FROM hia.detection_rule_settings WHERE rule_key = $1 ORDER BY created_at DESC, revision_id DESC LIMIT 1`, [RULE_KEY]);
+  if (!result.rowCount) throw new Error('Rule settings unavailable');
+  return result.rows[0] as CurrentRule;
+}
+export class DetectionSettingsRepository {
+  constructor(private readonly pool: Pick<pg.Pool, 'connect' | 'query'>) {}
+  current(): Promise<CurrentRule> { return currentRule(this.pool); }
+  /** Adds a revision only if the caller saw the current one; null means someone changed it first. Equal settings add nothing. */
+  async update(baseRevisionId: string, input: RuleSettings): Promise<CurrentRule | null> {
+    const settings = ruleSettingsSchema.parse(input);
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('hia_detection_settings'))");
+      const before = await currentRule(client);
+      let result: CurrentRule | null = null;
+      if (before.revisionId === baseRevisionId) {
+        const same = before.enabled === settings.enabled && before.threshold === settings.threshold && before.windowSeconds === settings.windowSeconds;
+        if (!same) await createRuleRevision(client, settings);
+        result = same ? before : await currentRule(client);
+      }
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally { client.release(); }
+  }
 }
 
 export class DetectionRepository {

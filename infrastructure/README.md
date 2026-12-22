@@ -777,6 +777,7 @@ Generate the application password once; the generator refuses to overwrite it or
 
 ```powershell
 python infrastructure/postgres/generate_app_secret.py
+python infrastructure/postgres/generate_web_secret.py  # Since Stage 10.1, for the web API role
 docker compose -f infrastructure/compose.yaml --profile database-tools build database-migrate
 docker compose -f infrastructure/compose.yaml --profile database-tools run --rm --no-deps database-migrate
 ```

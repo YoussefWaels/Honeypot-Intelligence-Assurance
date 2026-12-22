@@ -1,0 +1,344 @@
+# Web API (Stage 10.1)
+
+The web API serves the administrator interface: attack intelligence and honeypot assurance over HTTP, behind sign-in. It is a separate process (`backend/src/web.ts`) from event ingestion, with its own container, network and database role. There are no screens yet.
+
+## MVP scope
+
+The MVP covers attack intelligence and honeypot assurance. The following SRS functions are **postponed and not implemented**:
+
+- controlled experiments, planned as Phase 9;
+- registering, editing and removing honeypots through the interface.
+
+The honeypot list is therefore view only. The two laboratory honeypots are registered with the `register-lab` command in the [assurance guide](assurance.md#registry-and-stored-results).
+
+| Phase 10 stage | Content | State |
+| --- | --- | --- |
+| 10.1 | Authentication and protected API | Done |
+| 10.2 | Frontend foundation | Not started |
+| 10.3 | Dashboard and event explorer | Not started |
+| 10.4 | Intelligence and assurance pages | Not started |
+
+## Set up and start
+
+From the repository root, with PostgreSQL running:
+
+```powershell
+python infrastructure/postgres/generate_web_secret.py
+docker compose -f infrastructure/compose.yaml --profile web build web-api
+docker compose -f infrastructure/compose.yaml --profile database-tools run --rm --no-deps database-migrate
+docker compose -f infrastructure/compose.yaml --profile web up -d --no-deps --wait web-api
+```
+
+The first command creates the `hia_web` database password once and refuses to replace it. `database-migrate` now needs that file.
+
+### Create the first user
+
+There is no default account and no sign-up. In an interactive terminal:
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile database-tools run --rm --no-deps web-user create <user-name>
+```
+
+It asks for the password twice without showing it. Use 12 to 128 characters that do not contain the user name. The password is not accepted as an argument or through a pipe. To replace a forgotten password and end that user's sessions, use `set-password <user-name>` instead of `create <user-name>`.
+
+Every user has the one role, `administrator`. There is no command to remove a user yet.
+
+## Security design
+
+| Area | Behavior |
+| --- | --- |
+| Passwords | Argon2id (19 MiB, 2 passes, 1 lane) with a random salt, from Node.js itself. Hashed one at a time to limit memory |
+| Sessions | A random 256-bit token in a cookie. The database stores only its SHA-256. A session ends after 30 minutes without a request, after 12 hours at most, on sign-out, or when the password is changed |
+| Cookie | `hia_session`: `Secure`, `HttpOnly`, `SameSite=Strict`, sent only to `/api` |
+| CSRF | Every change needs the session's token in `X-CSRF-Token`. Requests that change something are also refused from any other origin |
+| Failed sign-ins | One answer, `invalid_credentials`, for an unknown user or a wrong password, after the same hashing work |
+| Rate limit | 5 failed sign-ins per user name and 30 in total within 15 minutes, counted before the password is checked |
+| Host name | Only `127.0.0.1:3100` and `localhost:3100` are answered, so another site cannot point its own name at this API |
+| Access | Everything under `/api/v1` except sign-in needs a session with the administrator role, including unknown paths |
+| Logs | User ID and action for sign-in, sign-out, raw event views, settings changes and assessment requests. No passwords, tokens, entered user names or captured data |
+
+**Network.** Docker publishes port 3100 on `127.0.0.1` only, so other computers cannot connect. The container is on its own `web_lab` network and on `database_lab`. Honeypots and collectors are on neither. It has no broker credentials, ingestion secrets or Docker access.
+
+**Database role.** `hia_web` can read events, alerts, settings, honeypots and assessments. It can add assessment requests and settings revisions, and manage sessions. It cannot add or change users, events, alerts or results, or read quarantined messages. The ingestion and worker role cannot read users or sessions.
+
+**Resources.** 128 MiB of memory for the container, 0.5 CPU, at most 3 database connections and a 10-second query limit.
+
+## Captured data
+
+Everything a honeypot recorded is untrusted, including user names, messages, event types and attributes. The API returns it as JSON strings with markup characters escaped, `nosniff` and a policy that blocks all content. **The frontend must show these values as text and never as HTML, links or styles.**
+
+Event lists, details and alert evidence mask credential-like values as `[masked]`:
+
+- fields named like a password, secret, token, key, cookie or authorization;
+- the password in Cowrie's login messages, and other copies of a password of four or more characters in the same event;
+- URL credentials, `password=` pairs, password options, authorization headers, private keys, and commands such as `chpasswd`;
+- text typed at a password prompt.
+
+Masking recognizes known formats, so an unusual secret in free text can remain visible. Only `GET /events/{id}/raw` returns the exact stored text. Show it only after a deliberate action.
+
+Operational data is the default. `includeTestActivity=true` adds [known test activity](assurance.md#test-activity-labels), and each response states `includesTestActivity`. Events that could not be normalized are not listed or counted.
+
+## Using the API
+
+- **Base path:** `http://127.0.0.1:3100/api/v1`
+- **Cookies:** serve the frontend from the same origin, because there is no CORS support. During development, proxy `/api` through the development server and add its origin to `WEB_ORIGINS`.
+- **CSRF token:** `POST /auth/sign-in` and `GET /auth/session` return `csrfToken`. Keep it in memory, and call `GET /auth/session` after a page reload.
+- **Bodies:** JSON up to 4 KB. Unknown fields and query parameters are refused.
+- **Times:** ISO 8601 with a time zone. Results are UTC. `from` is inclusive and `to` is exclusive.
+- **Several values:** repeat a parameter, as in `service=ssh&service=http`. At most 20.
+- **Lists:** `limit` is 1 to 100, default 50, or 20 for assessment history. Pass `nextCursor` back as `cursor`, with the same filters; `null` means the last page.
+
+### Errors
+
+```json
+{ "error": "invalid_request", "fields": ["limit"] }
+```
+
+| Status | `error` | Meaning |
+| --- | --- | --- |
+| 400 | `invalid_request` | `fields` names what is wrong, without repeating values |
+| 401 | `invalid_credentials` | Sign-in failed |
+| 401 | `unauthenticated` | No valid session. Show the sign-in page |
+| 403 | `forbidden`, `invalid_csrf_token`, `forbidden_origin` | Wrong role, missing CSRF token, or another origin |
+| 404 | `not_found` | No such item or path |
+| 409 | `settings_changed` | Someone changed the settings first. Load them again |
+| 409 | `assessment_conflict` | For example, comparing an unfinished assessment |
+| 413, 415 | `request_too_large`, `unsupported_media_type` | Body too large or not JSON |
+| 421 | `unknown_host` | Host name not allowed |
+| 422 | `selection_too_large` | More than 5,000 events to correlate. Narrow the filters |
+| 429 | `too_many_attempts` | Wait for the seconds in `Retry-After` |
+| 500 | `internal_error` | Unexpected failure |
+
+### Endpoints
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /auth/sign-in` | Sign in with `username` and `password` |
+| `GET /auth/session` | Current user, CSRF token and expiry. This also counts as activity |
+| `POST /auth/sign-out` | End the session (204) |
+| `GET /overview` | Totals, activity over time, breakdowns, 5 latest alerts and honeypot status. Optional `from`, `to` |
+| `GET /events` | Events in time order. Optional `from`, `to`, `sourceIp`, `instanceId`, `eventType`, `service`, `category`, `order` (`newest` or `oldest`), `limit`, `cursor` |
+| `GET /events/{id}` | One event with masked attributes |
+| `GET /events/{id}/raw` | The exact captured text, unmasked. Each view is logged |
+| `GET /alerts` | Alerts, latest detection first. Optional `from`, `to`, `sourceIp`, `instanceId`, `limit`, `cursor` |
+| `GET /alerts/{id}` | One alert with its rule, explanation and evidence events |
+| `GET /alerts/{id}/correlations` | Related events from the same source IP across honeypots, within an hour of the alert. Optional `windowSeconds`, `limit`, `offset` |
+| `GET /correlations` | The same for any range up to 31 days. Requires `from` and `to`; optional `sourceIp`, `instanceId`, `service`, `windowSeconds`, `limit`, `offset` |
+| `GET /detection-settings` | Current rule settings |
+| `PUT /detection-settings` | Change them. See below |
+| `GET /honeypots`, `GET /honeypots/{id}` | Registered honeypots and their status |
+| `POST /honeypots/{id}/assessment-requests` | Request an assessment (202), with no body |
+| `GET /assessment-requests/{id}` | Follow a request |
+| `GET /honeypots/{id}/assessments` | History, newest first. Optional `limit`, `before`; the next page is `nextBefore` |
+| `GET /honeypots/{id}/assessments/latest` | `{ "report": … }`, or `null` if never assessed |
+| `GET /assessments/{id}` | A full report |
+| `GET /assessments/comparison?first=…&second=…` | Two completed assessments of one honeypot, check by check |
+
+`includeTestActivity` applies to the overview, events, alerts and correlations.
+
+`GET /health` and `GET /ready`, outside the base path, need no sign-in and return only a status.
+
+### Rules to know
+
+- **Activity:** points are per hour if `from` is given and the period is 3 days or less, otherwise per day. Periods without events are omitted, and at most the latest 1,000 points are returned.
+- **Breakdowns:** the 20 most frequent values of each kind.
+- **Honeypot status:** taken from the availability checks of the latest completed assessment. `available` or `unavailable` applies as of `statusAsOf`, not now. It is `unknown` if the honeypot was never assessed (`never_assessed`), the assessment is more than 24 hours old (`outdated`), or those checks could not run (`not_assessed`). Show `latestAssessment.overallResult` separately: an available honeypot can still have failed other checks.
+- **Assessment requests:** a request stays `pending` until [`assess.py`](assurance.md#requested-assessments) runs on the Docker host. The API cannot start it.
+- **Detection settings:** send the `revisionId` you loaded as `baseRevisionId`. A change adds a revision and applies to later events; counting starts again. Earlier alerts keep their settings. Sending equal values changes nothing.
+- **Correlation:** a shared source IP suggests a relation but does not prove one actor. At most 100 evidence events are returned per group, and `evidenceTruncated` shows when there are more.
+
+## Example responses
+
+All values are invented.
+
+`POST /auth/sign-in`
+
+```json
+{
+  "user": { "username": "example-admin", "role": "administrator" },
+  "csrfToken": "EXAMPLE-CSRF-TOKEN",
+  "expiresAt": "2026-01-15T21:00:00.000Z",
+  "idleExpiresAt": "2026-01-15T09:30:00.000Z"
+}
+```
+
+`GET /overview?from=2026-01-14T00:00:00Z`
+
+```json
+{
+  "from": "2026-01-14T00:00:00Z", "to": null, "includesTestActivity": false,
+  "totals": { "events": 42, "uniqueSourceIps": 3, "honeypots": 2, "alerts": 1 },
+  "activity": { "bucket": "hour", "points": [{ "start": "2026-01-14T08:00:00Z", "count": 42 }] },
+  "breakdown": {
+    "instances": [{ "value": "cowrie-lab", "count": 30 }, { "value": "opencanary-lab", "count": 12 }],
+    "categories": [{ "value": "authentication", "count": 42 }],
+    "services": [{ "value": "ssh", "count": 30 }, { "value": "http", "count": 12 }],
+    "eventTypes": [{ "value": "cowrie.login.failed", "count": 30 }, { "value": "3001", "count": 12 }]
+  },
+  "recentAlerts": [],
+  "honeypots": [{
+    "instanceId": "cowrie-lab", "name": "Cowrie laboratory", "honeypotType": "cowrie",
+    "status": "available", "statusReason": "assessed", "statusAsOf": "2026-01-14T09:00:30.000Z",
+    "latestAssessment": {
+      "assessmentId": "00000000-0000-4000-8000-0000000000a1", "startedAt": "2026-01-14T09:00:00.000Z", "completedAt": "2026-01-14T09:00:30.000Z",
+      "state": "completed", "overallResult": "Passed", "counts": { "Passed": 15, "Failed": 0, "Warning": 0, "Not Assessed": 0 }
+    }
+  }]
+}
+```
+
+`recentAlerts` holds items like those of `GET /alerts`.
+
+`GET /events?service=ssh&limit=1`
+
+```json
+{
+  "items": [{
+    "eventId": "00000000-0000-4000-8000-000000000001", "time": "2026-01-14T08:15:00.123000Z", "receivedAt": "2026-01-14T08:15:01.000Z",
+    "instanceId": "cowrie-lab", "honeypotType": "cowrie", "eventType": "cowrie.login.failed", "category": "authentication", "service": "ssh",
+    "sourceIp": "192.0.2.10", "sourcePort": 40000, "destinationPort": 2222, "sessionId": "example-session",
+    "message": "login attempt [[masked]] failed", "testActivity": false
+  }],
+  "nextCursor": "EXAMPLE-CURSOR", "includesTestActivity": false
+}
+```
+
+`time` is when the honeypot says the event happened, or the receipt time if it gave none. List messages are cut to 300 characters. `GET /events/{id}` returns the same fields with the full message, plus:
+
+```json
+{
+  "occurredAt": "2026-01-14T08:15:00.123Z", "originalTimestamp": "2026-01-14T08:15:00.123000Z", "destinationIp": "192.0.2.20",
+  "attributes": { "eventid": "cowrie.login.failed", "username": "example", "password": "[masked]" }
+}
+```
+
+`GET /events/{id}/raw`
+
+```json
+{
+  "eventId": "00000000-0000-4000-8000-000000000001", "receivedAt": "2026-01-14T08:15:01.000Z", "instanceId": "cowrie-lab", "honeypotType": "cowrie",
+  "rawEvent": "{\"eventid\":\"example\"}", "warning": "Unmasked captured data. It can contain credentials and hostile text."
+}
+```
+
+`GET /alerts/{id}`. `GET /alerts` returns `items` without `evidence` and `rule.explanation`.
+
+```json
+{
+  "alertId": "00000000-0000-4000-8000-0000000000b1", "severity": "medium",
+  "detectedAt": "2026-01-14T08:15:05.000000Z", "observedFrom": "2026-01-14T08:15:00.000000Z", "observedTo": "2026-01-14T08:15:04.000000Z",
+  "instanceId": "cowrie-lab", "honeypotType": "cowrie", "sourceIp": "192.0.2.10", "includesTestActivity": false,
+  "description": "5 failed authentication events were observed from one source IP on one honeypot within 60 seconds; this pattern may warrant investigation.",
+  "rule": {
+    "key": "repeated_failed_authentication", "title": "Repeated failed authentication", "explanation": "Counts failed Cowrie logins …",
+    "revisionId": "00000000-0000-4000-8000-000000000001", "threshold": 5, "windowSeconds": 60
+  },
+  "evidence": []
+}
+```
+
+`evidence` holds events like those of `GET /events`, in time order.
+
+`GET /alerts/{id}/correlations`
+
+```json
+{
+  "from": "2026-01-14T07:15:00.000Z", "to": "2026-01-14T09:15:04.000Z", "windowSeconds": 3600, "includesTestActivity": false, "total": 1, "nextOffset": null,
+  "items": [{
+    "sourceIp": "192.0.2.10", "from": "2026-01-14T08:15:00.000000Z", "to": "2026-01-14T08:20:00.000000Z", "eventCount": 6,
+    "instances": [{ "instanceId": "cowrie-lab", "honeypotType": "cowrie" }, { "instanceId": "opencanary-lab", "honeypotType": "opencanary" }],
+    "categories": ["authentication"], "protocols": ["http", "ssh"],
+    "summary": "6 potentially related events from one source IP were observed across 2 honeypot instances.",
+    "evidence": [{ "publicationId": "00000000-0000-4000-8000-000000000001", "time": "2026-01-14T08:15:00.000000Z", "instanceId": "cowrie-lab", "honeypotType": "cowrie", "category": "authentication", "protocol": "ssh" }],
+    "evidenceTruncated": false
+  }]
+}
+```
+
+`publicationId` is the event ID.
+
+`PUT /detection-settings` with `{ "baseRevisionId": "…", "enabled": true, "threshold": 6, "windowSeconds": 60 }`. The threshold is 2 to 100 and the window 1 to 86,400 seconds. `GET` returns the same form.
+
+```json
+{
+  "rule": { "key": "repeated_failed_authentication", "title": "Repeated failed authentication", "explanation": "Counts failed Cowrie logins …" },
+  "revisionId": "00000000-0000-4000-8000-0000000000c2", "enabled": true, "threshold": 6, "windowSeconds": 60, "createdAt": "2026-01-14T10:00:00.000Z"
+}
+```
+
+`POST /honeypots/{id}/assessment-requests` and `GET /assessment-requests/{id}`. Once claimed, `state` is `running`, `completed` or `interrupted`. An unclaimed request becomes `expired`.
+
+```json
+{
+  "requestId": "00000000-0000-4000-8000-0000000000d1", "instanceId": "cowrie-lab", "requestedAt": "2026-01-14T10:00:00.000Z", "expiresAt": "2026-01-15T10:00:00.000Z",
+  "state": "pending", "assessmentId": null, "startedAt": null, "completedAt": null, "overallResult": null
+}
+```
+
+`GET /honeypots` returns `items` with the overview's honeypot fields plus `managementMode`, `sourceId`, `connection` and `expectedServices`. History returns `items` like `latestAssessment`, each with `instanceId`.
+
+`GET /assessments/{id}`. The [assurance guide](assurance.md#backend-operations) explains reports and comparisons.
+
+```json
+{
+  "assessmentId": "00000000-0000-4000-8000-0000000000a1", "instanceId": "cowrie-lab", "startedAt": "2026-01-14T09:00:00.000Z", "completedAt": "2026-01-14T09:00:30.000Z",
+  "state": "completed", "overallResult": "Warning", "counts": { "Passed": 0, "Failed": 0, "Warning": 1, "Not Assessed": 0 },
+  "instance": { "instanceId": "cowrie-lab", "name": "Cowrie laboratory", "honeypotType": "cowrie" }, "notAssessed": [],
+  "notes": ["These checks cover only what they describe. …"],
+  "checks": [{
+    "checkId": "configuration.resource-limits", "category": "configuration", "status": "Warning", "title": "Resource limits", "explanation": "Are memory, CPU and process limits set?",
+    "startedAt": "2026-01-14T09:00:10.000Z", "endedAt": "2026-01-14T09:00:10.100Z", "findings": ["Warning: no CPU limit"],
+    "evidence": { "cpus": 0, "findings": ["Warning: no CPU limit"] }, "recommendation": "Set memory, CPU and process limits."
+  }]
+}
+```
+
+`GET /assessments/comparison`. `earlier` and `later` in each check are full checks as above, or `null`.
+
+```json
+{
+  "instanceId": "cowrie-lab",
+  "earlier": { "assessmentId": "00000000-0000-4000-8000-0000000000a0", "overallResult": "Passed" },
+  "later": { "assessmentId": "00000000-0000-4000-8000-0000000000a1", "overallResult": "Warning" },
+  "checks": [{ "checkId": "configuration.resource-limits", "title": "Resource limits", "change": "worsened", "findingsChanged": true, "earlier": null, "later": null }]
+}
+```
+
+The two summaries also contain the other fields of `latestAssessment`.
+
+## Validation
+
+On 22 December 2026, all 355 backend tests, typecheck, build and Compose validation passed sequentially. In the isolated Compose project:
+
+| Check | Result |
+| --- | --- |
+| Migration 9 to 10, applied twice | Existing rows and application role permissions identical |
+| `web/verify.ts`: every operation over HTTP with the `hia_web` role | Passed, including masking, paging in both directions, sign-out, idle and absolute expiry, and denied database operations |
+| `web-user` in a terminal | Password never shown; mismatched, short, duplicate and piped input refused |
+| Load: 20 parallel requests, 4,900 events, records up to 250 KB | No errors. Peak 89 MiB of the 128 MiB limit; slowest response 6.2 s |
+| Existing intelligence, assurance and worker verifiers | Passed |
+
+To repeat the API check, use a new, empty isolated database after building the image and `backend/dist`:
+
+```powershell
+docker compose -f infrastructure/phase75/compose.yaml up -d --wait postgres
+docker compose -f infrastructure/phase75/compose.yaml run --rm --no-deps migrate
+docker compose -f infrastructure/phase75/compose.yaml run --rm --no-deps --user 0:0 --entrypoint sh verify -c "mkdir -p /run/postgres; printf phase75-synthetic-admin >/run/postgres/password; printf phase75-synthetic-app >/run/postgres/app-password; printf phase75-synthetic-web >/run/postgres/web-password; exec node /app/dist/modules/web/verify.js"
+docker compose -f infrastructure/phase75/compose.yaml down
+```
+
+In the laboratory, migration 10 left existing rows identical and only the web API container was added. It answered on `127.0.0.1:3100`, was refused on the computer's other addresses, and could not be reached from the honeypot or collector networks. Protected endpoints returned 401, and the sixth failed sign-in returned 429. Through the restricted role, the API's queries listed 57 operational and 89 total events, matching the statistics. None of the 24 events with a captured password showed it in the masked view. No user was created, so signed-in requests were tested only in isolation.
+
+Both honeypots then passed a full assessment, which shows that event collection still works. Operational statistics stayed at 57 events, with no alerts.
+
+The first live container was stopped for exceeding its memory limit. A diagnostic was running a second Node.js process inside it, and the health check also started one every 30 seconds. The health check now uses the shell instead.
+
+## Limitations
+
+- The connection is plain HTTP on this computer. Current Chrome, Edge and Firefox accept `Secure` cookies there; Safari does not. Serving other computers would need HTTPS.
+- Browsers do not separate cookies by port, so another program serving pages on `127.0.0.1` could receive the session cookie if its path starts with `/api`.
+- Docker needs a network with outside access to publish a port, so this container can open outbound connections. No name resolution for outside hosts is configured.
+- The sign-in limit is kept in memory. A restart clears it, and anyone using this computer can block new sign-ins for up to 15 minutes. Existing sessions continue.
+- Settings changes and assessment requests are attributed to a user only in the container log, which is rotated.
+- Event queries scan the matching events, which is fine for laboratory volumes but would need indexes for much larger ones.
+- There is no multi-factor authentication, user list, user removal or password change in the interface.

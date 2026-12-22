@@ -2,6 +2,7 @@ import type pg from 'pg';
 import { analysisFilterSchema, type AnalysisFilter } from './filters.js';
 import { selectedEventsSql, selectionParameters } from './selection.js';
 
+const MAX_POINTS = 1000;
 export interface Statistics {
   scope: AnalysisFilter['scope'];
   total: string;
@@ -30,5 +31,14 @@ export class IntelligenceRepository {
         ORDER BY kind, value NULLS LAST, extra NULLS LAST) FROM breakdown), '[]'::jsonb) AS breakdown`,
     selectionParameters(f));
     return { scope: f.scope, ...result.rows[0] } as Statistics;
+  }
+
+  /** Event counts per UTC hour or day, oldest first. Empty periods are omitted; only the latest MAX_POINTS are returned. */
+  async activity(input: AnalysisFilter, bucket: 'hour' | 'day'): Promise<Array<{ start: string; count: number }>> {
+    const result = await this.db.query(`WITH selected AS (${selectedEventsSql}), buckets AS (
+        SELECT date_trunc($12, analysis_time, 'UTC') AS start, count(*)::int AS count FROM selected GROUP BY 1 ORDER BY 1 DESC LIMIT $13)
+      SELECT to_char(start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS start, count FROM buckets ORDER BY buckets.start`,
+    [...selectionParameters(analysisFilterSchema.parse(input)), bucket, MAX_POINTS]);
+    return result.rows as Array<{ start: string; count: number }>;
   }
 }
