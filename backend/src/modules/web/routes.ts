@@ -3,7 +3,7 @@ import type { AssuranceManagement } from '../assurance/management.js';
 import { RULE, type AlertRepository } from '../intelligence/alerts.js';
 import type { CorrelationRepository } from '../intelligence/correlation.js';
 import type { DetectionSettingsRepository } from '../intelligence/detection.js';
-import type { EventRepository } from '../intelligence/events.js';
+import { MAX_COUNT, type EventRepository } from '../intelligence/events.js';
 import type { AnalysisFilter } from '../intelligence/filters.js';
 import type { IntelligenceRepository } from '../intelligence/repository.js';
 import { listHoneypots } from './honeypots.js';
@@ -12,8 +12,8 @@ import { alertCorrelationsQuery, alertsQuery, ApiError, comparisonQuery, correla
 
 export interface WebServices {
   statistics: Pick<IntelligenceRepository, 'statistics' | 'activity'>;
-  events: Pick<EventRepository, 'list' | 'find' | 'findRaw'>;
-  alerts: Pick<AlertRepository, 'list' | 'count' | 'find'>;
+  events: Pick<EventRepository, 'list' | 'count' | 'relation' | 'filterValues' | 'find' | 'findRaw'>;
+  alerts: Pick<AlertRepository, 'list' | 'count' | 'find' | 'forEvent'>;
   correlation: Pick<CorrelationRepository, 'correlate'>;
   settings: Pick<DetectionSettingsRepository, 'current' | 'update'>;
   assurance: Pick<AssuranceManagement, 'listInstances' | 'requestAssessment' | 'getRequest' | 'getReport' | 'getLatestReport' | 'listHistory' | 'compare'>;
@@ -47,13 +47,21 @@ export function createRoutes({ statistics, events, alerts, correlation, settings
   });
 
   router.get('/events', async (request, response) => {
-    const { eventType, limit, cursor, order, ...query } = parse(eventsQuery, request.query);
-    const page = await events.list({ filters: toFilter(query), eventTypes: eventType, limit, after: cursor, order });
-    response.json({ items: page.items, nextCursor: encodeCursor(page.next), includesTestActivity: query.includeTestActivity });
+    const { eventType, limit, cursor, order, relatedTo, relation, ...query } = parse(eventsQuery, request.query);
+    // The shared address or session is looked up here, so that a caller never has to put it in an address.
+    const related = relatedTo && relation ? found(await events.relation(relatedTo, relation)) : undefined;
+    const search = { filters: toFilter(query), eventTypes: eventType, related };
+    const page = await events.list({ ...search, limit, after: cursor, order }), total = await events.count(search);
+    response.json({ items: page.items, nextCursor: encodeCursor(page.next), total, totalIsMinimum: total === MAX_COUNT, includesTestActivity: query.includeTestActivity });
+  });
+  router.get('/event-filters', async (request, response) => {
+    parse(emptyQuery, request.query);
+    response.json(await events.filterValues());
   });
   router.get('/events/:id', async (request, response) => {
     parse(emptyQuery, request.query);
-    response.json(found(await events.find(parse(idSchema, request.params.id))));
+    const event = found(await events.find(parse(idSchema, request.params.id)));
+    response.json({ ...event, alerts: await alerts.forEvent(event.eventId) });
   });
   router.get('/events/:id/raw', async (request, response) => {
     parse(emptyQuery, request.query);

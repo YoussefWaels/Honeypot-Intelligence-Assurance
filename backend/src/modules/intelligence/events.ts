@@ -17,10 +17,17 @@ export interface EventSummary {
   message: string | null;
   testActivity: boolean;
 }
+/** Only events that share this address, or this session of this honeypot. */
+export interface Relation { sourceIp?: string; session?: { id: string; instanceId: string } }
+export interface EventSearch { filters: AnalysisFilter; eventTypes?: string[]; related?: Relation }
+export interface FilterValues { instances: string[]; eventTypes: string[]; services: string[] }
 export interface EventDetails extends EventSummary { occurredAt: string | null; originalTimestamp: string | null; destinationIp: string | null; attributes: unknown }
 export interface RawEvent { eventId: string; receivedAt: string; instanceId: string; honeypotType: string; rawEvent: string }
 
 const MESSAGE_READ = 2000, MESSAGE_SHOWN = 300;
+/** Counting stops here, so a very large selection stays affordable. */
+export const MAX_COUNT = 100_000;
+const MAX_VALUES = 100, MAX_VALUE_LENGTH = 200;
 export const micros = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const millis = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 const shared = `n.raw_event_id::text AS "eventId", ${micros('COALESCE(n.occurred_at, r.received_at)')} AS time, ${millis('r.received_at')} AS "receivedAt",
@@ -30,6 +37,13 @@ const shared = `n.raw_event_id::text AS "eventId", ${micros('COALESCE(n.occurred
 const summary = `${shared}, left(n.message, ${MESSAGE_READ}) AS message, jsonb_strip_nulls(jsonb_build_object('password', left(n.attributes->>'password', 500),
   'logdataPassword', left(n.attributes#>>'{logdata,PASSWORD}', 500), 'realm', left(n.attributes->>'realm', 100))) AS attributes`;
 const stored = 'hia.normalized_events n JOIN hia.raw_events r ON r.publication_id = n.raw_event_id';
+
+/** Selected events that also match an event type or relation. Parameters 1 to 11 belong to the selection. */
+const matchingSql = `SELECT s.raw_event_id, s.analysis_time FROM (${selectedEventsSql}) s
+  WHERE ($12::text[] IS NULL OR s.original_event_type = ANY($12::text[])) AND ($13::inet IS NULL OR s.source_ip = $13::inet)
+    AND ($14::text IS NULL OR (s.source_id = $15::text AND EXISTS (SELECT 1 FROM hia.normalized_events e WHERE e.raw_event_id = s.raw_event_id AND e.session_id = $14::text)))`;
+const matchingParameters = ({ filters, eventTypes, related }: EventSearch): unknown[] => [...selectionParameters(analysisFilterSchema.parse(filters)), eventTypes ?? null,
+  related?.sourceIp ?? null, related?.session?.id ?? null, related?.session?.instanceId ?? null];
 
 function toSummary({ attributes, message, ...event }: EventSummary & { attributes: unknown }): EventSummary {
   const masked = maskEvent(message, attributes).message;
@@ -41,17 +55,34 @@ export class EventRepository {
   constructor(private readonly db: Pick<pg.Pool, 'query'>) {}
 
   /** In time order. Events that arrive during paging do not shift later pages. */
-  async list({ filters, eventTypes, limit, after, order }: { filters: AnalysisFilter; eventTypes?: string[]; limit: number; after?: Position; order: 'newest' | 'oldest' }): Promise<Page<EventSummary>> {
+  async list({ limit, after, order, ...search }: EventSearch & { limit: number; after?: Position; order: 'newest' | 'oldest' }): Promise<Page<EventSummary>> {
     const [direction, beyond] = order === 'newest' ? ['DESC', '<'] : ['ASC', '>'];
-    const { rows } = await this.db.query(`WITH selected AS (${selectedEventsSql}), page AS (
-        SELECT raw_event_id, analysis_time FROM selected WHERE ($12::text[] IS NULL OR original_event_type = ANY($12::text[]))
-          AND ($13::timestamptz IS NULL OR (analysis_time, raw_event_id) ${beyond} ($13::timestamptz, $14::uuid))
-        ORDER BY analysis_time ${direction}, raw_event_id ${direction} LIMIT $15)
+    const { rows } = await this.db.query(`WITH matching AS (${matchingSql}), page AS (
+        SELECT raw_event_id, analysis_time FROM matching WHERE $16::timestamptz IS NULL OR (analysis_time, raw_event_id) ${beyond} ($16::timestamptz, $17::uuid)
+        ORDER BY analysis_time ${direction}, raw_event_id ${direction} LIMIT $18)
       SELECT ${summary}, ${knownTestSql('$9', '$10', '$11')} AS "testActivity"
       FROM page p JOIN hia.normalized_events n ON n.raw_event_id = p.raw_event_id JOIN hia.raw_events r ON r.publication_id = n.raw_event_id
       ORDER BY p.analysis_time ${direction}, p.raw_event_id ${direction}`,
-    [...selectionParameters(analysisFilterSchema.parse(filters)), eventTypes ?? null, after?.time ?? null, after?.id ?? null, limit + 1]);
+    [...matchingParameters(search), after?.time ?? null, after?.id ?? null, limit + 1]);
     return toPage((rows as Array<EventSummary & { attributes: unknown }>).map(toSummary), limit, (e) => ({ time: e.time, id: e.eventId }));
+  }
+  /** At most MAX_COUNT. */
+  async count(search: EventSearch): Promise<number> {
+    return (await this.db.query(`SELECT count(*)::int AS n FROM (${matchingSql} LIMIT ${MAX_COUNT}) counted`, matchingParameters(search))).rows[0].n as number;
+  }
+  /** What relates other events to this one, or null if it does not exist or has no such value. */
+  async relation(id: string, by: 'source' | 'session'): Promise<Relation | null> {
+    const { rows } = await this.db.query(`SELECT host(n.source_ip) AS "sourceIp", n.session_id AS id, r.source_id AS "instanceId" FROM ${stored} WHERE n.raw_event_id = $1`, [id]);
+    const event = rows[0] as { sourceIp: string | null; id: string | null; instanceId: string } | undefined;
+    if (by === 'source') return event?.sourceIp ? { sourceIp: event.sourceIp } : null;
+    return event?.id ? { session: { id: event.id, instanceId: event.instanceId } } : null;
+  }
+  /** The values that stored events can be filtered by, in alphabetical order and at most MAX_VALUES of each. */
+  async filterValues(): Promise<FilterValues> {
+    const values = (column: string, from: string): string => `ARRAY(SELECT DISTINCT ${column} FROM ${from} WHERE length(${column}) <= ${MAX_VALUE_LENGTH} ORDER BY 1 LIMIT ${MAX_VALUES})`;
+    const { rows } = await this.db.query(`SELECT ${values('r.source_id', stored)} AS instances, ${values('n.original_event_type', 'hia.normalized_events n')} AS "eventTypes",
+      ${values('n.protocol', 'hia.normalized_events n')} AS services`);
+    return rows[0] as FilterValues;
   }
   /** In the order of the given IDs. */
   async byIds(ids: readonly string[]): Promise<EventSummary[]> {

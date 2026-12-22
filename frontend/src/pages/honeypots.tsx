@@ -40,7 +40,7 @@ export function HoneypotPage(): ReactNode {
     <PageHeader key="loaded" title={honeypot.name} subtitle={<div className="mt-3 flex flex-wrap items-center gap-3"><StatusBadge {...health} /><span>{health.detail}</span></div>} />
     <Card><CardTitle className="mb-2">Details</CardTitle><Facts items={[
       ['Instance ID', honeypot.instanceId], ['Type', TYPES[honeypot.honeypotType] ?? honeypot.honeypotType], ['Expected services', services(honeypot)],
-      ['Address', honeypot.connection.host], ['Network', honeypot.connection.network ?? 'Not recorded'],
+      ['Address', honeypot.connection.host], ['Network', honeypot.connection.network ?? 'Not available'],
       ['Management', honeypot.managementMode === 'managed' ? 'Managed by this project' : 'External'], ['Event source', honeypot.sourceId], ['Last assessed', honeypot.statusAsOf ? <Time value={honeypot.statusAsOf} both /> : 'Never']]} /></Card>
     <LatestReport instanceId={honeypot.instanceId} /></>;
 }
@@ -57,7 +57,7 @@ function ReportView({ report }: { report: Report }): ReactNode {
     {report.notes.length > 0 && <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-subtle">{report.notes.map((note) => <li key={note}>{visibleText(note)}</li>)}</ul>}
     {groups.map(([category, checks]) => <section key={category} className="mt-6"><h3 className="mb-1 text-sm font-semibold text-subtle">{CATEGORIES[category] ?? category}</h3><ul className="divide-y border-y">{checks.map((check) => <CheckRow key={check.checkId} check={check} />)}</ul></section>)}</>;
 }
-const evidenceValue = (value: Check['evidence'][string]): string => Array.isArray(value) ? value.join(', ') || 'None' : value === null ? 'Not recorded' : value === true ? 'Yes' : value === false ? 'No' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+const evidenceValue = (value: Check['evidence'][string]): string => Array.isArray(value) ? value.join(', ') || 'None' : value === null ? 'Not available' : value === true ? 'Yes' : value === false ? 'No' : typeof value === 'object' ? JSON.stringify(value) : String(value);
 const evidenceName = (key: string): string => { const words = key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase(); return words.charAt(0).toUpperCase() + words.slice(1); };
 function CheckRow({ check }: { check: Check }): ReactNode {
   // The findings are already listed above the evidence.

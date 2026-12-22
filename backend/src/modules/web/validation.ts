@@ -41,7 +41,8 @@ export const idSchema = z.uuid();
 export const emptyQuery = z.strictObject({});
 export const overviewQuery = z.strictObject({ ...range, includeTestActivity: flag }).refine(ordered, RANGE);
 export const eventsQuery = z.strictObject({ ...range, sourceIp: many(ip), instanceId: many(text), eventType: many(text), service: many(text), category: many(z.enum(eventCategories)),
-  includeTestActivity: flag, order: z.enum(['newest', 'oldest']).default('newest'), limit, cursor }).refine(ordered, RANGE);
+  includeTestActivity: flag, order: z.enum(['newest', 'oldest']).default('newest'), limit, cursor, relatedTo: z.uuid().optional(), relation: z.enum(['source', 'session']).optional() })
+  .refine(ordered, RANGE).refine((value) => (value.relatedTo === undefined) === (value.relation === undefined), { path: ['relation'], message: 'relatedTo and relation belong together' });
 export const alertsQuery = z.strictObject({ ...range, sourceIp: many(ip), instanceId: many(text), includeTestActivity: flag, limit, cursor }).refine(ordered, RANGE);
 const MAX_CORRELATION_MS = 31 * 86_400_000;
 const windowSeconds = whole(1, 86_400, 3600);

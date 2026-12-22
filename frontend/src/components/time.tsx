@@ -11,7 +11,7 @@ export function ZoneProvider({ children }: { children: ReactNode }): ReactNode {
 /** Local time or UTC, as chosen in the top bar. The other one is in the tooltip, or beside it with `both`. */
 export function Time({ value, both }: { value: string | null; both?: boolean }): ReactNode {
   const { zone } = useZone();
-  if (!value) return <span className="text-muted-foreground">Not recorded</span>;
+  if (!value) return <span className="text-muted-foreground">Not available</span>;
   const local = formatTime(value, 'local'), utc = formatTime(value, 'utc');
   if (both) return <time dateTime={value}>{local} <span className="text-muted-foreground">({utc})</span></time>;
   return <time dateTime={value} title={zone === 'utc' ? `${local} local time` : utc} className="whitespace-nowrap tabular-nums">{zone === 'utc' ? utc : local}</time>;

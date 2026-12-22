@@ -5,7 +5,7 @@ import type { AssessmentSummary, CheckStatus } from '@/api/types';
 import { assessmentStatus, checkStatus, honeypotHealth, StatusBadge } from '@/components/status';
 import { visibleText } from '@/components/captured';
 import { fillBuckets, formatTime, periodStart } from '@/lib/time';
-import { details, event, honeypot, open, overview, signedIn, unassessed } from './server';
+import { E1, details, event, events, honeypot, open, overview, signedIn, unassessed } from './server';
 
 const latest = honeypot().latestAssessment!;
 test('only a current, available honeypot that passed every check is healthy', () => {
@@ -77,9 +77,9 @@ test('a wrong filter says so, and an unknown honeypot or page is explained', asy
 
 const HOSTILE = '<img src=x onerror="window.pwned=1"><script>window.pwned=1</script><a href="javascript:alert(1)">http://evil.example/</a>';
 test('hostile content stays plain text everywhere', async () => {
-  signedIn({ 'GET /events': { body: { items: [event({ message: HOSTILE, service: HOSTILE, eventType: HOSTILE })], nextCursor: null, includesTestActivity: false } },
-    'GET /events/e1': { body: details({ message: HOSTILE, service: HOSTILE, eventType: HOSTILE, sessionId: HOSTILE, attributes: { [HOSTILE]: HOSTILE, direction: 'abc\u202Egpj.exe' } }) } });
-  const { baseElement } = open('/events');
+  signedIn({ 'GET /events': { body: events([event({ message: HOSTILE, service: HOSTILE, eventType: HOSTILE })]) }, 'GET /event-filters': { body: { instances: [HOSTILE], eventTypes: [HOSTILE], services: [HOSTILE] } }, [`GET /events/${E1}/raw`]: { body: { eventId: E1, receivedAt: '', rawEvent: HOSTILE } },
+    [`GET /events/${E1}`]: { body: details({ message: HOSTILE, service: HOSTILE, eventType: HOSTILE, sessionId: HOSTILE, attributes: { [HOSTILE]: HOSTILE, direction: 'abc\u202Egpj.exe' } }) } });
+  const { baseElement } = open('/events?event=nonsense');
   await userEvent.click(await screen.findByRole('button', { name: /^View details of the event/ }));
   const dialog = await screen.findByRole('dialog', { name: 'Event details' });
   expect((await within(dialog).findAllByText(HOSTILE)).length).toBe(4);
@@ -94,7 +94,7 @@ test('hidden and direction-changing characters are written out', () => {
 });
 
 test('events are paged forwards and back, and a new filter starts again', async () => {
-  const { calls } = signedIn({ 'GET /events': ({ url }) => ({ body: { items: [event({ message: url.searchParams.has('cursor') ? 'second page' : 'first page' })], nextCursor: url.searchParams.has('cursor') ? null : 'next', includesTestActivity: false } }) });
+  const { calls } = signedIn({ 'GET /events': ({ url }) => ({ body: events([event({ message: url.searchParams.has('cursor') ? 'second page' : 'first page' })], { nextCursor: url.searchParams.has('cursor') ? null : 'next', total: 30 }) }) });
   open('/events');
   await screen.findByText('first page');
   await userEvent.click(screen.getByRole('button', { name: 'Next' }));
@@ -106,8 +106,9 @@ test('events are paged forwards and back, and a new filter starts again', async 
   await screen.findByText('second page');
   await userEvent.click(screen.getByLabelText('Include test activity'));
   await screen.findByText('first page');
-  expect(calls.at(-1)!.url.searchParams.get('includeTestActivity')).toBe('true');
-  expect(calls.at(-1)!.url.searchParams.has('cursor')).toBe(false);
+  const last = calls.findLast(({ key }) => key === 'GET /events')!.url.searchParams;
+  expect(last.get('includeTestActivity')).toBe('true');
+  expect(last.has('cursor')).toBe(false);
 });
 test('honeypot details list every check with its status', async () => {
   const check = (checkId: string, status: CheckStatus) => ({ checkId, category: 'health', status, title: `Check ${checkId}`, explanation: 'Is it running?', startedAt: latest.startedAt, endedAt: latest.startedAt, findings: ['A finding'], evidence: { restartCount: 0, findings: ['A finding'] }, recommendation: 'Look at it.' });
@@ -129,10 +130,10 @@ test('times are local or UTC, and the switch changes them', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'UTC' }));
   expect(time()).toHaveTextContent('14 Jan 2026, 08:15:04 UTC');
 });
-test('periods without events become zero, and periods start on whole units', () => {
+test('a period without a record is not zero, and periods start on whole units', () => {
   const now = Date.parse('2026-01-14T10:20:00Z');
   expect(periodStart('24h', now)).toBe('2026-01-13T11:00:00.000Z');
   expect(periodStart('7d', now)).toBe('2026-01-08T00:00:00.000Z');
   expect(periodStart('all', now)).toBeUndefined();
-  expect(fillBuckets([{ start: '2026-01-13T00:00:00Z', count: 4 }], 'day', '2026-01-12T00:00:00.000Z', now).map(({ count }) => count)).toEqual([0, 4, 0]);
+  expect(fillBuckets([{ start: '2026-01-13T00:00:00Z', count: 4 }, { start: '2026-01-14T00:00:00Z', count: 0 }], 'day', '2026-01-12T00:00:00.000Z', now).map(({ count }) => count)).toEqual([null, 4, 0]);
 });

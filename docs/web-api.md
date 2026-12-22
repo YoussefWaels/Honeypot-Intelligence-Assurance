@@ -15,7 +15,7 @@ The honeypot list is therefore view only. The two laboratory honeypots are regis
 | --- | --- | --- |
 | 10.1 | Authentication and protected API | Done |
 | 10.2 | [Frontend foundation](frontend.md) | Done |
-| 10.3 | Dashboard and event explorer | Not started |
+| 10.3 | [Dashboard and event explorer](frontend.md#overview) | Done |
 | 10.4 | Intelligence and assurance pages | Not started |
 
 ## Set up and start
@@ -63,7 +63,7 @@ Every user has the one role, `administrator`. There is no command to remove a us
 
 **Database role.** `hia_web` can read events, alerts, settings, honeypots and assessments. It can add assessment requests and settings revisions, and manage sessions. It cannot add or change users, events, alerts or results, or read quarantined messages. The ingestion and worker role cannot read users or sessions.
 
-**Resources.** 128 MiB of memory for the container, 0.5 CPU, at most 3 database connections and a 10-second query limit.
+**Resources.** 128 MiB of memory for the container, 0.5 CPU, at most 3 database connections and a 10-second query limit. `MALLOC_MMAP_THRESHOLD_` in the image returns the memory of each password hash to the system. Without it, up to four threads each kept about 20 MiB after sign-ins, which could exceed the limit.
 
 ## Captured data
 
@@ -119,8 +119,9 @@ Operational data is the default. `includeTestActivity=true` adds [known test act
 | `GET /auth/session` | Current user, CSRF token and expiry. This also counts as activity |
 | `POST /auth/sign-out` | End the session (204) |
 | `GET /overview` | Totals, activity over time, breakdowns, 5 latest alerts and honeypot status. Optional `from`, `to` |
-| `GET /events` | Events in time order. Optional `from`, `to`, `sourceIp`, `instanceId`, `eventType`, `service`, `category`, `order` (`newest` or `oldest`), `limit`, `cursor` |
-| `GET /events/{id}` | One event with masked attributes |
+| `GET /events` | Events in time order. Optional `from`, `to`, `sourceIp`, `instanceId`, `eventType`, `service`, `category`, `order` (`newest` or `oldest`), `limit`, `cursor`, and `relatedTo` with `relation` |
+| `GET /event-filters` | Instances, event types and services of stored events, at most 100 of each |
+| `GET /events/{id}` | One event with masked attributes, and the `alerts` that use it as evidence |
 | `GET /events/{id}/raw` | The exact captured text, unmasked. Each view is logged |
 | `GET /alerts` | Alerts, latest detection first. Optional `from`, `to`, `sourceIp`, `instanceId`, `limit`, `cursor` |
 | `GET /alerts/{id}` | One alert with its rule, explanation and evidence events |
@@ -142,7 +143,9 @@ Operational data is the default. `includeTestActivity=true` adds [known test act
 
 ### Rules to know
 
-- **Activity:** points are per hour if `from` is given and the period is 3 days or less, otherwise per day. Periods without events are omitted, and at most the latest 1,000 points are returned.
+- **Activity:** points are per hour if `from` is given and the period is 3 days or less, otherwise per day. A count of 0 means that a registered honeypot delivered something in that period, such as test activity, so collection was working at some time in it. A period without such a record is omitted: it may have been quiet or not collected. At most the latest 1,000 points are returned.
+- **Event totals:** `total` counts all matching events, not only the page. Counting stops at 100,000; `totalIsMinimum` is then true.
+- **Related events:** `relatedTo` is an event ID and `relation` is `source` (same source IP) or `session` (same session on the same honeypot). The server looks up the shared value, so it never appears in an address. Other filters still apply. The answer is 404 if the event does not exist or has no such value. A relation does not prove one attacker.
 - **Breakdowns:** the 20 most frequent values of each kind.
 - **Honeypot status:** taken from the availability checks of the latest completed assessment. `available` or `unavailable` applies as of `statusAsOf`, not now. It is `unknown` if the honeypot was never assessed (`never_assessed`), the assessment is more than 24 hours old (`outdated`), or those checks could not run (`not_assessed`). Show `latestAssessment.overallResult` separately: an available honeypot can still have failed other checks.
 - **Assessment requests:** a request stays `pending` until [`assess.py`](assurance.md#requested-assessments) runs on the Docker host. The API cannot start it.
@@ -201,7 +204,7 @@ All values are invented.
     "sourceIp": "192.0.2.10", "sourcePort": 40000, "destinationPort": 2222, "sessionId": "example-session",
     "message": "login attempt [[masked]] failed", "testActivity": false
   }],
-  "nextCursor": "EXAMPLE-CURSOR", "includesTestActivity": false
+  "nextCursor": "EXAMPLE-CURSOR", "total": 30, "totalIsMinimum": false, "includesTestActivity": false
 }
 ```
 
@@ -210,7 +213,8 @@ All values are invented.
 ```json
 {
   "occurredAt": "2026-01-14T08:15:00.123Z", "originalTimestamp": "2026-01-14T08:15:00.123000Z", "destinationIp": "192.0.2.20",
-  "attributes": { "eventid": "cowrie.login.failed", "username": "example", "password": "[masked]" }
+  "attributes": { "eventid": "cowrie.login.failed", "username": "example", "password": "[masked]" },
+  "alerts": []
 }
 ```
 
@@ -310,7 +314,7 @@ The two summaries also contain the other fields of `latestAssessment`.
 
 ## Validation
 
-These are the Stage 10.1 results. For Stage 10.2, see the [web interface](frontend.md#validation).
+These are the Stage 10.1 results. For later stages, see the [web interface](frontend.md#validation).
 
 On 22 December 2026, all 355 backend tests, typecheck, build and Compose validation passed sequentially. In the isolated Compose project:
 

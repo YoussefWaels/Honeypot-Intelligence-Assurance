@@ -29,6 +29,11 @@ export class AlertRepository {
       ORDER BY detected_at DESC, alert_id DESC LIMIT $8`, [...parameters(filter), after?.time ?? null, after?.id ?? null, limit + 1]);
     return toPage(rows as AlertSummary[], limit, (a) => ({ time: a.detectedAt, id: a.alertId }));
   }
+  /** Alerts that use this event as evidence, newest first. */
+  async forEvent(eventId: string): Promise<AlertSummary[]> {
+    return (await this.db.query(`SELECT ${columns} FROM hia.detection_alerts WHERE alert_id IN (SELECT alert_id FROM hia.detection_alert_evidence WHERE raw_event_id = $1)
+      ORDER BY hia.detection_alerts.detected_at DESC, hia.detection_alerts.alert_id DESC LIMIT 20`, [eventId])).rows as AlertSummary[];
+  }
   async count(filter: AlertFilter): Promise<number> {
     return (await this.db.query(`SELECT count(*)::int AS n FROM hia.detection_alerts WHERE ${selected}`, parameters(filter))).rows[0].n as number;
   }

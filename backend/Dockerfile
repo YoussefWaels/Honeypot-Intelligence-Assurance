@@ -28,6 +28,8 @@ CMD ["node", "dist/server.js"]
 FROM runtime AS web
 COPY --from=pages /app/dist ./pages
 ENV WEB_PAGES_DIRECTORY=/app/pages
+# Large blocks go back to the system when freed. Otherwise each worker thread keeps the 19 MiB of its last password hash.
+ENV MALLOC_MMAP_THRESHOLD_=1048576
 CMD ["node", "dist/web.js"]
 
 # The default image, shared by the other backend services, has no frontend.

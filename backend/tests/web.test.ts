@@ -29,8 +29,9 @@ function setup(role = 'administrator') {
   const settings = { revisionId: ID, enabled: true, threshold: 5, windowSeconds: 60, createdAt: 'x' };
   const services = {
     statistics: { statistics: vi.fn(async () => ({ scope: 'exclude-known-test', total: '12', uniqueSourceIps: '2', breakdown: [{ kind: 'services', value: 'ftp', extra: null, count: '3' }, { kind: 'services', value: 'http', extra: null, count: '9' }] })), activity: vi.fn(async () => [{ start: '2026-12-22T00:00:00Z', count: 12 }]) },
-    events: { list: vi.fn(async () => ({ items: [event], next: { time: event.time, id: ID } })), find: vi.fn(async (id: string) => id === ID ? event : null), findRaw: vi.fn(async (id: string) => id === ID ? { eventId: ID, rawEvent: '{"password":"captured-value"}' } : null) },
-    alerts: { list: vi.fn(async () => ({ items: [], next: null })), count: vi.fn(async () => 0), find: vi.fn(async (id: string) => id === ID ? alert : null) },
+    events: { list: vi.fn(async () => ({ items: [event], next: { time: event.time, id: ID } })), count: vi.fn(async () => 12), filterValues: vi.fn(async () => ({ instances: ['cowrie-lab'], eventTypes: ['3000'], services: ['http'] })),
+      relation: vi.fn(async (id: string, by: string) => id !== ID ? null : by === 'source' ? { sourceIp: '192.0.2.1' } : { session: { id: 'captured-session', instanceId: 'cowrie-lab' } }), find: vi.fn(async (id: string) => id === ID ? event : null), findRaw: vi.fn(async (id: string) => id === ID ? { eventId: ID, rawEvent: '{"password":"captured-value"}' } : null) },
+    alerts: { list: vi.fn(async () => ({ items: [], next: null })), forEvent: vi.fn(async () => [{ alertId: OTHER }]), count: vi.fn(async () => 0), find: vi.fn(async (id: string) => id === ID ? alert : null) },
     correlation: { correlate: vi.fn(async () => ({ scope: 'all', correlations: [1, 2, 3].map((n) => ({ sourceIp: `192.0.2.${n}`, evidence: Array.from({ length: 150 }, () => ({})) })) })) },
     settings: { current: vi.fn(async () => settings), update: vi.fn(async (base: string) => base === ID ? { ...settings, revisionId: OTHER } : null) },
     assurance: { listInstances: vi.fn(async () => [...labInstances]), requestAssessment: vi.fn(async (id: string) => { if (id !== lab.instanceId) throw new AssuranceError('Instance is not registered', 'not_found'); return { requestId: OTHER, instanceId: id, state: 'pending' }; }),
@@ -108,7 +109,7 @@ describe('sign-in and sign-out', () => {
 });
 
 const protectedRoutes: Array<[method: 'get' | 'put' | 'post' | 'delete', path: string]> = [
-  ['get', '/auth/session'], ['post', '/auth/sign-out'], ['get', '/overview'], ['get', '/events'], ['get', `/events/${ID}`], ['get', `/events/${ID}/raw`], ['get', '/alerts'], ['get', `/alerts/${ID}`],
+  ['get', '/auth/session'], ['post', '/auth/sign-out'], ['get', '/overview'], ['get', '/events'], ['get', '/event-filters'], ['get', `/events/${ID}`], ['get', `/events/${ID}/raw`], ['get', '/alerts'], ['get', `/alerts/${ID}`],
   ['get', `/alerts/${ID}/correlations`], ['get', '/correlations?from=2026-12-21T00:00:00Z&to=2026-12-22T00:00:00Z'], ['get', '/detection-settings'], ['put', '/detection-settings'], ['get', '/honeypots'], ['get', '/honeypots/cowrie-lab'],
   ['post', '/honeypots/cowrie-lab/assessment-requests'], ['get', `/assessment-requests/${ID}`], ['get', '/honeypots/cowrie-lab/assessments'], ['get', '/honeypots/cowrie-lab/assessments/latest'],
   ['get', `/assessments/${ID}`], ['get', `/assessments/comparison?first=${ID}&second=${OTHER}`], ['get', '/does-not-exist'], ['delete', '/events'],
@@ -188,7 +189,8 @@ describe('responses', () => {
   it('passes filters and pages on', async () => {
     const { app, services } = setup(), c = await client(app);
     const first = await get(app, '/api/v1/events?sourceIp=192.0.2.1&sourceIp=2001:db8::1&instanceId=cowrie-lab&eventType=3000&service=http&limit=1&order=oldest&from=2026-12-21T00:00:00Z', c).expect(200);
-    expect(services.events.list).toHaveBeenLastCalledWith({ filters: expect.objectContaining({ sourceIps: ['192.0.2.1', '2001:db8::1'], instanceIds: ['cowrie-lab'], services: ['http'], from: '2026-12-21T00:00:00Z' }), eventTypes: ['3000'], limit: 1, after: undefined, order: 'oldest' });
+    expect(services.events.list).toHaveBeenLastCalledWith({ filters: expect.objectContaining({ sourceIps: ['192.0.2.1', '2001:db8::1'], instanceIds: ['cowrie-lab'], services: ['http'], from: '2026-12-21T00:00:00Z' }), eventTypes: ['3000'], related: undefined, limit: 1, after: undefined, order: 'oldest' });
+    expect(first.body).toMatchObject({ total: 12, totalIsMinimum: false });
     await get(app, `/api/v1/events?cursor=${first.body.nextCursor}`, c).expect(200);
     expect(services.events.list).toHaveBeenLastCalledWith(expect.objectContaining({ after: { time: event.time, id: ID }, limit: 50 }));
     expect((await get(app, '/api/v1/honeypots/cowrie-lab/assessments?limit=2', c).expect(200)).body.nextBefore).toBe(OTHER);
@@ -199,11 +201,27 @@ describe('responses', () => {
     expect(groups.items[0].evidence).toHaveLength(100);
   });
   it.each(['/events?limit=0', '/events?limit=101', '/events?limit=1e2', '/events?limit=5&limit=6', '/events?sourceIp=1.2.3', '/events?sourceIp=fe80::1%25eth0', '/events?from=yesterday', '/events?from=2026-12-22T00:00:00Z&to=2026-12-21T00:00:00Z',
-    '/events?from=0000-01-01T00:00:00Z', '/events?eventType=%00', '/events?category=nope', '/events?cursor=bm9wZQ', '/events?order=sideways', '/events?unknown=1', '/events?includeTestActivity=yes', "/events/1'%20OR%201=1", '/events/%ZZ', `/events/${ID}?x=1`,
+    '/events?from=0000-01-01T00:00:00Z', '/events?eventType=%00', '/events?category=nope', '/events?cursor=bm9wZQ', '/events?order=sideways', '/events?unknown=1', `/events?relatedTo=${ID}`, '/events?relation=session', `/events?relatedTo=${ID}&relation=user`, '/events?relatedTo=x&relation=source', '/event-filters?x=1', '/events?includeTestActivity=yes', "/events/1'%20OR%201=1", '/events/%ZZ', `/events/${ID}?x=1`,
     '/overview?limit=1', '/alerts?limit=-1', '/alerts/abc', '/correlations', '/correlations?from=2026-10-01T00:00:00Z&to=2026-12-01T00:00:00Z', '/honeypots/cowrie-lab/assessments?before=x', '/assessments/abc', `/assessments/comparison?first=${ID}`, '/assessment-requests/1'])('rejects %s', async (path) => {
     const { app } = setup(), c = await client(app);
     const response = await get(app, `/api/v1${path}`, c).expect(400);
     expect(response.body.error).toBe('invalid_request');
+  });
+  it('finds related events from an event ID, and never returns the shared value', async () => {
+    const { app, services } = setup(), c = await client(app);
+    const { text } = await get(app, `/api/v1/events?relatedTo=${ID}&relation=session&service=ssh`, c).expect(200);
+    const search = { related: { session: { id: 'captured-session', instanceId: 'cowrie-lab' } }, filters: expect.objectContaining({ services: ['ssh'] }) };
+    expect(services.events.list).toHaveBeenLastCalledWith(expect.objectContaining(search));
+    expect(services.events.count).toHaveBeenLastCalledWith(expect.objectContaining(search));
+    expect(text).not.toContain('captured-session');
+    await get(app, `/api/v1/events?relatedTo=${OTHER}&relation=source`, c).expect(404);
+  });
+  it('names the alerts of an event, and says when a total is only a minimum', async () => {
+    const { app, services } = setup(), c = await client(app);
+    expect((await get(app, `/api/v1/events/${ID}`, c).expect(200)).body.alerts).toEqual([{ alertId: OTHER }]);
+    expect((await get(app, '/api/v1/event-filters', c).expect(200)).body.eventTypes).toEqual(['3000']);
+    services.events.count.mockResolvedValueOnce(100_000);
+    expect((await get(app, '/api/v1/events', c).expect(200)).body.totalIsMinimum).toBe(true);
   });
   it('logs who opened a raw event, without its content', async () => {
     const { app, log } = setup(), c = await client(app);

@@ -29,7 +29,12 @@ export interface EventSummary {
   sourceIp: string | null; sourcePort: number | null; destinationPort: number | null;
   /** Captured. */ sessionId: string | null; /** Captured. */ message: string | null; testActivity: boolean;
 }
-export interface EventDetails extends EventSummary { occurredAt: string | null; /** Captured. */ originalTimestamp: string | null; destinationIp: string | null; /** Captured. */ attributes: unknown }
+export interface EventDetails extends EventSummary { occurredAt: string | null; /** Captured. */ originalTimestamp: string | null; destinationIp: string | null; /** Captured. */ attributes: unknown; alerts: Alert[] }
+export interface RawEvent { eventId: string; receivedAt: string; /** Captured and unmasked. */ rawEvent: string }
+export interface EventPage extends Page<EventSummary> { total: number; /** The real total is higher. */ totalIsMinimum: boolean }
+/** Event types and services are captured. */
+export interface EventFilters { instances: string[]; eventTypes: string[]; services: string[] }
+export interface Count { value: string | null; count: number }
 export interface Alert {
   alertId: string; severity: string; detectedAt: string; observedFrom: string; observedTo: string; instanceId: string; honeypotType: string; sourceIp: string;
   description: string; includesTestActivity: boolean; rule: { key: string; title: string; revisionId: string; threshold: number; windowSeconds: number };
@@ -38,6 +43,8 @@ export interface Page<T> { items: T[]; nextCursor: string | null; includesTestAc
 export interface Overview {
   from: string | null; to: string | null; includesTestActivity: boolean;
   totals: { events: number; uniqueSourceIps: number; honeypots: number; alerts: number };
+  /** Zero means that collection was working. A period without a point has no record. */
   activity: { bucket: 'hour' | 'day'; points: Array<{ start: string; count: number }> };
+  breakdown: Record<'instances' | 'categories' | 'services' | 'eventTypes', Count[]>;
   recentAlerts: Alert[]; honeypots: HoneypotStatus[];
 }

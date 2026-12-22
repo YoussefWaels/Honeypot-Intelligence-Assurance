@@ -33,10 +33,19 @@ export class IntelligenceRepository {
     return { scope: f.scope, ...result.rows[0] } as Statistics;
   }
 
-  /** Event counts per UTC hour or day, oldest first. Empty periods are omitted; only the latest MAX_POINTS are returned. */
+  /**
+   * Event counts per UTC hour or day, oldest first. Only the latest MAX_POINTS are returned.
+   * A period without selected events has a count of 0 if a registered honeypot delivered anything in it, which shows that
+   * collection was working. Otherwise it is omitted, because nothing shows whether it was quiet or not recorded.
+   */
   async activity(input: AnalysisFilter, bucket: 'hour' | 'day'): Promise<Array<{ start: string; count: number }>> {
-    const result = await this.db.query(`WITH selected AS (${selectedEventsSql}), buckets AS (
-        SELECT date_trunc($12, analysis_time, 'UTC') AS start, count(*)::int AS count FROM selected GROUP BY 1 ORDER BY 1 DESC LIMIT $13)
+    const result = await this.db.query(`WITH selected AS (${selectedEventsSql}), counted AS (
+        SELECT date_trunc($12, analysis_time, 'UTC') AS start, count(*)::int AS count FROM selected GROUP BY 1
+      ), covered AS (
+        SELECT DISTINCT date_trunc($12, r.received_at, 'UTC') AS start FROM hia.raw_events r WHERE ($1::timestamptz IS NULL OR r.received_at >= $1)
+          AND ($2::timestamptz IS NULL OR r.received_at < $2) AND r.source_id IN (SELECT source_id FROM hia.honeypot_instances)
+      ), buckets AS (
+        SELECT start, COALESCE(count, 0) AS count FROM counted FULL JOIN covered USING (start) ORDER BY start DESC LIMIT $13)
       SELECT to_char(start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS start, count FROM buckets ORDER BY buckets.start`,
     [...selectionParameters(analysisFilterSchema.parse(input)), bucket, MAX_POINTS]);
     return result.rows as Array<{ start: string; count: number }>;

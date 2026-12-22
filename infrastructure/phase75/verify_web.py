@@ -1,6 +1,7 @@
 """Browser test of the web interface on an isolated in-memory database.
 
 Uses synthetic data and a temporary user with a random password. It never contacts the live services.
+With --performance it adds 10,000 synthetic events and measures the API instead.
 Build first: docker compose -f infrastructure/compose.yaml --profile web build web-api
 """
 import os
@@ -37,13 +38,14 @@ def clean():
 def main():
     user, password = "browser-test", secrets.token_urlsafe(18)
     # Values are passed by name only, so they do not appear in a process list.
-    login = {"TEST_USER": user, "TEST_PASSWORD": password}
+    measure = "--performance" in sys.argv
+    login = {"TEST_USER": user, "TEST_PASSWORD": password, "SEED_EVENTS": "10000" if measure else "0"}
     clean()
     try:
         run(*COMPOSE, "up", "-d", "--wait", "postgres")
         run(*COMPOSE, "run", "--rm", "--no-deps", "migrate")
-        run("docker", "run", "--rm", "--network", "hia-phase75-isolated_lab", "--user", "0:0", "--memory", "192m", "-e", "TEST_USER", "-e", "TEST_PASSWORD",
-            "-v", f"{ROOT / 'frontend/e2e/seed.mjs'}:/seed.mjs:ro", "--entrypoint", "sh", IMAGE, "-c", SECRETS + "exec node /seed.mjs", env=login)
+        expected = run("docker", "run", "--rm", "--network", "hia-phase75-isolated_lab", "--user", "0:0", "--memory", "192m", "-e", "TEST_USER", "-e", "TEST_PASSWORD", "-e", "SEED_EVENTS",
+            "-v", f"{ROOT / 'frontend/e2e/seed.mjs'}:/seed.mjs:ro", "--entrypoint", "sh", IMAGE, "-c", SECRETS + "exec node /seed.mjs", env=login).splitlines()[-1]
         run("docker", "network", "create", NAME)
         # The same limits as the live service.
         run("docker", "create", "--name", NAME, "--network", NAME, "-p", f"127.0.0.1:{PORT}:{PORT}", "--user", "0:0", "--memory", "128m", "--memory-swap", "128m", "--cpus", "0.5",
@@ -60,8 +62,12 @@ def main():
         else:
             raise SystemExit("The isolated web API did not start")
         npx = shutil.which("npx") or "npx"
-        result = subprocess.run([npx, "playwright", "test", *sys.argv[1:]], cwd=ROOT / "frontend",
-                                env={**os.environ, "HIA_TEST_URL": URL, "HIA_TEST_USER": user, "HIA_TEST_PASSWORD": password})
+        command = ["node", "e2e/performance.mjs"] if measure else [npx, "playwright", "test", *sys.argv[1:]]
+        result = subprocess.run(command, cwd=ROOT / "frontend",
+                                env={**os.environ, "HIA_TEST_URL": URL, "HIA_TEST_USER": user, "HIA_TEST_PASSWORD": password, "HIA_TEST_EXPECTED": expected})
+        logs = [line for line in run("docker", "logs", NAME, check=False).splitlines() if '"level":50' in line or not line.startswith("{")]
+        if logs:
+            print("Server errors:", *logs[-10:], sep="\n")
         peak = run("docker", "exec", NAME, "cat", "/sys/fs/cgroup/memory.peak", check=False)
         print(f"Web API memory peak: {int(peak or 0) / 1048576:.0f} MiB of 128 MiB; out of memory: {run('docker', 'inspect', NAME, '--format', '{{.State.OOMKilled}}')}")
         return result.returncode

@@ -27,11 +27,11 @@ function NotFound(): ReactNode { return <><PageHeader title="Page not found" sub
 
 /** Without a session there is only the sign-in page, whatever the address. */
 function Pages(): ReactNode {
-  const { state, check } = useSession(), { pathname } = useLocation();
+  const { state, check } = useSession(), { pathname, search } = useLocation();
   if (state.status === 'loading') return <main className="mx-auto max-w-sm p-8"><LoadingState /></main>;
   if (state.status === 'unavailable') return <Notice title="The server did not answer"><p className="text-sm text-subtle">Check that the web API is running, then try again.</p><Button onClick={() => { void check(); }}>Try again</Button></Notice>;
   if (state.status === 'signed-out') return <SignInPage ended={state.ended} />;
   return <Routes><Route element={<Layout />}><Route index element={<OverviewPage />} /><Route path="honeypots" element={<HoneypotsPage />} /><Route path="honeypots/:instanceId" element={<HoneypotPage key={pathname} />} />
-    <Route path="events" element={<EventsPage />} /><Route path="alerts" element={<AlertsPage />} /><Route path="assurance" element={<AssurancePage />} /><Route path="*" element={<NotFound />} /></Route></Routes>;
+    <Route path="events" element={<EventsPage />} /><Route path="alerts" element={<AlertsPage key={search} />} /><Route path="assurance" element={<AssurancePage />} /><Route path="*" element={<NotFound />} /></Route></Routes>;
 }
 export function App(): ReactNode { return <ErrorBoundary><SessionProvider><ZoneProvider><Pages /></ZoneProvider></SessionProvider></ErrorBoundary>; }

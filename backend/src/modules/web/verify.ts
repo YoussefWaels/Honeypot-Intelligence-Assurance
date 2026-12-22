@@ -98,6 +98,21 @@ async function main(): Promise<void> {
     assert.deepEqual(await items('sourceIp=192.0.2.60&includeTestActivity=true'), [labelled]);
     assert.deepEqual(await items(`from=${new Date(base + 300).toISOString()}&to=${new Date(base + 500).toISOString()}`), failures.slice(3));
 
+    const totals = async (query: string): Promise<number> => (await call('GET', `/events?limit=1&${query}`, 200)).total as number;
+    assert.deepEqual([await totals(''), await totals('includeTestActivity=true'), await totals('service=http'), await totals('service=http&eventType=cowrie.login.failed'), await totals('sourceIp=192.0.2.50&service=ssh')], [6, 7, 1, 0, 5]);
+    assert.deepEqual(await call('GET', '/event-filters', 200), { instances: [ssh.instanceId, http.instanceId], eventTypes: ['3001', 'cowrie.login.failed'], services: ['http', 'ssh'] });
+    assert.deepEqual(await items(`relatedTo=${failures[1]}&relation=source`), [...failures, canary]);
+    assert.deepEqual(await items(`relatedTo=${failures[1]}&relation=source&service=http`), [canary]);
+    assert.deepEqual(await items(`relatedTo=${failures[1]}&relation=session`), [failures[1]]);
+    await call('GET', `/events?relatedTo=${canary}&relation=session`, 404);
+
+    // A period is zero only if a registered honeypot delivered something in it.
+    const hour = (offset: number): string => new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000 + offset * 3_600_000).toISOString();
+    await admin.query(`INSERT INTO hia.raw_events(publication_id, source_id, honeypot_type, received_at, envelope_version, raw_event)
+      VALUES (gen_random_uuid(), $1, 'cowrie', $2, 1, '"x"'), (gen_random_uuid(), 'unregistered', 'cowrie', $3, 1, '"x"')`, [ssh.sourceId, hour(-5), hour(-8)]);
+    const quiet = (await call('GET', `/overview?from=${hour(-10)}`, 200)).activity.points as Json[];
+    assert.deepEqual(quiet.filter((p) => p.count === 0).map((p) => Date.parse(p.start as string)), [Date.parse(hour(-5))]);
+
     const details = await call('GET', `/events/${failures[0]}`, 200);
     assert.deepEqual([details.attributes.password, details.attributes.username, details.message, details.testActivity], ['[masked]', '<script>alert(1)</script>', 'login attempt [[masked]] failed', false]);
     assert.equal((await call('GET', `/events/${labelled}`, 200)).testActivity, true);
@@ -111,6 +126,8 @@ async function main(): Promise<void> {
     assert.deepEqual([alert.severity, alert.rule.threshold, alert.evidence.map((e: Json) => e.eventId)], ['medium', 5, failures]);
     const related = await call('GET', `/alerts/${alert.alertId}/correlations`, 200);
     assert.deepEqual([related.total, related.items[0].eventCount, related.items[0].instances.length], [1, 6, 2]);
+    assert.deepEqual((await call('GET', `/events/${failures[2]}`, 200)).alerts.map((a: Json) => a.alertId), [alert.alertId]);
+    assert.deepEqual((await call('GET', `/events/${canary}`, 200)).alerts, []);
     assert.equal((await call('GET', '/alerts?from=2030-01-01T00:00:00Z', 200)).items.length, 0);
 
     const settings = await call('GET', '/detection-settings', 200), change = { baseRevisionId: settings.revisionId as string, enabled: true, threshold: 7, windowSeconds: 90 };

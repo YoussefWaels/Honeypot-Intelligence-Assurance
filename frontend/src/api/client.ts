@@ -1,4 +1,4 @@
-import type { Alert, AssessmentSummary, EventDetails, EventSummary, Honeypot, Overview, Page, Report, Session } from './types';
+import type { Alert, AssessmentSummary, EventDetails, EventFilters, EventPage, Honeypot, Overview, Page, RawEvent, Report, Session } from './types';
 
 /** `code` is the API's fixed error code, or `unreachable` if there was no usable answer. */
 export class ApiError extends Error {
@@ -69,8 +69,12 @@ export class ApiClient {
   async signOut(): Promise<void> { await this.request('POST', '/auth/sign-out'); this.csrfToken = ''; }
 
   overview(query: Query): Promise<Overview> { return this.get('/overview', query); }
-  events(query: Query): Promise<Page<EventSummary>> { return this.get('/events', query); }
+  events(query: Query): Promise<EventPage> { return this.get('/events', query); }
   event(id: string): Promise<EventDetails> { return this.get(`/events/${encodeURIComponent(id)}`); }
+  eventFilters(): Promise<EventFilters> { return this.get('/event-filters'); }
+  /** The server logs each call. */
+  rawEvent(id: string): Promise<RawEvent> { return this.get(`/events/${encodeURIComponent(id)}/raw`); }
+  alert(id: string): Promise<Alert> { return this.get(`/alerts/${encodeURIComponent(id)}`); }
   alerts(query: Query): Promise<Page<Alert>> { return this.get('/alerts', query); }
   honeypots(): Promise<{ items: Honeypot[] }> { return this.get('/honeypots'); }
   honeypot(id: string): Promise<Honeypot> { return this.get(`/honeypots/${encodeURIComponent(id)}`); }

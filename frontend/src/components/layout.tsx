@@ -1,6 +1,6 @@
 import { Activity, Bell, LayoutDashboard, LogOut, Menu, Server, ShieldCheck } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { NavLink, Outlet } from 'react-router';
+import { NavLink, Outlet, useNavigate } from 'react-router';
 import { errorMessage } from '@/api/client';
 import { cn } from '@/lib/utils';
 import { useSession } from '@/session/session';
@@ -21,11 +21,12 @@ function ZoneSwitch(): ReactNode {
 }
 
 export function Layout(): ReactNode {
-  const { state, signOut } = useSession(), [menu, setMenu] = useState(false), [leaving, setLeaving] = useState(false), [error, setError] = useState<string | null>(null);
+  const { state, signOut } = useSession(), [menu, setMenu] = useState(false), [leaving, setLeaving] = useState(false), [error, setError] = useState<string | null>(null), navigate = useNavigate();
   const username = state.status === 'signed-in' ? state.session.user.username : '';
   const leave = async (): Promise<void> => {
     setLeaving(true); setError(null);
-    try { await signOut(); } catch (failure) { setError(`You are still signed in. ${errorMessage(failure)}`); setLeaving(false); }
+    // The next user starts without this user's filters.
+    try { await signOut(); void navigate('/', { replace: true }); } catch (failure) { setError(`You are still signed in. ${errorMessage(failure)}`); setLeaving(false); }
   };
   return <div className="flex min-h-dvh">
     <a href="#main" className="sr-only z-20 rounded-md bg-primary px-4 py-2 text-sm font-medium text-white focus:not-sr-only focus:fixed focus:top-3 focus:left-3">Skip to content</a>
