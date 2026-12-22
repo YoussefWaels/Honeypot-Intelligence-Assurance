@@ -48,9 +48,13 @@ Promise<{ outcome: Outcome; banner: string | null }> {
   });
 }
 
+function localAddress(): string {
+  return Object.values(networkInterfaces()).flat().find((address) => address && !address.internal && address.family === 'IPv4')?.address ?? '';
+}
+
 export async function probeInstance(input: unknown): Promise<ProbeResult> {
   const { instanceId, connection: { host }, expectedServices } = instanceSchema.parse(input);
-  const probeAddress = Object.values(networkInterfaces()).flat().find((address) => address && !address.internal && address.family === 'IPv4')?.address ?? '';
+  const probeAddress = localAddress();
   const startedAt = new Date().toISOString();
   const services: ProbeResult['services'] = [], unexpectedPorts: ProbeResult['unexpectedPorts'] = [];
   for (const service of expectedServices.filter((s) => s.protocol === 'tcp')) {
@@ -64,7 +68,9 @@ export async function probeInstance(input: unknown): Promise<ProbeResult> {
   return { version: 1, instanceId, host, probeAddress, startedAt, endedAt: new Date().toISOString(), services, unexpectedPorts };
 }
 
+/** Announces its address, then waits: the caller sends the instance only after labelling that address as test activity. */
 async function main(): Promise<void> {
+  console.log(JSON.stringify({ probeAddress: localAddress() }));
   const chunks: Buffer[] = [];
   for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
   console.log(JSON.stringify(await probeInstance(JSON.parse(Buffer.concat(chunks).toString('utf8')))));

@@ -130,7 +130,7 @@ def real_failures(count):
 
 
 def setup():
-    require(sql("SELECT max(version) FROM hia.schema_migrations") == "6", "Isolated database is not migrated")
+    require(int(sql("SELECT max(version) FROM hia.schema_migrations")) >= 8, "Isolated database is not migrated")
     users = docker("exec", MQ, "rabbitmqctl", "-q", "list_users")
     if "hia-consumer" not in users:
         docker("exec", MQ, "rabbitmqctl", "-q", "add_user", "hia-consumer", "phase75-synthetic-consumer")

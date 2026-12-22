@@ -1,12 +1,15 @@
 """Exercise the assessment command against simulated failures in the isolated hia-phase75-isolated project.
 
-Requires its postgres and rabbitmq services, already migrated. It creates and removes its own containers,
-never contacts the operational project, and never mounts the Docker socket. The insecure container is
-created for inspection but not started.
+Requires its postgres and rabbitmq services, already migrated. It runs a complete separate pipeline: Cowrie,
+Fluent Bit with the laboratory configuration, the HTTPS backend, RabbitMQ and the worker, with synthetic
+credentials. It creates and removes its own containers and volumes, never contacts the operational project,
+and never mounts the Docker socket. The insecure container is created for inspection but not started.
 """
 
+import argparse
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -14,13 +17,19 @@ import sys
 import time
 
 import assess
-from assess import IMAGE, ROOT, Lab, docker
+from assess import CLIENT_IMAGE, IMAGE, ROOT, Lab, docker
+
+sys.path.insert(0, str(ROOT / "infrastructure" / "ingestion"))
+import generate_secrets
 
 PROJECT = "hia-phase75-isolated"
 COMPOSE = ["compose", "-f", str(ROOT / "infrastructure" / "phase75" / "compose.yaml"), "--project-name", PROJECT, "--profile", "worker"]
 PG, MQ = f"{PROJECT}-postgres-1", f"{PROJECT}-rabbitmq-1"
 CLI, POT = f"{PROJECT}-cli", f"{PROJECT}_cowrie_lab"
-VOLUMES = []
+FLUENT_BIT = "fluent/fluent-bit:5.2.2@sha256:eea52a2acac36efb36a1c19b14adce3b739ac2fe75aaa1a2cb6947a314db4caa"
+LOGS, STATE = f"{PROJECT}_assurance_logs", f"{PROJECT}_assurance_state"
+COWRIE, WORKER, COLLECTOR, BACKEND = (f"{PROJECT}-{name}" for name in ("cowrie-1", "worker-1", "collector", "backend"))
+SECRETS = assess.RUNTIME / "isolated-secrets"
 OWN = [f"{PROJECT}-{name}" for name in ("cowrie-1", "worker-1", "collector", "backend", "insecure")] + [CLI]
 
 
@@ -63,72 +72,184 @@ def setup():
                                       ("/run/desktop/mnt/host/c/Users/someone", "/x", "system")):
         require(assess.classify(source, destination)[0] == kind, f"{source} misclassified")
     require(assess.classify(str(ROOT / "infrastructure" / "a"), "/x")[1] == "infrastructure/a", "Repository path is not relative")
-    if "hia-consumer" not in docker("exec", MQ, "rabbitmqctl", "-q", "list_users").decode():
-        docker("exec", MQ, "rabbitmqctl", "-q", "add_user", "hia-consumer", "phase75-synthetic-consumer")
-    docker("exec", MQ, "rabbitmqctl", "-q", "set_permissions", "-p", "hia", "hia-consumer", "^$", "^$", r"^hia\.raw\.events$")
+    # One call, because each start of the tool takes several seconds.
+    docker("exec", MQ, "rabbitmqctl", "-q", "eval", """catch rabbit_auth_backend_internal:add_user(<<"hia-consumer">>, <<"phase75-synthetic-consumer">>, <<"verify">>),
+      rabbit_auth_backend_internal:set_permissions(<<"hia-consumer">>, <<"hia">>, <<"^$">>, <<"^$">>, <<"^hia\\\\.raw\\\\.events$">>, <<"verify">>).""")
     docker("run", "-d", "--name", CLI, "--user", "0:0", "--network", f"{PROJECT}_lab",
            *(a for k, v in {"DATABASE_HOST": "postgres", "DATABASE_NAME": "hia", "DATABASE_USER": "hia_app", "DATABASE_PASSWORD_FILE": "/tmp/app",
                             "RABBITMQ_HOST": "rabbitmq", "RABBITMQ_USER": "hia-consumer", "RABBITMQ_VHOST": "hia",
-                            "RABBITMQ_PASSWORD_FILE": "/tmp/consumer"}.items() for a in ("-e", f"{k}={v}")),
+                            "RABBITMQ_PASSWORD_FILE": "/tmp/consumer", "ASSURANCE_WAIT_MS": "3000"}.items() for a in ("-e", f"{k}={v}")),
            "--entrypoint", "sh", IMAGE, "-c", "printf phase75-synthetic-app >/tmp/app; printf phase75-synthetic-consumer >/tmp/consumer; exec sleep 900")
-    docker("exec", CLI, "node", "--input-type=module", "-e", """import { connect } from 'amqplib';
-      const c = await connect('amqp://phase75-test:phase75-synthetic-broker@rabbitmq:5672/hia'); const ch = await c.createChannel();
-      await ch.assertQueue('hia.raw.events', { durable: true }); await c.close();""")
     docker("exec", CLI, "node", "dist/modules/assurance/cli.js", "register-lab")
-    docker(*COMPOSE, "up", "-d", "--no-deps", "--pull", "never", "worker", "cowrie")
-    # A synthetic secret in the environment and registry must never appear in collected data.
-    docker("run", "-d", "--name", f"{PROJECT}-backend", *labelled("backend-ingestion"), "--network", f"{PROJECT}_lab",
-           "-e", "INGESTION_SOURCES_FILE=/tmp/sources.json", "-e", "API_TOKEN=synthetic-secret-value", "--entrypoint", "sh", IMAGE, "-c",
-           """echo '[{"id":"cowrie-lab","type":"cowrie","tokenSha256":"synthetic-secret-value"}]' >/tmp/sources.json; exec sleep 900""")
-    volumes = json.loads(docker("inspect", f"{PROJECT}-cowrie-1", "--format", "{{json .Mounts}}"))
-    # The collector refers to these by name, so removing the containers does not remove them.
-    VOLUMES.extend(m["Name"] for m in volumes if m["Type"] == "volume")
-    volume = VOLUMES[0]
-    docker("run", "-d", "--name", f"{PROJECT}-collector", *labelled("fluent-bit-ingestion"), "--network", f"{PROJECT}_lab",
-           "--volume", f"{volume}:/logs:ro", "--entrypoint", "sleep", IMAGE, "900")
+    # The laboratory generator, writing a throwaway certificate chain and collector token to the ignored runtime directory.
+    assess.shutil.rmtree(SECRETS, ignore_errors=True)
+    SECRETS.mkdir(parents=True)
+    docker("run", "--rm", "-i", "--network", "none", "--user", "999:999", "--mount", f"type=bind,source={SECRETS},target=/output", "--entrypoint",
+           "/cowrie/cowrie-env/bin/python3", CLIENT_IMAGE, "-", data=("tls_only = False\n" + generate_secrets.SOURCE).encode())
+    # A second identity, used later to attribute events to the wrong source.
+    other = "synthetic-other-source-token"
+    sources = json.loads((SECRETS / "sources.json").read_text())
+    (SECRETS / "sources.json").write_text(json.dumps([*sources, {"id": "other-lab", "type": "cowrie", "tokenSha256": hashlib.sha256(other.encode()).hexdigest()}]))
+    (SECRETS / "other-output.conf").write_text(generate_secrets.OUTPUT_TEMPLATE.read_text(encoding="utf-8")
+                                               .replace("cowrie-lab", "other-lab").replace("@TOKEN@", other))
+    lab_network = ["--network", f"{PROJECT}_lab"]
+    # A synthetic secret in the environment must never appear in collected data.
+    docker("run", "-d", "--name", BACKEND, *labelled("backend-ingestion"), *lab_network, "--network-alias", "backend-ingestion", "--user", "0:0",
+           "--memory", "256m", "--mount", f"type=bind,source={SECRETS},target=/run/ingestion,readonly",
+           *(a for k, v in {"NODE_ENV": "production", "HOST": "0.0.0.0", "PORT": "8443", "INGESTION_SINK": "rabbitmq", "INGESTION_SOURCES_FILE": "/run/ingestion/sources.json",
+                            "TLS_CERT_FILE": "/run/ingestion/tls-v2/server.pem", "TLS_KEY_FILE": "/run/ingestion/tls-v2/server-key.pem", "RABBITMQ_HOST": "rabbitmq",
+                            "RABBITMQ_USER": "phase75-test", "RABBITMQ_VHOST": "hia", "RABBITMQ_PASSWORD_FILE": "/tmp/broker", "API_TOKEN": "synthetic-secret-value"}.items()
+             for a in ("-e", f"{k}={v}")),
+           "--entrypoint", "sh", IMAGE, "-c", "printf phase75-synthetic-broker >/tmp/broker; exec node dist/server.js")
+    # Creates the network with its isolation settings; the container itself needs a named log volume, as in the laboratory.
+    docker(*COMPOSE, "create", "--no-recreate", "--pull", "never", "cowrie")
+    docker("rm", "-f", "-v", COWRIE)
+    config = ROOT / "infrastructure" / "cowrie"
+    docker("run", "-d", "--name", COWRIE, *labelled("cowrie"), "--network", POT, "--network-alias", "cowrie", "--dns", "127.0.0.1", "--user", "999:999", "--cap-drop", "ALL",
+           "--security-opt", "no-new-privileges:true", "--memory", "256m", "--cpus", "0.5", "--pids-limit", "128",
+           "--volume", f"{LOGS}:/cowrie/cowrie-git/var/log/cowrie",
+           "--mount", f"type=bind,source={config / 'cowrie.cfg'},target=/cowrie/cowrie-git/etc/cowrie.cfg,readonly",
+           "--mount", f"type=bind,source={config / 'userdb.lab.txt'},target=/cowrie/cowrie-git/etc/userdb.txt,readonly", CLIENT_IMAGE)
+    start_collector("http-output.conf")
+    docker(*COMPOSE, "up", "-d", "--no-deps", "--pull", "never", "worker")
+    ready()
     deadline = time.monotonic() + 40
-    while docker("inspect", f"{PROJECT}-worker-1", "--format", "{{.State.Status}}").strip() != b"running" or not (
-            assess.ask({"name": f"{PROJECT}-worker-1", "status": "running"}, "fetch('http://127.0.0.1:3001/ready').then(r=>console.log(r.status===200))")):
+    while not cowrie("print(any(':08AE ' in l and ' 0A ' in l for l in open('/proc/net/tcp')))").startswith("True"):
+        require(time.monotonic() < deadline, "Cowrie did not start")
+        time.sleep(1)
+
+
+def cowrie(source):
+    return docker("exec", COWRIE, "/cowrie/cowrie-env/bin/python3", "-c", source).decode()
+
+
+def sql(query):
+    return docker("exec", "-i", PG, "psql", "-qAt", "-v", "ON_ERROR_STOP=1", "-U", "hia_admin", "-d", "hia", data=query.encode()).decode().strip()
+
+
+def start_collector(output):
+    docker("run", "-d", "--name", COLLECTOR, *labelled("fluent-bit-ingestion"), "--network", f"{PROJECT}_lab", "--user", "65532:65532", "--group-add", "999", "--memory", "128m",
+           "--volume", f"{LOGS}:/cowrie-logs:ro", "--volume", f"{STATE}:/home/nonroot",
+           "--mount", f"type=bind,source={ROOT / 'infrastructure' / 'fluent-bit' / 'ingestion.conf'},target=/fluent-bit/etc/ingestion.conf,readonly",
+           "--mount", f"type=bind,source={SECRETS / output},target=/run/ingestion/http-output.conf,readonly",
+           "--mount", f"type=bind,source={SECRETS / 'tls-v2' / 'ca.pem'},target=/run/ingestion/ca.pem,readonly",
+           FLUENT_BIT, "-c", "/fluent-bit/etc/ingestion.conf")
+
+
+def ready():
+    deadline = time.monotonic() + 40
+    while not assess.ask({"name": WORKER, "status": "running"}, "fetch('http://127.0.0.1:3001/analysis').then(r=>console.log(r.status===200))"):
         require(time.monotonic() < deadline, "Worker did not become ready")
         time.sleep(1)
-    time.sleep(3)
 
 
-def main():
-    lab = IsolatedLab()
-    setup()
+def evidence(assessment, check="pipeline.event-collection"):
+    return next(c["evidence"] for c in assessment["checks"] if c["checkId"] == check)
+
+
+def expect_step(label, assessment, last, finding=None):
+    trace = evidence(assessment)
+    require(trace.get("lastConfirmedStep") == last, f"{label}: last confirmed step is {trace.get('lastConfirmedStep')}, reason {trace.get('reason')}")
+    require(not finding or any(finding in f for f in trace["findings"]), f"{label}: findings are {trace.get('findings')}")
+    print(f"{label}: last confirmed step '{last}'{'; ' + '; '.join(trace.get('findings', [])) if finding else ''}", flush=True)
+
+
+def verify_interruptions(lab):
+    docker("stop", WORKER)
+    result = assess.assess(lab, "cowrie-lab")
+    expect_step("worker stopped", result, "forwarded by the collector", "was not stored within")
+    gaps = evidence(result, "pipeline.collection-gaps")
+    require(gaps["processing"] == "stopped" and gaps["queuedMessages"] > 0 and gaps["inTransit"] > 0 and gaps["possiblyMissing"] == 0, f"Paused processing: {gaps}")
+    docker("start", WORKER)
+    ready()
+
+    docker("stop", BACKEND)
+    result = assess.assess(lab, "cowrie-lab")
+    expect_step("backend stopped", result, "recorded by the honeypot", "still in the collector's buffer")
+    require(evidence(result, "pipeline.collection-gaps")["inCollectorBuffer"] > 0, "Buffered events were not reported in transit")
+    docker("start", BACKEND)
+
+    docker("stop", COLLECTOR)
+    expect_step("collector stopped", assess.assess(lab, "cowrie-lab"), "recorded by the honeypot", "no accepted delivery")
+
+
+def verify_gaps(lab):
+    run = f"synthetic-{time.time_ns()}"
+    # Ten-minute-old log lines are delivered normally; then one stored copy is removed and another is duplicated.
+    old = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat().replace("+00:00", "Z")
+    lines = [json.dumps({"eventid": "cowrie.session.connect", "timestamp": old, "session": f"{run}-{n}", "src_ip": "192.0.2.80"}) for n in range(4)]
+    cowrie(f"open('/cowrie/cowrie-git/var/log/cowrie/cowrie.json', 'a').write({chr(10).join(lines) + chr(10)!r})")
+    # Cowrie writes at its own file position, so it must reopen the log or it would overwrite these lines.
+    docker("restart", COWRIE)
+    synthetic = f"SELECT count(*) FROM hia.normalized_events WHERE session_id LIKE '{run}-%'"
+    deadline = time.monotonic() + 40
+    while sql(synthetic) != "4":
+        require(time.monotonic() < deadline, "Synthetic history was not delivered")
+        time.sleep(1)
+    sql(f"""CREATE TEMP TABLE lost AS SELECT raw_event_id AS id FROM hia.normalized_events WHERE session_id = '{run}-0';
+      DELETE FROM hia.normalized_events WHERE raw_event_id IN (SELECT id FROM lost); DELETE FROM hia.raw_events WHERE publication_id IN (SELECT id FROM lost);
+      INSERT INTO hia.raw_events(publication_id, source_id, honeypot_type, received_at, envelope_version, raw_event)
+        SELECT gen_random_uuid(), source_id, honeypot_type, received_at, envelope_version, raw_event FROM hia.raw_events r
+        JOIN hia.normalized_events n ON n.raw_event_id = r.publication_id WHERE n.session_id = '{run}-1';""")
+    # From here, events arrive under another authenticated identity and are normalized with the wrong category.
+    docker("rm", "-f", COLLECTOR)
+    start_collector("other-output.conf")
+    sql("""CREATE OR REPLACE FUNCTION hia.synthetic_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.category = 'other'; RETURN NEW; END $$;
+      CREATE OR REPLACE TRIGGER synthetic_fault BEFORE INSERT ON hia.normalized_events FOR EACH ROW EXECUTE FUNCTION hia.synthetic_fault();""")
+    result = assess.assess(lab, "cowrie-lab")
+    expect_step("wrong source and normalization", result, "raw event stored exactly", "incorrect fields: category, sourceId")
+    gaps = evidence(result, "pipeline.collection-gaps")
+    require((gaps["possiblyMissing"], gaps["duplicates"]) == (1, 1) and gaps["firstUnmatchedAt"][:19] == old[:19], f"Gap and duplicate: {gaps}")
+    print(f"removed and duplicated copies: possiblyMissing 1, duplicates 1, inTransit {gaps['inTransit']}", flush=True)
+    sql("DROP TRIGGER synthetic_fault ON hia.normalized_events; DROP FUNCTION hia.synthetic_fault()")
+
+    # A rotated log leaves the earlier part of the period unassessed.
+    cowrie("import os; p='/cowrie/cowrie-git/var/log/cowrie/cowrie.json'; os.rename(p, p + '.2026-01-01'); open(p, 'w').close()")
+    docker("restart", COWRIE)
+    time.sleep(5)
+    gaps = evidence(assess.assess(lab, "cowrie-lab"), "pipeline.collection-gaps")
+    require(len(gaps["notAssessedPeriods"]) == 1 and gaps["notAssessedPeriods"][0].endswith("rotated"), f"Rotation: {gaps}")
+    print("rotated log: earlier part of the period not assessed", flush=True)
+    require(sql("SELECT count(*) FROM hia.detection_alerts WHERE source_id IN ('cowrie-lab', 'other-lab')") == "0", "Test activity raised an alert")
+
+
+def verify_platform(lab):
+    require(sql("SELECT count(*) FROM hia.raw_events WHERE source_id = 'cowrie-lab'") == "0", "Recreate the isolated services before another run")
     healthy = assess.assess(lab, "cowrie-lab")
-    expect("healthy", healthy, {c["checkId"]: "Not Assessed" if c["checkId"] == "pipeline.event-collection" else "Passed" for c in healthy["checks"]})
+    expect("healthy", healthy, {c["checkId"]: "Passed" for c in healthy["checks"]})
+    expect_step("healthy", healthy, "linked to its raw event")
     service = next(c for c in healthy["checks"] if c["checkId"] == "health.expected-services")["evidence"]
-    instance = json.loads(lab.command("list").stdout)[0]
     collected = json.dumps(assess.snapshot(lab, "cowrie-lab"))
-    require("synthetic-secret-value" not in collected + json.dumps(healthy) and "phase75-synthetic" not in collected, "Collected data contains a secret")
+    digests = [s["tokenSha256"] for s in json.loads((SECRETS / "sources.json").read_text())]
+    require(not any(secret in collected + json.dumps(healthy) for secret in ("synthetic-secret-value", "phase75-synthetic", "synthetic-invalid", "hia-test-", *digests)),
+            "Collected data contains a secret or event content")
     require(ROOT.as_posix().lower() not in collected.replace("\\\\", "/").lower(), "Collected data contains a host path")
     log = docker("exec", f"{PROJECT}-cowrie-1", "/cowrie/cowrie-env/bin/python3", "-c", "print(open('/cowrie/cowrie-git/var/log/cowrie/cowrie.json').read())").decode()
     events = [json.loads(line) for line in log.splitlines() if line.strip()]
-    events = sorted(e["eventid"] for e in events if e.get("src_ip") == service["probeAddress"])
+    probed = {e["session"] for e in events if e.get("src_ip") == service["probeAddress"] and "username" not in e}
+    logins = {e["session"] for e in events if "username" in e}
+    # The interaction container can reuse the probe's address, so its session is separated by the login it contains.
+    events = sorted(e["eventid"] for e in events if e.get("session") in probed - logins)
     require(events and not any("login" in e or "command" in e for e in events), "Probe produced unexpected events")
     print(f"Probe from {service['probeAddress']} produced only: {', '.join(events)}; no secrets or host paths collected", flush=True)
 
     # Stale data, and data that could not be collected.
-    directory = Path(assess.tempfile.mkdtemp(prefix="verify-", dir=assess.RUNTIME))
-    try:
-        assess.collect(lab, instance, directory)
+    def age(directory):
         path = directory / "snapshot.json"
         old = json.loads(path.read_text(encoding="utf-8"))
         old["capturedAt"] = (datetime.now(timezone.utc) - timedelta(minutes=6)).isoformat().replace("+00:00", "Z")
         path.write_text(json.dumps(old), encoding="utf-8")
-        (directory / "probe.json").unlink()
-        stale = json.loads(lab.command("assess", "cowrie-lab", directory=directory).stdout)
-    finally:
-        assess.shutil.rmtree(directory, ignore_errors=True)
+        for name in ("probe", "collection"):
+            (directory / f"{name}.json").unlink()
+    stale = assess.assess(lab, "cowrie-lab", collected=age)
     expect("stale snapshot, no probe", stale, {c: "Not Assessed" for c in (
-        "health.honeypot-container", "health.expected-services", "network.unexpected-services", "network.isolation", "configuration.privileges")})
+        "health.honeypot-container", "health.expected-services", "network.unexpected-services", "network.isolation", "configuration.privileges",
+        "pipeline.event-collection", "pipeline.collection-gaps")})
 
     # Everything the checks depend on fails at once, with an insecure honeypot definition.
     docker("rm", "-f", "-v", f"{PROJECT}-cowrie-1")
     docker("stop", f"{PROJECT}-collector", f"{PROJECT}-worker-1")
-    docker("exec", f"{PROJECT}-backend", "sh", "-c", "echo '[]' >/tmp/sources.json")
+    (SECRETS / "sources.json").write_text("[]")
     docker("create", "--name", f"{PROJECT}-insecure", *labelled("cowrie"), "--network", f"{PROJECT}_lab", "--user", "0", "--privileged", "--cap-add", "NET_ADMIN",
            "--publish", "2222:2222", "--volume", f"{ROOT / 'docs'}:/docs", "--entrypoint", "sleep", IMAGE, "1")
     expect("insecure and stopped", assess.assess(lab, "cowrie-lab"), {
@@ -146,7 +267,16 @@ def main():
     time.sleep(2)
     expect("wrong services, broker down", assess.assess(lab, "cowrie-lab"), {
         "health.honeypot-container": "Passed", "health.expected-services": "Failed", "network.unexpected-services": "Failed", "pipeline.rabbitmq": "Failed"})
-    print("Isolated assessment verification passed")
+
+
+def main():
+    parts = {"platform": verify_platform, "interruptions": verify_interruptions, "gaps": verify_gaps}
+    parser = argparse.ArgumentParser(description="Verify assessments in the isolated project.")
+    parser.add_argument("part", choices=parts, help="run platform first, on newly created services; it ends by stopping the broker, so start that again before the others")
+    part = parser.parse_args().part
+    setup()
+    parts[part](IsolatedLab())
+    print(f"Isolated {part} verification passed")
 
 
 if __name__ == "__main__":
@@ -158,7 +288,7 @@ if __name__ == "__main__":
         code = 1
     finally:
         subprocess.run(["docker", "rm", "-f", "-v", *OWN], capture_output=True, timeout=60)
-        if VOLUMES:
-            subprocess.run(["docker", "volume", "rm", *VOLUMES], capture_output=True, timeout=60)
+        subprocess.run(["docker", "volume", "rm", LOGS, STATE], capture_output=True, timeout=60)
+        assess.shutil.rmtree(SECRETS, ignore_errors=True)
         subprocess.run(["docker", "network", "rm", POT], capture_output=True, timeout=30)
     sys.exit(code)

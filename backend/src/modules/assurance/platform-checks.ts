@@ -1,4 +1,4 @@
-import type { AssuranceCheck, CheckOutcome } from './checks.js';
+import { judge, notAssessed, RERUN, type AssuranceCheck, type CheckOutcome, type Finding } from './checks.js';
 import type { AssessmentInput, ContainerSnapshot, Snapshot } from './input.js';
 import type { CheckCategory, Evidence, HoneypotInstance } from './model.js';
 import { UNEXPECTED_PORTS, type ProbeResult } from './probe.js';
@@ -10,17 +10,6 @@ export interface PlatformDependencies {
   /** Undefined when no broker configuration is available. */
   queueStatus?: () => Promise<{ messages: number; consumers: number }>;
 }
-
-type Finding = [severity: 'Failed' | 'Warning', finding: string, recommendation: string];
-/** Any finding prevents a pass; every finding is kept in the evidence. */
-function judge(evidence: Evidence, findings: Finding[]): CheckOutcome {
-  if (!findings.length) return { status: 'Passed', evidence };
-  return { status: findings.some(([severity]) => severity === 'Failed') ? 'Failed' : 'Warning',
-    evidence: { ...evidence, findings: findings.slice(0, 50).map(([severity, finding]) => `${severity}: ${finding}`.slice(0, 1000)) },
-    recommendation: [...new Set(findings.map(([, , recommendation]) => recommendation))].join(' ').slice(0, 1000) };
-}
-const notAssessed = (reason: string, recommendation: string): CheckOutcome => ({ status: 'Not Assessed', evidence: { reason }, recommendation });
-const RERUN = 'Run infrastructure/assurance/assess.py again to collect current data.';
 
 function runtime(c: ContainerSnapshot): Evidence {
   return { container: c.name, containerStatus: c.status, dockerHealth: c.health ?? 'none', restartCount: c.restartCount, startedAt: c.startedAt };
@@ -214,8 +203,5 @@ export function createPlatformChecks({ input, quarantineCount, queueStatus }: Pl
       }
       return judge(evidence, findings);
     }),
-
-    // Keeps healthy components from being read as proof that events arrive. Replaced in Stage 8.3.
-    { id: 'pipeline.event-collection', category: 'pipeline', run: async () => notAssessed('not_implemented', 'End-to-end event collection is not checked yet.') },
   ];
 }

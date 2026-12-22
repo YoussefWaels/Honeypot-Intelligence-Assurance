@@ -1,13 +1,14 @@
 """Assess one registered laboratory honeypot: python infrastructure/assurance/assess.py cowrie-lab
 
-Runs on the Docker host. It only reads container settings, writes an allowlisted snapshot, probes the
-honeypot from a short-lived container on the honeypot's own network, and starts the assessment command.
+Runs on the Docker host. It writes an allowlisted snapshot of container settings, then probes the honeypot and
+sends it one harmless marked interaction from short-lived containers on the honeypot's own network. Both are
+recorded as test activity first. It compares the honeypot's log with stored events by hash and stores the results.
 No container receives Docker access. The temporary files are removed afterwards.
 """
 
 import argparse
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
@@ -15,11 +16,19 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = Path(__file__).resolve().parent / "runtime"
 IMAGE = "hia-backend:phase-4"
+CLIENT_IMAGE = "cowrie/cowrie:3.1.12@sha256:c1eb55a0c1786fb7e29dad77b51974c50ddc8363c6fbcc876cdcfbd79bedf284"
+# The one service of each honeypot type that the controlled interaction uses.
+INTERACTION_SERVICE = {"cowrie": "ssh", "opencanary": "http"}
+MAX_GAP_HOURS = 168
 MAX_PROBE_BYTES = 64 * 1024
+# Collection evidence worth showing without --json.
+SUMMARY = ("steps", "lastConfirmedStep", "normalizedAfterMs", "comparedFrom", "comparedTo", "notAssessedPeriods", "loggedEvents", "matchedEvents",
+           "possiblyMissing", "duplicates", "inTransit", "quarantinedAllHoneypots", "processing")
 # Environment variables, commands and labels are never requested from Docker.
 INSPECT = ('{"name":{{json .Name}},"state":{{json .State}},"restarts":{{.RestartCount}},"user":{{json .Config.User}},'
            '"host":{{json .HostConfig}},"mounts":{{json .Mounts}},"networks":{{json .NetworkSettings.Networks}},'
@@ -135,42 +144,129 @@ def snapshot(lab, instance_id):
             "workerStatus": worker, "sources": sources}
 
 
-def probe(lab, instance):
-    """Probe from a container attached only to the honeypot network, without credentials or mounts."""
+def isolated(network, image, *arguments, memory="96m", cpus="0.25", user="1000:1000"):
+    """Arguments for a short-lived container without credentials, writable storage or privileges."""
+    return ["run", "--rm", "-i", "--pull", "never", "--network", network, "--user", user, "--read-only", "--cap-drop", "ALL",
+            "--security-opt", "no-new-privileges:true", "--memory", memory, "--memory-swap", memory, "--cpus", cpus, "--pids-limit", "32",
+            "--label", "hia.assurance=probe", *arguments[:-1], image, *arguments[-1]]
+
+
+def command(lab, *arguments):
+    result = lab.command(*arguments)
+    if result.returncode:
+        raise RuntimeError(f"assurance command {arguments[0]} failed")
+    return json.loads(result.stdout)
+
+
+def probe(lab, instance, assessment_id):
+    """Check ports from a container on the honeypot's network. It connects only after its address is labelled."""
     network = f"{lab.project}_{instance['connection']['network']}"
-    output = docker("run", "--rm", "-i", "--pull", "never", "--network", network, "--user", "1000:1000", "--read-only",
-                    "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--memory", "96m", "--memory-swap", "96m",
-                    "--cpus", "0.25", "--pids-limit", "32", "--label", "hia.assurance=probe",
-                    "--entrypoint", "node", IMAGE, "dist/modules/assurance/probe.js", data=json.dumps(instance).encode(), timeout=90)
-    if len(output) > MAX_PROBE_BYTES:
-        raise RuntimeError("probe output is too large")
-    return json.loads(output)
+    process = subprocess.Popen(["docker", *isolated(network, IMAGE, "--entrypoint", "node", ["dist/modules/assurance/probe.js"])],
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    timer = threading.Timer(90, process.kill)
+    timer.start()
+    try:
+        address = json.loads(process.stdout.readline())["probeAddress"]
+        command(lab, "label-probe", assessment_id, address)
+        output, _ = process.communicate(json.dumps(instance).encode())
+    finally:
+        timer.cancel()
+        # Closing its input ends a probe that was never told what to connect to.
+        if not process.stdin.closed:
+            process.stdin.close()
+        process.stdout.close()
+        process.wait(30)
+    if process.returncode or len(output) > MAX_PROBE_BYTES:
+        raise RuntimeError("probe failed")
+    result = json.loads(output)
+    if result["probeAddress"] != address:
+        raise RuntimeError("probe address changed")
+    return result
 
 
-def collect(lab, instance, directory):
-    """Write whatever can be collected. A missing file makes the dependent checks Not Assessed."""
-    for name, action in (("snapshot", lambda: snapshot(lab, instance["instanceId"])), ("probe", lambda: probe(lab, instance))):
-        try:
-            (directory / f"{name}.json").write_text(json.dumps(action()), encoding="utf-8")
-        except (RuntimeError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
-            print(f"Warning: {name} unavailable ({type(error).__name__}); dependent checks will be Not Assessed.", file=sys.stderr)
+def interact(lab, instance, activity):
+    """Send the one marked interaction; its label is already stored."""
+    name = INTERACTION_SERVICE[instance["honeypotType"]]
+    port = next(s["port"] for s in instance["expectedServices"] if s["name"] == name)
+    script = Path(__file__).resolve().parent / "interaction.py"
+    settings = {"service": name, "host": instance["connection"]["host"], "port": port, "marker": activity["marker"]}
+    return json.loads(docker(*isolated(
+        f"{lab.project}_{instance['connection']['network']}", CLIENT_IMAGE, "--mount", f"type=bind,source={script},target=/lab/interaction.py,readonly",
+        # The image declares these as volumes; empty read-only mounts avoid leaving anonymous ones behind.
+        "--tmpfs", "/cowrie/cowrie-git/etc:ro,size=1m", "--tmpfs", "/cowrie/cowrie-git/var:ro,size=1m",
+        "--entrypoint", "/cowrie/cowrie-env/bin/python3", ["/lab/interaction.py"], memory="128m", cpus="0.5", user="999:999"),
+        data=json.dumps(settings).encode(), timeout=60))
 
 
-def assess(lab, instance_id):
-    listed = lab.command("list")
-    if listed.returncode:
-        raise RuntimeError("Cannot read the instance registry. Check PostgreSQL and the backend image.")
-    instance = next((i for i in json.loads(listed.stdout) if i["instanceId"] == instance_id), None)
-    if not instance:
-        raise RuntimeError("Instance is not registered")
+def honeypot_log(instance, containers, marker, since):
+    """Hash the honeypot's log and the collector's undelivered records, using the collector's own read access."""
+    honeypot, collector = containers["honeypot"], containers["collector"]
+    if not honeypot or not collector:
+        raise RuntimeError("honeypot or collector container is missing")
+    volumes = {m["source"] for m in honeypot["mounts"] if m["kind"] == "volume"}
+    logs = next(m["source"] for m in collector["mounts"] if m["kind"] == "volume" and m["source"] in volumes)
+    state = next(m["source"] for m in collector["mounts"] if m["kind"] == "volume" and m["destination"] == "/home/nonroot")
+    request = {"honeypotType": instance["honeypotType"], "from": since, "marker": marker}
+    return json.loads(docker(*isolated(
+        "none", IMAGE, "--group-add", "999", "--group-add", "65534", "--mount", f"type=volume,source={logs},target=/logs,readonly,volume-nocopy",
+        "--mount", f"type=volume,source={state},target=/state,readonly,volume-nocopy", "--entrypoint", "node", ["dist/modules/assurance/log-reader.js"],
+        memory="256m", user="65532:65532"), data=json.dumps(request).encode(), timeout=120))
+
+
+def deliveries(collector, since):
+    """Count the collector's own delivery messages. Other log text is discarded."""
+    result = subprocess.run(["docker", "logs", "--timestamps", "--since", since, collector["name"]], capture_output=True, timeout=30)
+    if result.returncode:
+        raise RuntimeError("collector log unavailable")
+    found = re.findall(rb"^(\S+?)(?:\.(\d{3})\d*)?Z .*\[output:http:[^\]]*\] .*HTTP status=(\d{3})", result.stdout + b"\n" + result.stderr, re.MULTILINE)
+    accepted = sorted(f"{seconds.decode()}.{(ms or b'000').decode()}Z" for seconds, ms, status in found if status.startswith(b"2"))
+    return {"accepted": len(accepted), "failed": len(found) - len(accepted), "lastAcceptedAt": accepted[-1] if accepted else None}
+
+
+def attempt(name, action):
+    """A part that cannot be collected makes only the checks that need it Not Assessed."""
+    try:
+        return action()
+    except (RuntimeError, ValueError, KeyError, TypeError, StopIteration, OSError, subprocess.TimeoutExpired) as error:
+        print(f"Warning: {name} unavailable ({type(error).__name__}); dependent checks will be Not Assessed.", file=sys.stderr)
+        return None
+
+
+def collection(lab, instance, assessment_id, containers, hours):
+    activity = attempt("test activity label", lambda: command(lab, "label-interaction", assessment_id))
+    # Nothing is sent unless its label is stored.
+    sent = attempt("controlled interaction", lambda: interact(lab, instance, activity)) if activity else None
+    since = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    log = attempt("honeypot log", lambda: honeypot_log(instance, containers, activity["marker"] if sent else None, since))
+    delivered = attempt("collector log", lambda: deliveries(containers["collector"], sent["sentAt"])) if sent else None
+    return {"version": 1, "instanceId": instance["instanceId"], "assessmentId": assessment_id, "endedAt": now(),
+            "activityId": activity["activityId"] if activity else None, "interaction": sent, "log": log, "deliveries": delivered}
+
+
+def collect(lab, instance, directory, assessment_id, hours):
+    """Write whatever can be collected."""
+    current = attempt("snapshot", lambda: snapshot(lab, instance["instanceId"]))
+    containers = current["containers"] if current else {"honeypot": None, "collector": None}
+    for name, value in (("snapshot", current), ("probe", attempt("probe", lambda: probe(lab, instance, assessment_id))),
+                        ("collection", collection(lab, instance, assessment_id, containers, hours))):
+        if value is not None:
+            (directory / f"{name}.json").write_text(json.dumps(value), encoding="utf-8")
+
+
+def assess(lab, instance_id, hours=6, collected=lambda directory: None):
     if instance_id not in lab.honeypots:
         raise RuntimeError("Instance is not part of this laboratory deployment")
+    started = lab.command("begin", instance_id)
+    if started.returncode:
+        raise RuntimeError("Cannot start the assessment. Check that the instance is registered, PostgreSQL is running and the backend image is current.")
+    started = json.loads(started.stdout)
     RUNTIME.mkdir(exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix=f"{instance_id}-", dir=RUNTIME))
     try:
         directory.chmod(0o755)
-        collect(lab, instance, directory)
-        result = lab.command("assess", instance_id, directory=directory)
+        collect(lab, started["instance"], directory, started["assessmentId"], hours)
+        collected(directory)
+        result = lab.command("run", started["assessmentId"], directory=directory)
     finally:
         shutil.rmtree(directory, ignore_errors=True)
     if not result.stdout.strip():
@@ -182,8 +278,11 @@ def main():
     parser = argparse.ArgumentParser(description="Assess one registered laboratory honeypot.")
     parser.add_argument("instance_id")
     parser.add_argument("--json", action="store_true", help="print the stored assessment as JSON")
+    parser.add_argument("--hours", type=int, default=6, help="period compared for collection gaps (default 6)")
     options = parser.parse_args()
-    assessment = assess(Lab(), options.instance_id)
+    if not 1 <= options.hours <= MAX_GAP_HOURS:
+        parser.error(f"--hours must be from 1 to {MAX_GAP_HOURS}")
+    assessment = assess(Lab(), options.instance_id, options.hours)
     if options.json:
         print(json.dumps(assessment, indent=2))
     else:
@@ -192,6 +291,11 @@ def main():
             print(f"{check['status']:<13} {check['checkId']}")
             for finding in check["evidence"].get("findings", [check["evidence"]["reason"]] if check["status"] == "Not Assessed" else []):
                 print(f"{'':<14}{finding}")
+            if check["checkId"] in ("pipeline.event-collection", "pipeline.collection-gaps"):
+                for key in SUMMARY:
+                    if key in check["evidence"]:
+                        value = check["evidence"][key]
+                        print(f"{'':<14}{key}: {'; '.join(value) if isinstance(value, list) else value}")
             if check["recommendation"]:
                 print(f"{'':<14}-> {check['recommendation']}")
         print(f"\nAssessment ID: {assessment['assessmentId']}")

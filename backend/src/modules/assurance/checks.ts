@@ -16,6 +16,17 @@ export interface AssuranceCheck {
   run(context: { readonly instance: HoneypotInstance; readonly signal: AbortSignal }): Promise<CheckOutcome>;
 }
 
+export type Finding = [severity: 'Failed' | 'Warning', finding: string, recommendation: string];
+/** Any finding prevents a pass; every finding is kept in the evidence. */
+export function judge(evidence: Evidence, findings: Finding[]): CheckOutcome {
+  if (!findings.length) return { status: 'Passed', evidence };
+  return { status: findings.some(([severity]) => severity === 'Failed') ? 'Failed' : 'Warning',
+    evidence: { ...evidence, findings: findings.slice(0, 50).map(([severity, finding]) => `${severity}: ${finding}`.slice(0, 1000)) },
+    recommendation: [...new Set(findings.map(([, , recommendation]) => recommendation))].join(' ').slice(0, 1000) };
+}
+export const notAssessed = (reason: string, recommendation: string): CheckOutcome => ({ status: 'Not Assessed', evidence: { reason }, recommendation });
+export const RERUN = 'Run infrastructure/assurance/assess.py again to collect current data.';
+
 const text = z.string().max(1000);
 const outcomeSchema = z.strictObject({
   status: z.enum(CHECK_STATUSES),
@@ -63,7 +74,6 @@ export async function runCheck(check: AssuranceCheck, instance: HoneypotInstance
     if (stop?.aborted) onStop();
   });
   // Only fixed reasons are recorded: an error message could contain connection details or captured data.
-  const notAssessed = (reason: string, recommendation: string): CheckOutcome => ({ status: 'Not Assessed', evidence: { reason }, recommendation });
   let outcome: CheckOutcome;
   try {
     const value = await Promise.race([

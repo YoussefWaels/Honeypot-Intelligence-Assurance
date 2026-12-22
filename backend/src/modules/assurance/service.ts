@@ -5,6 +5,8 @@ import type { AssuranceRepository } from './repository.js';
 
 // Allowance for recording results on top of the checks' own time limits.
 const RECORDING_MARGIN_MS = 60_000;
+/** Time for the host-side command to collect its input between begin and run. */
+export const COLLECTION_MS = 300_000;
 
 export class AssuranceService {
   constructor(private readonly repository: Pick<AssuranceRepository, 'list' | 'find' | 'start' | 'record' | 'complete' | 'interrupt' | 'get'>,
@@ -18,12 +20,29 @@ export class AssuranceService {
     return assessment;
   }
 
-  /** Runs every check in order. Aborting the signal leaves the assessment interrupted, without an overall result. */
-  async assess(instanceId: string, stop?: AbortSignal): Promise<Assessment> {
+  /** Creates the assessment first when its ID is needed to label test activity. */
+  async begin(instanceId: string, collectionMs = 0): Promise<{ assessmentId: string; instance: HoneypotInstance }> {
     const instance = identifierSchema.safeParse(instanceId).success ? await this.repository.find(instanceId) : null;
     if (!instance) throw new AssuranceError('Instance is not registered');
-    const id = await this.repository.start(instance.instanceId,
-      this.checks.reduce((total, check) => total + checkTimeout(check), RECORDING_MARGIN_MS));
+    return { instance, assessmentId: await this.repository.start(instance.instanceId,
+      this.checks.reduce((total, check) => total + checkTimeout(check), RECORDING_MARGIN_MS + collectionMs)) };
+  }
+
+  /** Resumes an assessment created by begin. */
+  async run(assessmentId: string, stop?: AbortSignal): Promise<Assessment> {
+    const assessment = await this.getAssessment(assessmentId);
+    const instance = await this.repository.find(assessment.instanceId);
+    if (!instance || assessment.state !== 'running' || assessment.checks.length) throw new AssuranceError('Assessment is not waiting to run');
+    return this.execute(assessment.assessmentId, instance, stop);
+  }
+
+  async assess(instanceId: string, stop?: AbortSignal): Promise<Assessment> {
+    const { assessmentId, instance } = await this.begin(instanceId);
+    return this.execute(assessmentId, instance, stop);
+  }
+
+  /** Runs every check in order. Aborting the signal leaves the assessment interrupted, without an overall result. */
+  private async execute(id: string, instance: HoneypotInstance, stop?: AbortSignal): Promise<Assessment> {
     let completed = false;
     try {
       const statuses: CheckStatus[] = [];

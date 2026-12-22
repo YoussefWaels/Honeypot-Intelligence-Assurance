@@ -183,6 +183,37 @@ async function migrate(): Promise<void> {
     // Assessments can only be created as running, and recorded results and registrations cannot be changed.
     await client.query(`GRANT SELECT, INSERT ON hia.honeypot_instances, hia.assessment_check_results TO hia_app;
       GRANT SELECT, INSERT (assessment_id, instance_id, expires_at), UPDATE (state, completed_at, overall_result) ON hia.assessments TO hia_app`);
+    const activities = await client.query('SELECT 1 FROM hia.schema_migrations WHERE version = 8');
+    if (!activities.rowCount) {
+      // Session IDs are indexed by hash because a B-tree entry has a size limit that untrusted text could exceed.
+      await client.query(`ALTER TABLE hia.assessments ADD UNIQUE (assessment_id, instance_id);
+      CREATE TABLE hia.test_activities (
+        activity_id uuid PRIMARY KEY,
+        purpose text NOT NULL CHECK (purpose IN ('service-probe', 'controlled-interaction', 'experiment')),
+        instance_id text NOT NULL REFERENCES hia.honeypot_instances(instance_id),
+        assessment_id uuid,
+        marker text UNIQUE CHECK (marker ~ '^hia-test-[0-9a-f]{32}$'),
+        source_ip inet CHECK (masklen(source_ip) = CASE family(source_ip) WHEN 4 THEN 32 ELSE 128 END),
+        starts_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        ends_at timestamptz NOT NULL,
+        recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        CHECK (ends_at > starts_at AND ends_at <= starts_at + interval '10 minutes'),
+        CHECK (num_nonnulls(marker, source_ip) = 1),
+        CHECK (purpose = 'experiment' OR assessment_id IS NOT NULL),
+        FOREIGN KEY (assessment_id, instance_id) REFERENCES hia.assessments(assessment_id, instance_id)
+      );
+      CREATE INDEX test_activities_instance_idx ON hia.test_activities (instance_id, starts_at);
+      CREATE INDEX normalized_events_session_idx ON hia.normalized_events USING hash (session_id);
+      INSERT INTO hia.test_activities (activity_id, purpose, instance_id, assessment_id, source_ip, starts_at, ends_at)
+        SELECT gen_random_uuid(), 'service-probe', a.instance_id, a.assessment_id, (c.evidence->>'probeAddress')::inet,
+          (c.evidence->>'probeStartedAt')::timestamptz - interval '1 second', (c.evidence->>'probeEndedAt')::timestamptz + interval '1 second'
+        FROM hia.assessment_check_results c JOIN hia.assessments a USING (assessment_id)
+        WHERE c.check_id = 'health.expected-services' AND c.evidence->>'probeAddress' ~ '^[0-9]{1,3}([.][0-9]{1,3}){3}$'
+          AND (c.evidence->>'probeEndedAt')::timestamptz - (c.evidence->>'probeStartedAt')::timestamptz BETWEEN interval '0' AND interval '9 minutes';
+      INSERT INTO hia.schema_migrations(version) VALUES (8);`);
+    }
+    // The database sets a label's start, so the application cannot label events that already happened.
+    await client.query(`GRANT SELECT, INSERT (activity_id, purpose, instance_id, assessment_id, marker, source_ip, ends_at) ON hia.test_activities TO hia_app`);
     await client.query(`GRANT SELECT ON hia.analysis_configuration TO hia_app;
       GRANT SELECT, INSERT ON hia.analysis_events TO hia_app;
       GRANT SELECT, INSERT ON hia.analysis_streams TO hia_app;

@@ -132,6 +132,15 @@ describe('assessments', () => {
     expect(repository.start).not.toHaveBeenCalled();
     for (const id of ['not-a-uuid', '7a0a4d0e-6b43-4f0f-8a53-9d3a5a0b1c2d']) await expect(service.getAssessment(id)).rejects.toBeInstanceOf(AssuranceError);
   });
+  it('begins an assessment so its ID can be used first, then runs it once', async () => {
+    const { repository } = memory();
+    const service = new AssuranceService(repository, [passing('only')]);
+    const { assessmentId, instance } = await service.begin('cowrie-lab', 1000);
+    expect(instance).toEqual(lab); expect(repository.start).toHaveBeenCalledWith('cowrie-lab', 71_000);
+    expect(await service.run(assessmentId)).toMatchObject({ state: 'completed', overallResult: 'Passed' });
+    await expect(service.run(assessmentId)).rejects.toThrow('not waiting to run');
+    await expect(service.begin('unknown')).rejects.toThrow('Instance is not registered');
+  });
   it('leaves a stopped assessment interrupted without an overall result', async () => {
     const { repository } = memory();
     const stop = new AbortController(), later = vi.fn();

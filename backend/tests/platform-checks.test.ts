@@ -34,7 +34,8 @@ function probed(): ProbeResult {
 async function run(change: { snapshot?: (s: Snapshot) => void; probe?: (p: ProbeResult) => void } & Partial<PlatformDependencies> = {}, instance = cowrie): Promise<Record<string, CheckResult>> {
   const snapshot = healthy(), probe = probed();
   change.snapshot?.(snapshot); change.probe?.(probe);
-  const checks = createPlatformChecks({ input: { snapshot: async () => ({ ok: true, value: snapshot }), probe: async () => ({ ok: true, value: probe }) },
+  const checks = createPlatformChecks({ input: { snapshot: async () => ({ ok: true, value: snapshot }), probe: async () => ({ ok: true, value: probe }),
+    collection: async () => ({ ok: false, reason: 'missing' }) },
     quarantineCount: async () => 0, queueStatus: async () => ({ messages: 0, consumers: 1 }), ...change });
   validateChecks(checks);
   return Object.fromEntries(await Promise.all(checks.map(async (check) => [check.id, (await runCheck(check, instance))!] as const)));
@@ -44,10 +45,10 @@ const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
 
 describe('platform checks', () => {
-  it('passes a healthy honeypot but leaves event collection unassessed', async () => {
+  it('passes a healthy honeypot', async () => {
     const results = await run();
     expect(snapshotSchema.safeParse(healthy()).success).toBe(true);
-    for (const [id, result] of Object.entries(results)) expect(result.status, id).toBe(id === 'pipeline.event-collection' ? 'Not Assessed' : 'Passed');
+    for (const [id, result] of Object.entries(results)) expect(result.status, id).toBe('Passed');
     expect(results['health.expected-services']!.evidence).toMatchObject({ probeAddress: '192.0.2.9', probeStartedAt: at(-1000), probeEndedAt: at() });
     expect(results['configuration.mounts']!.evidence.snapshotCapturedAt).toBe(at());
   });
