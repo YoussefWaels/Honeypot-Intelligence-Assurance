@@ -1,0 +1,117 @@
+import { randomUUID } from 'node:crypto';
+import type pg from 'pg';
+import { z } from 'zod';
+import { analysisFilterSchema } from './filters.js';
+import { selectedEventsSql, selectionParameters } from './selection.js';
+
+export const RULE_KEY = 'repeated_failed_authentication';
+export const ruleSettingsSchema = z.strictObject({
+  enabled: z.boolean(), threshold: z.number().int().min(2).max(100), windowSeconds: z.number().int().min(1).max(86400),
+});
+export type RuleSettings = z.infer<typeof ruleSettingsSchema>;
+const evaluationSchema = z.strictObject({
+  revisionId: z.uuid(), filters: analysisFilterSchema,
+}).refine(({ filters }) => !!filters.from && !!filters.to &&
+  Date.parse(filters.to) - Date.parse(filters.from) <= 31 * 86400_000,
+'Rule evaluation requires a time range no longer than 31 days');
+export type EvaluationOptions = z.input<typeof evaluationSchema>;
+
+type QueryClient = Pick<pg.PoolClient, 'query'>;
+interface FailedEvent {
+  publicationId: string; sourceIp: string; instanceId: string; honeypotType: string;
+  time: string; timeMicros: string;
+}
+export interface DetectionCandidate {
+  sourceIp: string; instanceId: string; honeypotType: string;
+  observedFrom: string; observedTo: string; evidenceIds: string[];
+}
+
+/** Rows must be ordered by analysis timestamp and publication UUID. */
+export function detectFailedAuthentication(rows: FailedEvent[], settings: RuleSettings): DetectionCandidate[] {
+  if (!settings.enabled) return [];
+  const streams = new Map<string, FailedEvent[]>();
+  for (const row of rows) {
+    const key = JSON.stringify([row.instanceId, row.sourceIp]);
+    const stream = streams.get(key) ?? [];
+    stream.push(row); streams.set(key, stream);
+  }
+  const detections: DetectionCandidate[] = [];
+  const width = BigInt(settings.windowSeconds) * 1_000_000n;
+  for (const stream of streams.values()) {
+    for (let start = 0; start < stream.length;) {
+      const first = stream[start]!;
+      let end = start + 1;
+      while (end < stream.length && BigInt(stream[end]!.timeMicros) - BigInt(first.timeMicros) < width) end++;
+      if (end - start >= settings.threshold) {
+        const evidence = stream.slice(start, start + settings.threshold);
+        detections.push({ sourceIp: first.sourceIp, instanceId: first.instanceId, honeypotType: first.honeypotType,
+          observedFrom: first.time, observedTo: evidence[evidence.length - 1]!.time,
+          evidenceIds: evidence.map((event) => event.publicationId) });
+      }
+      start = end;
+    }
+  }
+  return detections;
+}
+
+/** Create a new immutable revision; callers explicitly choose the revision to evaluate. */
+export async function createRuleRevision(client: QueryClient, input: RuleSettings): Promise<string> {
+  const settings = ruleSettingsSchema.parse(input);
+  const id = randomUUID();
+  await client.query(`INSERT INTO hia.detection_rule_settings(revision_id, rule_key, enabled, threshold, window_seconds)
+    VALUES ($1,$2,$3,$4,$5)`, [id, RULE_KEY, settings.enabled, settings.threshold, settings.windowSeconds]);
+  return id;
+}
+
+/** Caller must hold a transaction; alert and evidence writes succeed or fail together. */
+export async function evaluateInTransaction(client: QueryClient, input: EvaluationOptions): Promise<{ createdAlertIds: string[]; candidateCount: number }> {
+  const { revisionId, filters } = evaluationSchema.parse(input);
+  const revision = await client.query(`SELECT enabled, threshold, window_seconds AS "windowSeconds"
+    FROM hia.detection_rule_settings WHERE revision_id = $1 AND rule_key = $2`, [revisionId, RULE_KEY]);
+  if (!revision.rowCount) throw new Error('Rule revision not found');
+  const settings = ruleSettingsSchema.parse(revision.rows[0]);
+  if (!settings.enabled) return { createdAlertIds: [], candidateCount: 0 };
+  const events = await client.query(`WITH selected AS (${selectedEventsSql})
+    SELECT raw_event_id::text AS "publicationId", host(source_ip) AS "sourceIp", source_id AS "instanceId",
+      honeypot_type AS "honeypotType", to_char(analysis_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS time,
+      (extract(epoch FROM analysis_time) * 1000000)::bigint::text AS "timeMicros"
+    FROM selected WHERE source_ip IS NOT NULL AND honeypot_type = 'cowrie'
+      AND category = 'authentication' AND original_event_type = 'cowrie.login.failed'
+    ORDER BY analysis_time, raw_event_id LIMIT 5001`, selectionParameters(filters));
+  if (events.rows.length > 5000) throw new Error('Rule selection exceeds 5000 events; narrow the filters');
+  const candidates = detectFailedAuthentication(events.rows as FailedEvent[], settings);
+  const createdAlertIds: string[] = [];
+  for (const candidate of candidates) {
+    const id = randomUUID();
+    const description = `${settings.threshold} failed authentication events were observed from one source IP on one honeypot within ${settings.windowSeconds} seconds; this pattern may warrant investigation.`;
+    const inserted = await client.query(`INSERT INTO hia.detection_alerts
+      (alert_id, rule_revision_id, rule_key, scope, threshold, window_seconds, severity, observed_from, observed_to,
+       source_id, honeypot_type, source_ip, evidence_ids, description)
+      VALUES ($1,$2,$3,$4,$5,$6,'medium',$7,$8,$9,$10,$11::inet,$12::uuid[],$13)
+      ON CONFLICT (rule_key, scope, threshold, window_seconds, evidence_ids) DO NOTHING RETURNING alert_id`,
+    [id, revisionId, RULE_KEY, filters.scope, settings.threshold, settings.windowSeconds, candidate.observedFrom,
+      candidate.observedTo, candidate.instanceId, candidate.honeypotType, candidate.sourceIp, candidate.evidenceIds, description]);
+    if (!inserted.rowCount) continue;
+    await client.query(`INSERT INTO hia.detection_alert_evidence(alert_id, raw_event_id, position)
+      SELECT $1, event_id, ordinal::integer FROM unnest($2::uuid[]) WITH ORDINALITY AS evidence(event_id, ordinal)`,
+    [id, candidate.evidenceIds]);
+    createdAlertIds.push(id);
+  }
+  return { createdAlertIds, candidateCount: candidates.length };
+}
+
+export class DetectionRepository {
+  constructor(private readonly pool: Pick<pg.Pool, 'connect'>) {}
+  async evaluate(input: EvaluationOptions): Promise<{ createdAlertIds: string[]; candidateCount: number }> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await evaluateInTransaction(client, input);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally { client.release(); }
+  }
+}
