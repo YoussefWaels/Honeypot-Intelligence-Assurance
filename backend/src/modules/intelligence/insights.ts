@@ -15,10 +15,12 @@ export interface Week {
   /** Start of the first day. */
   from: string;
   hours: Array<{ start: string; count: number }>;
-  days: Array<{ start: string } & Totals>;
+  /** A day is available if anything was delivered on it. Otherwise nobody knows whether its zero is real. */
+  days: Array<{ start: string; available: boolean } & Totals>;
+  totals: Totals;
   /** The same length of time a week earlier. Null unless something was delivered on every day of both weeks. */
   previous: Totals | null;
-  instances: Array<{ instanceId: string; events: number; uniqueSourceIps: number; alerts: number; days: Array<{ start: string; count: number }>; services: Count[] }>;
+  instances: Array<{ instanceId: string; events: number; uniqueSourceIps: number; alerts: number; days: Array<{ start: string; count: number; available: boolean }>; services: Count[] }>;
 }
 
 /** Summaries for the web pages. They count in the database and use the same selection as every other page. */
@@ -52,16 +54,18 @@ export class InsightsRepository {
         SELECT source_id, honeypot_type, source_ip, protocol, analysis_time AS at, ${failedLoginSql} AS failed, date_trunc('day', analysis_time, $12::text) AS day FROM (${selectedEventsSql}) s
       ), current AS (SELECT * FROM selected WHERE at >= $13::timestamptz), earlier AS (SELECT * FROM selected WHERE at < $14::timestamptz),
       alerts AS MATERIALIZED (SELECT source_id, detected_at AS at, date_trunc('day', detected_at, $12::text) AS day FROM hia.detection_alerts WHERE detected_at >= $1::timestamptz AND (NOT $8::boolean OR scope = 'exclude-known-test')),
-      covered AS (SELECT DISTINCT date_trunc('day', received_at, $12::text) AS day FROM hia.raw_events WHERE received_at >= $1::timestamptz AND source_id IN (SELECT source_id FROM hia.honeypot_instances)),
+      covered AS MATERIALIZED (SELECT DISTINCT source_id, date_trunc('day', received_at, $12::text) AS day FROM hia.raw_events WHERE received_at >= $1::timestamptz AND source_id IN (SELECT source_id FROM hia.honeypot_instances)),
       days AS (SELECT generate_series($13::timestamptz AT TIME ZONE $12::text, $15::timestamptz AT TIME ZONE $12::text, interval '1 day') AT TIME ZONE $12::text AS day)
       SELECT ARRAY(SELECT jsonb_build_object('start', ${seconds('hour')}, 'count', n) FROM (SELECT date_trunc('hour', at, $12::text) AS hour, count(*) AS n FROM current GROUP BY 1) h ORDER BY hour) AS hours,
         ARRAY(SELECT jsonb_build_object('start', ${seconds('d.day')}, 'events', (SELECT count(*) FROM current c WHERE c.day = d.day), 'uniqueSourceIps', (SELECT count(DISTINCT source_ip) FROM current c WHERE c.day = d.day),
-          'failedLogins', (SELECT count(*) FROM current c WHERE c.day = d.day AND failed), 'alerts', (SELECT count(*) FROM alerts a WHERE a.day = d.day)) FROM days d ORDER BY d.day) AS days,
-        CASE WHEN (SELECT count(*) FROM covered WHERE day < $13::timestamptz) = 7 AND (SELECT count(*) FROM covered WHERE day >= $13::timestamptz) >= 7 THEN
+          'failedLogins', (SELECT count(*) FROM current c WHERE c.day = d.day AND failed), 'alerts', (SELECT count(*) FROM alerts a WHERE a.day = d.day), 'available', EXISTS (SELECT 1 FROM covered v WHERE v.day = d.day) OR EXISTS (SELECT 1 FROM current c WHERE c.day = d.day)) FROM days d ORDER BY d.day) AS days,
+        jsonb_build_object('events', (SELECT count(*) FROM current), 'uniqueSourceIps', (SELECT count(DISTINCT source_ip) FROM current), 'failedLogins', (SELECT count(*) FROM current WHERE failed), 'alerts', (SELECT count(*) FROM alerts WHERE at >= $13::timestamptz)) AS totals,
+        CASE WHEN (SELECT count(DISTINCT day) FROM covered WHERE day < $13::timestamptz) = 7 AND (SELECT count(DISTINCT day) FROM covered WHERE day >= $13::timestamptz) >= 7 THEN
           jsonb_build_object('events', (SELECT count(*) FROM earlier), 'uniqueSourceIps', (SELECT count(DISTINCT source_ip) FROM earlier), 'failedLogins', (SELECT count(*) FROM earlier WHERE failed), 'alerts', (SELECT count(*) FROM alerts WHERE at < $14::timestamptz)) END AS previous,
         ARRAY(SELECT jsonb_build_object('instanceId', i.instance_id, 'events', (SELECT count(*) FROM current c WHERE c.source_id = i.source_id), 'uniqueSourceIps', (SELECT count(DISTINCT source_ip) FROM current c WHERE c.source_id = i.source_id),
           'alerts', (SELECT count(*) FROM alerts a WHERE a.source_id = i.source_id AND a.at >= $13::timestamptz),
-          'days', ARRAY(SELECT jsonb_build_object('start', ${seconds('d.day')}, 'count', (SELECT count(*) FROM current c WHERE c.source_id = i.source_id AND c.day = d.day)) FROM days d ORDER BY d.day),
+          'days', ARRAY(SELECT jsonb_build_object('start', ${seconds('d.day')}, 'count', (SELECT count(*) FROM current c WHERE c.source_id = i.source_id AND c.day = d.day),
+            'available', EXISTS (SELECT 1 FROM covered v WHERE v.source_id = i.source_id AND v.day = d.day) OR EXISTS (SELECT 1 FROM current c WHERE c.source_id = i.source_id AND c.day = d.day)) FROM days d ORDER BY d.day),
           'services', ARRAY(SELECT jsonb_build_object('value', protocol, 'count', count(*)) FROM current c WHERE c.source_id = i.source_id GROUP BY protocol ORDER BY count(*) DESC, protocol LIMIT 20)) FROM hia.honeypot_instances i ORDER BY i.instance_id) AS instances`,
     [...selectionParameters({ scope: includeTestActivity ? 'all' : 'exclude-known-test', from: bounds.earlier }), timeZone, bounds.from, bounds.earlierTo, new Date(now).toISOString()]);
     return { from: bounds.from, ...rows[0] } as Week;

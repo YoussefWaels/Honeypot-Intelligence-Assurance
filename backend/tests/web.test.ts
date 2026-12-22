@@ -25,7 +25,7 @@ beforeAll(async () => { passwordHash = await hashPassword(PASSWORD); });
 function setup(role = 'administrator') {
   const active = new Map<string, Session>();
   let created = 0;
-  const alert = { alertId: ID, sourceIp: '192.0.2.1', observedFrom: '2026-12-22T10:00:00.000000Z', observedTo: '2026-12-22T10:01:00.000000Z', rule: { threshold: 5, windowSeconds: 60 } };
+  const alert = { alertId: ID, sourceIp: '192.0.2.1', observedFrom: '2026-12-22T10:00:00.000000Z', observedTo: '2026-12-22T10:01:00.000000Z', rule: { threshold: 5, windowSeconds: 60 }, evidence: [{ eventId: ID }, { eventId: OTHER }] };
   const exported = { eventId: ID, time: event.time, instanceId: 'cowrie-lab', service: 'ssh', eventType: 'cowrie.login.failed', sourceIp: '192.0.2.1', sourcePort: 4000, sessionId: 's1', username: '=1+1', password: '[masked]', commandOrPath: null, testActivity: false };
   const settings = { revisionId: ID, enabled: true, threshold: 5, windowSeconds: 60, createdAt: 'x' };
   const services = {
@@ -263,6 +263,10 @@ describe('responses', () => {
     expect((await get(app, `/api/v1/alerts/${ID}`, c).expect(200)).body.failedLogins).toEqual({ count: 5, countIsMinimum: true, lastAt: '2026-12-22T10:01:00.000000Z', offsetsMs: [] });
     services.alerts.bursts.mockResolvedValueOnce({ [ID]: burst });
     expect((await get(app, `/api/v1/alerts/${ID}`, c).expect(200)).body.failedLogins).toEqual(burst);
+  });
+  it('adds the user name and the masked password to the evidence', async () => {
+    const { app } = setup(), c = await client(app);
+    expect((await get(app, `/api/v1/alerts/${ID}`, c).expect(200)).body.evidence).toEqual([{ eventId: ID, username: '=1+1', password: '[masked]' }, { eventId: OTHER, username: null, password: null }]);
   });
   it('gives the check results of each assessment in the history', async () => {
     const { app } = setup(), c = await client(app);

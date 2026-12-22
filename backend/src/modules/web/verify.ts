@@ -130,7 +130,8 @@ async function main(): Promise<void> {
     assert.deepEqual([recentWeek, india].map((week) => (week.hours as Json[]).reduce((n, h) => n + (h.count as number), 0)), [6, 7]);
     assert.deepEqual([india.days[0].start.slice(10), india.hours[0].start.slice(14)], ['T18:30:00Z', '30:00Z']);
     assert.deepEqual(recentWeek.instances.map((i: Json) => [i.instanceId, i.events, i.uniqueSourceIps, i.alerts, i.days.length, i.services]), [[ssh.instanceId, 5, 1, 1, 7, [{ value: 'ssh', count: 5 }]], [http.instanceId, 1, 1, 0, 7, [{ value: 'http', count: 1 }]]]);
-    assert.deepEqual(recentWeek.days.at(-1), { start: recentWeek.days.at(-1).start, events: 6, uniqueSourceIps: 1, failedLogins: 6, alerts: 1 });
+    assert.deepEqual(recentWeek.days.at(-1), { start: recentWeek.days.at(-1).start, available: true, events: 6, uniqueSourceIps: 1, failedLogins: 6, alerts: 1 });
+    assert.deepEqual([recentWeek.totals, recentWeek.days[0].available, recentWeek.instances[1].days.map((d: Json) => d.available)], [{ events: 6, uniqueSourceIps: 1, failedLogins: 6, alerts: 1 }, false, [false, false, false, false, false, false, true]]);
     for (const path of ['/overview/week?timeZone=Nowhere/Land', '/overview?timeZone=Nowhere/Land', '/events/activity?timeZone=Nowhere/Land']) await call('GET', path, 400);
 
     // A period is zero only if a registered honeypot delivered something in it.
@@ -152,6 +153,7 @@ async function main(): Promise<void> {
     const alert = await call('GET', `/alerts/${alerts.items[0].alertId}`, 200);
     assert.deepEqual([alert.severity, alert.rule.threshold, alert.evidence.map((e: Json) => e.eventId)], ['medium', 5, failures]);
     assert.deepEqual([alert.failedLogins.count, alert.failedLogins.countIsMinimum, alert.failedLogins.offsetsMs], [5, false, [0, 100, 200, 300, 400]]);
+    assert.deepEqual([alert.evidence[0].username, alert.evidence[0].password], ['<script>alert(1)</script>', '[masked]']);
     assert.deepEqual(alerts.items[0].failedLogins, alert.failedLogins);
     // Later failures of the same burst count, but not those after a full window without one, or from elsewhere.
     for (const [n, address] of [[100, undefined], [650, undefined], [1300, undefined], [120, '192.0.2.70']] as const) await save(ssh, login(n, 'later', address));

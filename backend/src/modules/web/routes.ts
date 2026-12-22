@@ -117,7 +117,9 @@ export function createRoutes({ statistics, events, insights, reports, alerts, co
   });
   router.get('/alerts/:id', async (request, response) => {
     parse(emptyQuery, request.query);
-    response.json((await withBursts([found(await alerts.find(parse(idSchema, request.params.id)))]))[0]);
+    const [alert] = await withBursts([found(await alerts.find(parse(idSchema, request.params.id)))]), recorded = new Map<string, { username: string | null; password: string | null }>();
+    for await (const batch of events.exported(alert!.evidence.map(({ eventId }) => eventId))) for (const { eventId, username, password } of batch) recorded.set(eventId, { username, password });
+    response.json({ ...alert, evidence: alert!.evidence.map((event) => ({ ...event, username: null, password: null, ...recorded.get(event.eventId) })) });
   });
   /** Everything recorded from the alert's source IP, by honeypot and event type. */
   router.get('/alerts/:id/source', async (request, response) => {
