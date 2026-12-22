@@ -1,5 +1,7 @@
 # Honeypot laboratory infrastructure
 
+> **Current operation:** Phase 4 replaces the earlier in-memory sink and laboratory report with RabbitMQ. Earlier Phase 2 and Phase 3 ingestion commands and results below are historical; use the [current Phase 4 startup and recovery instructions](#stage-43--durable-ingestion-sink) for the running dual pipeline. Do not run the retired Stage 2.5 sink verifier.
+
 This configuration prepares one Cowrie SSH honeypot on Docker Desktop for local laboratory use. The honeypot uses the simulated Linux shell and filesystem, with JSON audit events retained in Docker volumes. Run the PowerShell commands below from the repository root. Stage 2.1 covers configuration and pre-start validation. [Stage 2.2](#stage-22-runtime-and-event-verification) covers the repeatable SSH authentication and log persistence test. [Stage 2.3](#stage-23-fluent-bit-log-collection) adds isolated Fluent Bit log collection and local verification of exact raw event lines.
 
 [Stage 2.5](#stage-25-end-to-end-cowrie-to-backend-integration) describes the verified Cowrie HTTPS pipeline. [Stage 3.1](#stage-31-opencanary-honeypot-configuration) describes the opt-in OpenCanary configuration and its pre-start review. [Stage 3.2](#stage-32-opencanary-runtime-verification) covers its repeatable HTTP/FTP runtime and persistence verification.
@@ -658,3 +660,92 @@ python infrastructure/ingestion/verify_python_tls.py
 The Python verifier uses the existing Cowrie image as a temporary non-root client attached only to the ingestion network. It explicitly enables strict X.509 checks, verifies the trusted health endpoint, and confirms that an untrusted CA and incorrect hostname are rejected. It does not attach either honeypot to the backend network. The old TLS files remain in the ignored secrets directory for controlled recovery. The `--tls-only` option is a one-time migration to `tls-v2`, and certificate renewal requires a separate coordinated rotation procedure.
 
 On 22 December 2026, offline inspection confirmed the certificate signatures, server private-key match and all listed extensions. Python 3.13.5 strict verification passed the trusted HTTPS request and rejected both negative cases. Node.js and disposable Fluent Bit probes also rejected an untrusted CA and hostname mismatch. With the corrected chain, both real collectors delivered two new Cowrie and four new OpenCanary records with exact fingerprints and authenticated attribution. The four credential and registry files matched their pre-rotation fingerprints, and all named volumes remained present. Backend typecheck, build and all 56 tests passed. The old backend report could not be read with the new CA immediately before recreation, so its final receipt count was not independently captured at rotation time.
+
+## Stage 4.1 — RabbitMQ infrastructure
+
+The optional `messaging` profile runs RabbitMQ 4.4.2 pinned to its image digest. The 4.4 series is community-supported through July 2027 according to [RabbitMQ release information](https://www.rabbitmq.com/release-information). Only the broker is initially attached to the internal, isolated `messaging_lab` network. No AMQP, management or metrics ports are published; plugins are disabled. The existing ingestion sink is unchanged at this stage.
+
+The `hia` virtual host has separate generated `hia-app` and `hia-verify` users with no administrative tags. The application is restricted to `hia.raw` resources and cannot consume from application queues; the verification user is restricted to uniquely named `hia.verify.*` resources. Definitions contain salted password hashes; the separate password files and definitions are ignored by Git. Protect the entire secrets directory and back it up securely alongside the persistent broker data. Re-running the generator refuses to replace existing files. Permissions and identities are imported at broker startup; editing credentials requires coordinated rotation and corresponding definitions updates, not regeneration of existing ingestion credentials.
+
+The `rabbitmq_data` named volume retains broker state. The service runs as UID/GID 999 with a read-only root, dropped capabilities, no-new-privileges, 384 MiB memory including swap, 0.5 CPU, two Erlang schedulers, a 60% memory watermark, and a 100 MB disk-free alarm. The health check requires the AMQP listener, not just an Erlang node. These limits are laboratory settings, not a production sizing guarantee.
+
+From the repository root, after existing Phase 3 services are running:
+
+```powershell
+# Once only; does not replace existing secrets.
+python infrastructure/rabbitmq/generate_secrets.py
+npm.cmd --prefix backend ci
+docker compose -f infrastructure/compose.yaml --profile messaging config --quiet
+docker compose -f infrastructure/compose.yaml --profile ingestion build backend-ingestion
+docker compose -f infrastructure/compose.yaml --profile messaging up -d --no-deps --wait rabbitmq
+python infrastructure/rabbitmq/verify_runtime.py
+```
+
+The verifier uses an isolated temporary client, authenticates both correctly and incorrectly, checks a forbidden resource, publishes a persistent confirmed message to a uniquely named durable test queue, restarts the broker, and checks and removes that message and its temporary queue and exchange. It requires the built `hia-backend:phase-4` image and installed backend dependencies. A failed verification prints the synthetic resource identifier for diagnosis; do not remove unrelated queues. For recovery, retain both `rabbitmq_data` and the secret files and start the service again. Never use `down -v` or remove existing volumes. Stop only the broker with:
+
+```powershell
+docker compose -f infrastructure/compose.yaml --profile messaging stop rabbitmq
+```
+
+Stage 4.1 runtime verification: the broker became healthy, accepted the application identity and rejected an incorrect password and an out-of-scope declaration. A confirmed persistent test message survived a controlled restart and was recovered. Network inspection showed only RabbitMQ on the messaging network and no host port bindings; connection probes from the existing Cowrie, OpenCanary and ingestion networks failed. Fresh controlled source events reached the existing temporary sink with matching fingerprints and attribution. One initial baseline check encountered Cowrie's normal date-based log rotation; a subsequent check passed. A snapshot showed RabbitMQ at 103.6 MiB and 0.23% CPU; resource use varies. The pre-existing 56 backend tests, type check and build passed. These checks do not demonstrate production availability or delivery guarantees.
+
+## Stage 4.2 — messaging publisher
+
+The optional publisher reads `RABBITMQ_HOST`, `RABBITMQ_USER`, `RABBITMQ_VHOST` and `RABBITMQ_PASSWORD_FILE` together; `RABBITMQ_PORT` defaults to 5672. Its credential file must be readable by the backend and must never be logged. These settings establish a separate broker connection but do not switch the ingestion sink until Stage 4.3. Connections use plaintext AMQP only within the isolated laboratory bridge; this is not an internet or multi-host transport design.
+
+The durable direct exchange `hia.raw.exchange` routes key `raw` to the durable classic queue `hia.raw.events`. The queue limits message bodies to 64 MiB in total and uses `reject-publish` overflow rather than evicting older accepted messages. Disk and memory alarms can also suspend publishing. The application identity can declare and bind this topology but cannot consume its queue.
+
+Each message body is UTF-8 JSON with `version: 1`, a newly generated UUID `eventId`, authenticated `sourceId` and `sourceType`, server `receivedAt` ISO timestamp and the original `rawEvent` string. The AMQP message ID equals `eventId`; messages are persistent and marked mandatory. Success requires a positive publisher confirm and no mandatory return. Confirm waits time out after five seconds; there are at most 32 outstanding publishes, and new work is rejected while the socket is backpressured. Lost connections are retried every two seconds. No event data or broker errors are logged by this component.
+
+This is at-least-once-oriented publication, not exactly-once processing: a lost confirmation can leave a message in the queue even though the caller sees a failure. Replaying a request creates new UUIDs, so the UUID identifies an individual publication attempt, not a stable idempotency key across retries. Future processing needs a separately designed provenance-based deduplication strategy and must not treat payload similarity alone as identity.
+
+The publisher has focused automated tests for confirms, returns, negative acknowledgments, timeouts, backpressure, bounds and reconnection. A real-broker test declared the empty application topology using the application identity and used the restricted verification identity to publish and retrieve a persistent synthetic envelope from a temporary queue. It did not consume application events.
+
+## Stage 4.3 — durable ingestion sink
+
+The runtime now uses RabbitMQ for ingestion and has no in-memory fallback or laboratory fingerprint endpoint. The old Stage 2.5 and 3.4 operating descriptions above document historical verification; use the Phase 4 commands below for the current deployment. The source registry, HTTPS credentials, certificates, honeypot log volumes and Fluent Bit offsets remain independent of RabbitMQ.
+
+The base Compose service now requires the generated RabbitMQ application password and joins `messaging_lab` in addition to `ingestion_lab`. Only the backend and RabbitMQ join that bridge. For a fresh installation generate the RabbitMQ secrets once with `generate_secrets.py`; the generator now includes a dedicated `hia-inspect` identity with read permission only on `hia.raw.events`. An installation created using the earlier Stage 4.1 generator can add this identity once using `generate_inspector.py`, followed by recreating only RabbitMQ to mount the updated definitions file. Neither command replaces existing credentials. The inspector can read application events, so protect its password and grant it only to authorized laboratory verification clients. After generating the original ingestion credentials, run `python infrastructure/ingestion/migrate_collector_timeouts.py`: it creates separate `*-v2.conf` files with a 75-second response timeout and the same credentials, without replacing the original files. For an existing dual pipeline, create both files, stop both collectors, deploy the backend, then recreate the collectors against their existing state volumes.
+
+```powershell
+python infrastructure/ingestion/migrate_collector_timeouts.py
+docker compose -f infrastructure/compose.yaml --profile messaging up -d --wait rabbitmq
+docker compose -f infrastructure/compose.yaml -f infrastructure/compose.dual.yaml --profile ingestion --profile dual-ingestion --profile messaging build backend-ingestion
+docker compose -f infrastructure/compose.yaml -f infrastructure/compose.dual.yaml --profile ingestion --profile dual-ingestion --profile messaging up -d --no-deps backend-ingestion fluent-bit-ingestion fluent-bit-opencanary-ingestion
+python infrastructure/rabbitmq/verify_sink.py
+```
+
+Starting the honeypots and preparing existing TLS and collector credentials are described in the earlier laboratory instructions. When upgrading a running laboratory, stop both ingestion collectors before recreating the backend, then restart them with their existing state. Backend recreation discards the old in-memory sink; its already-accepted records are not retroactively copied into RabbitMQ. Do not reset the retained offsets or delete volumes.
+
+The verifier sends a uniquely marked synthetic event through authenticated HTTPS, checks rejection of bad credentials and malformed input, and compares its raw-event fingerprint and trusted attribution against the durable queue. It leaves the synthetic event in the application queue. Its bounded inspector takes at most 64 unacknowledged messages and closes the channel to requeue them; run only with no application consumer, and treat reaching the bound as a failed inspection. Requeueing can affect delivery order and redelivery flags. The former `verify_pipeline.py` laboratory-report verifier is retired.
+
+For an orderly shutdown, stop the collectors first, then the backend and broker. Stop the honeypots separately if desired. These commands retain all named volumes:
+
+```powershell
+docker compose -f infrastructure/compose.yaml -f infrastructure/compose.dual.yaml --profile ingestion --profile dual-ingestion stop fluent-bit-ingestion fluent-bit-opencanary-ingestion
+docker compose -f infrastructure/compose.yaml -f infrastructure/compose.dual.yaml --profile ingestion --profile dual-ingestion stop backend-ingestion
+docker compose -f infrastructure/compose.yaml --profile messaging stop rabbitmq
+docker compose -f infrastructure/compose.yaml --profile opencanary stop cowrie opencanary
+```
+
+To recover, retain the same broker volume and secrets, start RabbitMQ and wait for health, start the backend, then start the collectors with their original state volumes. A broker disk or memory alarm must be resolved by restoring capacity; do not purge the queue, reset offsets or delete volumes as a shortcut. Existing pre-Phase-4 in-memory receipts cannot be recovered from the broker.
+
+The endpoint returns HTTP 200 only after each valid record has a positive, routable publisher confirmation. Up to two requests run concurrently, each with at most 16 in-flight publishes; the publisher's existing 32-pending limit still applies. A 60-second request deadline, five-second confirm timeout, and 75-second collector response timeout leave a bounded response margin. No new publishes start after an observed disconnect or deadline, but already submitted publications can still succeed. Invalid records remain listed in `rejected`; unconfirmed records are listed as failed in a 503. Fluent Bit retries the entire batch, so already confirmed entries can be duplicated. Do not infer that a failed request published nothing.
+
+## Stage 4.4 — recovery and capacity
+
+Run `python infrastructure/rabbitmq/verify_recovery.py` only in an idle, controlled lab with no production consumers. It pauses the broker, checks that an authenticated unconfirmed request gets 503, generates a harmless Cowrie connection and synthetic OpenCanary HTTP/FTP activity, checks that both collectors report retry, unpauses the broker, and matches the six new raw-event fingerprints in the queue. It then restarts RabbitMQ and matches the same persistent envelopes again. The script always attempts to unpause the broker on failure. It uses only temporary clients and requeues inspected messages; it intentionally leaves application events intact.
+
+A live run passed all of those checks. A separate temporary queue with a 32-byte cap confirmed that `reject-publish` produced a negative publisher confirmation for an overflow and retained the first message. The production queue uses a 64 MiB byte cap with the same overflow policy. This bounds broker queue payloads, not total broker disk use; RabbitMQ memory and disk alarms can block publishers sooner. When the queue or broker cannot accept records, the backend responds 503 for unconfirmed records. An in-flight request may have reached the broker despite timeout or connection loss, and a partially successful batch is retried as a whole: both can produce duplicates. Publication UUIDs identify attempts and cannot by themselves deduplicate retries.
+
+The Fluent Bit HTTP outputs retain filesystem buffers up to 32 MiB per collector and retry a failed chunk at most 10 times; their response timeout is now 75 seconds. A prolonged outage may exhaust retries, and a full output buffer discards its oldest queued chunks. Oversized log lines are skipped and log rotation can outpace collection. Fluent Bit's chunk size is a soft bound; an exceptional serialized request exceeding the backend's 8 MiB limit receives 413, which the pinned HTTP output does not retry. That possible valid-chunk loss is a blocking issue: keep this change out of main until collector request size is safely bounded or oversized chunks can be processed. The tested recovery is not a guarantee of lossless delivery during sustained outages or exhaustion. Monitor collector errors, retry exhaustion, disk capacity and broker alarms; do not reset offsets as a recovery shortcut.
+
+`python infrastructure/rabbitmq/verify_large_batch.py` creates an isolated temporary HTTPS test server, a disposable RabbitMQ topology, synthetic credentials and a real Fluent Bit collector. It tests 900 direct HTTPS records and 1,800 Fluent Bit records without consuming application events, injects a synthetic 503 and verifies exact raw-event preservation in the temporary queue. `--network-failure` tests a connection reset. `--stress-size` tests a source larger than 8 MiB with heavily escaped records. Observed 900-record requests completed in 487–736 ms; Fluent Bit delivered the 1,800-record chunk and retried both failure types. The size-stress run split the larger source into five HTTP requests, the largest 4,131,828 bytes, and preserved all test events. This does not establish a hard maximum for every future Fluent Bit chunk. Only the temporary queue is removed after success. If a test fails, its synthetic queue name is reported for inspection; do not delete unrelated queues.
+
+Future consumers must use manual acknowledgments only after durable processing, bound their prefetch and retries, and route poison messages to a deliberately configured dead-letter or quarantine path without silently discarding them. They need a documented stable provenance/idempotency design; payload similarity is not a safe deduplication key. No processing consumer or dead-letter topology is implemented in this phase.
+
+## Stage 4.5 — live dual-honeypot verification
+
+With both honeypots, both ingestion collectors, the Phase 4 backend and RabbitMQ running, use `python infrastructure/rabbitmq/verify_e2e.py` in an otherwise idle laboratory. The verifier records source-log positions, opens one harmless Cowrie SSH connection, performs synthetic OpenCanary HTTP and FTP interactions, and matches SHA-256 fingerprints of the two Cowrie and four OpenCanary source lines to queued envelopes with the expected authenticated source IDs and types. It verifies persistent messages before and after a controlled RabbitMQ restart, with manual delivery acknowledgments withheld so inspected messages return to the queue. It compares container identities and named-volume mounts before and after. It leaves generated events in the application queue and requires no production consumer; its inspector's 64-message bound applies.
+
+A live run matched all six fresh source lines before and after restart. The separate live HTTPS verifier rejected bad credentials and malformed data; strict TLS accepted the trusted CA and rejected an untrusted CA and wrong hostname. Inspection showed only the backend and broker on the internal messaging bridge. Temporary TCP probes from each honeypot and ingestion bridge could not connect to RabbitMQ; all six running services had empty host port bindings and no OOM-killed flag. A 60-second diagnostic window contained no error-level lines. At one snapshot RabbitMQ used 96.32 MiB and 0.52% CPU; the six containers totaled approximately 276 MiB and 1.52% CPU. These are point-in-time measurements.

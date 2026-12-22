@@ -186,8 +186,4 @@ def main():
 
 
 if __name__ == '__main__':
-    try:
-        main()
-    except (RuntimeError, subprocess.TimeoutExpired, ValueError) as error:
-        print(f'Verification failed: {error}', file=sys.stderr)
-        sys.exit(1)
+    raise SystemExit('The Phase 2 laboratory-sink verifier is retired. Use infrastructure/rabbitmq/verify_sink.py for the durable sink.')

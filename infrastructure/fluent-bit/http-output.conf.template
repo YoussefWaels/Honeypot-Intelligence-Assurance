@@ -13,7 +13,7 @@
     TLS.Verify                On
     TLS.Verify_Hostname       On
     TLS.CA_File               /run/ingestion/ca.pem
-    HTTP.Response_Timeout     4s
+    HTTP.Response_Timeout     75s
     Retry_Limit               10
     Workers                   1
     Log_Response_Payload      Off

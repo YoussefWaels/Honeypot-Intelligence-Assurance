@@ -8,17 +8,21 @@ import { type IngestionSink } from './sink.js';
 export interface IngestionOptions {
   readonly sources: readonly IngestionSource[];
   readonly sink?: IngestionSink;
+  /** Override for controlled tests; production uses the fixed laboratory deadline. */
+  readonly deadlineMs?: number;
 }
 
 interface IngestionLocals {
   source: TrustedSource;
+  batch: { controller: AbortController; started: boolean; deadlineAt: number };
 }
 
 type IngestionHandler = RequestHandler<ParamsDictionary, unknown, unknown, Query, IngestionLocals>;
 
-export function createIngestionRouter({ sources, sink }: IngestionOptions): Router {
+export function createIngestionRouter({ sources, sink, deadlineMs = INGESTION_LIMITS.requestDeadlineMs }: IngestionOptions): Router {
   const router = Router();
   const authenticateSource = createSourceAuthenticator(sources);
+  let activeRequests = 0;
 
   const authenticate: IngestionHandler = (request, response, next) => {
     response.set('Cache-Control', 'no-store');
@@ -48,11 +52,37 @@ export function createIngestionRouter({ sources, sink }: IngestionOptions): Rout
       response.status(503).json({ error: 'ingestion_unavailable' });
     });
   } else {
-    const ingest: IngestionHandler = async (request, response) => {
-      if (Array.isArray(request.body) && request.body.length > INGESTION_LIMITS.batchRecords) {
-        response.status(413).json({ error: 'batch_too_large' });
+    const admit: IngestionHandler = (_request, response, next) => {
+      if (activeRequests >= INGESTION_LIMITS.concurrentRequests) {
+        response.status(503).json({ error: 'ingestion_busy' });
         return;
       }
+      activeRequests += 1;
+      const batch = { controller: new AbortController(), started: false, deadlineAt: performance.now() + deadlineMs };
+      response.locals.batch = batch;
+      let released = false;
+      const timer = setTimeout(() => {
+        batch.controller.abort();
+        if (!batch.started && !response.headersSent) response.status(503).json({ error: 'ingestion_timeout' });
+      }, deadlineMs);
+      const release = (): void => {
+        if (released) return;
+        released = true;
+        clearTimeout(timer);
+        activeRequests -= 1;
+      };
+      response.once('finish', release);
+      response.once('close', () => {
+        if (!response.writableFinished) batch.controller.abort();
+        release();
+      });
+      next();
+    };
+
+    const ingest: IngestionHandler = async (request, response) => {
+      const { controller, deadlineAt } = response.locals.batch;
+      response.locals.batch.started = true;
+      if (controller.signal.aborted || response.writableEnded) return;
 
       const batch = batchSchema.safeParse(request.body);
       if (!batch.success) {
@@ -62,9 +92,9 @@ export function createIngestionRouter({ sources, sink }: IngestionOptions): Rout
 
       const { id: sourceId, type: sourceType } = response.locals.source;
       const receivedAt = new Date().toISOString();
-      let accepted = 0;
       const rejected: Array<{ index: number; code: RejectionCode }> = [];
-      const failed: Array<{ index: number; code: 'sink_unavailable' }> = [];
+      const valid: Array<{ index: number; rawEvent: string }> = [];
+      const confirmed = new Set<number>();
 
       for (const [index, record] of batch.data.entries()) {
         const result = recordSchema.safeParse(record);
@@ -77,18 +107,38 @@ export function createIngestionRouter({ sources, sink }: IngestionOptions): Rout
           continue;
         }
 
-        try {
-          await sink.accept({ sourceId, sourceType, receivedAt, rawEvent: result.data.raw_event });
-          accepted += 1;
-        } catch {
-          failed.push({ index, code: 'sink_unavailable' });
-        }
+        valid.push({ index, rawEvent: result.data.raw_event });
       }
 
-      response.status(failed.length > 0 ? 503 : 200).json({ accepted, rejected, failed });
+      let cursor = 0;
+      if (performance.now() >= deadlineAt) controller.abort();
+      const worker = async (): Promise<void> => {
+        while (!controller.signal.aborted && cursor < valid.length) {
+          if (performance.now() >= deadlineAt) { controller.abort(); break; }
+          const record = valid[cursor++]!;
+          try {
+            await sink.accept({ sourceId, sourceType, receivedAt, rawEvent: record.rawEvent });
+            confirmed.add(record.index);
+          } catch {
+            // Unconfirmed records are reported as retryable below.
+          }
+        }
+      };
+      const workers = Promise.all(Array.from({ length: Math.min(INGESTION_LIMITS.concurrentPublishes, valid.length) }, worker));
+      const aborted = new Promise<void>((resolve) => {
+        if (controller.signal.aborted) resolve();
+        else controller.signal.addEventListener('abort', () => resolve(), { once: true });
+      });
+      await Promise.race([workers, aborted]);
+      if (performance.now() >= deadlineAt) controller.abort();
+      if (response.destroyed || response.writableEnded) return;
+      const failed = valid.filter((record) => !confirmed.has(record.index))
+        .map((record) => ({ index: record.index, code: 'sink_unavailable' as const }));
+      response.status(failed.length > 0 || controller.signal.aborted ? 503 : 200)
+        .json({ accepted: confirmed.size, rejected, failed });
     };
 
-    router.post('/events', authenticate, requireJson, express.json({
+    router.post('/events', authenticate, requireJson, admit, express.json({
       limit: INGESTION_LIMITS.requestBytes,
       inflate: false,
       strict: true,

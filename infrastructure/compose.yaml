@@ -1,6 +1,52 @@
 name: hia-cowrie-lab
 
 services:
+  rabbitmq:
+    profiles: [messaging]
+    image: rabbitmq:4.4.2@sha256:adbc4978c0a963c7318bae4ba862473c9ed50d0383c647d27ee22de5af5e13e8
+    hostname: hia-rabbitmq
+    user: "999:999"
+    networks: [messaging_lab]
+    dns: [127.0.0.1]
+    restart: "no"
+    privileged: false
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 384m
+    memswap_limit: 384m
+    cpus: 0.5
+    pids_limit: 256
+    environment:
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "+S 2:2 +A 4"
+    tmpfs: ["/tmp:size=16m,mode=1777,noexec,nosuid,nodev"]
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+      - type: bind
+        source: ./rabbitmq/rabbitmq.conf
+        target: /etc/rabbitmq/rabbitmq.conf
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./rabbitmq/enabled_plugins
+        target: /etc/rabbitmq/enabled_plugins
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./rabbitmq/secrets/definitions.json
+        target: /run/rabbitmq/definitions.json
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_listener", "5672"]
+      interval: 30s
+      timeout: 15s
+      retries: 4
+      start_period: 60s
+    logging:
+      driver: local
+      options: {max-size: "10m", max-file: "3"}
+
   cowrie:
     image: cowrie/cowrie:3.1.12@sha256:c1eb55a0c1786fb7e29dad77b51974c50ddc8363c6fbcc876cdcfbd79bedf284
     hostname: cowrie-lab
@@ -153,21 +199,24 @@ services:
 
   backend-ingestion:
     profiles: [ingestion]
-    image: hia-backend:stage-2.5
+    image: hia-backend:phase-4
     build:
       context: ../backend
     user: "1000:1000"
     group_add: ["999"]
     environment:
-      NODE_ENV: test
+      NODE_ENV: production
       HOST: 0.0.0.0
       PORT: "8443"
-      INGESTION_SINK: laboratory
-      INGESTION_LAB_REPORT: enabled
+      INGESTION_SINK: rabbitmq
       INGESTION_SOURCES_FILE: /run/ingestion/sources.json
       TLS_CERT_FILE: /run/ingestion/server.pem
       TLS_KEY_FILE: /run/ingestion/server-key.pem
-    networks: [ingestion_lab]
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: hia-app
+      RABBITMQ_VHOST: hia
+      RABBITMQ_PASSWORD_FILE: /run/rabbitmq/password
+    networks: [ingestion_lab, messaging_lab]
     dns: [127.0.0.1]
     restart: "no"
     read_only: true
@@ -178,8 +227,14 @@ services:
     memswap_limit: 256m
     cpus: 0.5
     pids_limit: 64
+    stop_grace_period: 20s
     tmpfs: ["/tmp:size=8m,mode=1777,noexec,nosuid,nodev"]
     volumes:
+      - type: bind
+        source: ./rabbitmq/secrets/hia-app.password
+        target: /run/rabbitmq/password
+        read_only: true
+        bind: {create_host_path: false}
       - type: bind
         source: ./ingestion/secrets/sources.json
         target: /run/ingestion/sources.json
@@ -227,7 +282,7 @@ services:
         read_only: true
         bind: {create_host_path: false}
       - type: bind
-        source: ./ingestion/secrets/http-output.conf
+        source: ./ingestion/secrets/http-output-v2.conf
         target: /run/ingestion/http-output.conf
         read_only: true
         bind: {create_host_path: false}
@@ -268,7 +323,7 @@ services:
         read_only: true
         bind: {create_host_path: false}
       - type: bind
-        source: ./ingestion/secrets/opencanary-http-output.conf
+        source: ./ingestion/secrets/opencanary-http-output-v2.conf
         target: /run/ingestion/http-output.conf
         read_only: true
         bind: {create_host_path: false}
@@ -282,6 +337,13 @@ services:
       options: {max-size: "10m", max-file: "3"}
 
 networks:
+  messaging_lab:
+    driver: bridge
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.enable_ip_masquerade: "false"
   opencanary_lab:
     driver: bridge
     internal: true
@@ -305,6 +367,7 @@ networks:
       com.docker.network.bridge.enable_ip_masquerade: "false"
 
 volumes:
+  rabbitmq_data:
   opencanary_logs:
   fluent_bit_opencanary_verify_state:
   fluent_bit_opencanary_ingest_state:

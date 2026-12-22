@@ -22,7 +22,10 @@ if credential.exists():
         raise SystemExit('Existing OpenCanary credential file is invalid')
     token = matches[0]
     expected_output = template.replace('cowrie.raw', 'opencanary.raw').replace('cowrie-lab', 'opencanary-lab').replace('@TOKEN@', token)
-    if credential.read_text() != expected_output:
+    # Older installations retain their original 4-second output file. The
+    # separate timeout migration creates a new file without replacing it.
+    current = credential.read_text().replace('HTTP.Response_Timeout     4s', 'HTTP.Response_Timeout     75s')
+    if current != expected_output:
         raise SystemExit('Existing OpenCanary output configuration is incompatible')
 else:
     token = secrets.token_urlsafe(32)
