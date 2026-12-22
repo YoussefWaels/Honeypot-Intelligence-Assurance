@@ -53,6 +53,7 @@
 ## PR #4 batch reliability correction
 
 - Review reproduced the old sequential behavior: a valid 900-record request with a simulated 6 ms per-confirm delay exceeded the collectors' former four-second response timeout, and the backend kept starting records after disconnect.
+- Repeating that same simulated-latency test against the correction returned HTTP 200 for all 900 records in 991 ms, with a peak of 16 concurrent publications.
 - The backend now admits at most two requests and starts at most 16 publications per request, sharing the publisher's existing 32-confirm bound. An overall 60-second deadline begins before JSON parsing; the five-second confirm timeout remains unchanged. Deadline or observed disconnect prevents starting further records; already submitted publications remain potentially ambiguous.
 - The record-count ceiling was removed because Fluent Bit sends whole chunks. The request byte ceiling increased from 4 MiB to 8 MiB; this is still finite, and Fluent Bit's chunk size is a soft limit rather than a guaranteed hard bound. A larger valid request receives 413 and the pinned collector does not retry it. This remains a blocking data-loss risk; the requested no-permanent-rejection guarantee is not yet satisfied.
 - Separate v2 collector output files use a 75-second timeout and retain the existing credentials. The migration does not replace original files, source registry, TLS files, offsets or volumes.
