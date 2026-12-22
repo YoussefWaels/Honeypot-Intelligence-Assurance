@@ -27,6 +27,7 @@ pids
 /infrastructure/**/secrets/
 /infrastructure/ingestion/secrets/
 /infrastructure/ingestion/runtime/
+/infrastructure/assurance/runtime/
 
 # Fluent Bit verification exports, checkpoints and buffered records
 /infrastructure/fluent-bit/logs/

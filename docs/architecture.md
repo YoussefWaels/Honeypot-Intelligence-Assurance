@@ -99,3 +99,7 @@ The worker commits raw evidence with a normalized event or durable fixed failure
 ## Attack intelligence (Phase 7)
 
 The worker runs automatic failed-authentication analysis in a loop separate from ingestion, using durable pending markers and per-stream state in PostgreSQL. Statistics, cross-honeypot correlation and explicit rule evaluation are internal modules with no API endpoint. See the [intelligence design and validation](intelligence.md).
+
+## Honeypot assurance (Phase 8)
+
+The assurance module registers honeypot instances, runs checks through one common interface and stores assessments and check results in PostgreSQL. It is an internal service with an operator command, using the restricted application role. It has no HTTP endpoint, schedule or Docker access. A host-side script supplies a sanitized configuration snapshot, the result of a short-lived network probe, one marked test interaction, and hashes of the honeypot's log for comparison with stored events. Test activity is recorded in PostgreSQL before it is sent, and the intelligence module excludes it from operational results. To start an assessment, the backend only records a request for a registered instance in PostgreSQL. The host-side script claims it atomically, so no container needs Docker access. See the [assurance design and operating guide](assurance.md).

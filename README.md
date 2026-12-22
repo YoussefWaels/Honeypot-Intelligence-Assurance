@@ -173,3 +173,7 @@ See the [Phase 4 operating and verification guide](infrastructure/README.md#stag
 ## Phase 7 - attack intelligence and detection
 
 Internal modules provide event statistics, cross-honeypot correlation and a repeated failed-authentication rule. The worker analyzes newly normalized events automatically and stores evidence-linked alerts; by default, five Cowrie login failures from one source IP within 60 seconds create one alert. There is no alert API or interface yet. See the [intelligence guide](docs/intelligence.md) for behavior, verification and limitations.
+
+## Phase 8 - honeypot assurance
+
+Run `python infrastructure/assurance/assess.py cowrie-lab` (or `opencanary-lab`) to check a laboratory honeypot's services, isolation, container settings and event pipeline. It sends one labelled test event through the pipeline and compares the honeypot's recent log with stored events to report possible collection gaps. Test activity is excluded from operational statistics and alerts. The backend can also record assessment requests, which `assess.py --process-requests` or `--watch` carries out on the Docker host, and provides reports, history and comparison. See the [assurance guide](docs/assurance.md) for the checks, access rules and limitations.

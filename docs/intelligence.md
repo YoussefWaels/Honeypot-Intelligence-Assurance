@@ -8,9 +8,11 @@ Every normalized row references one immutable raw publication UUID. Aggregate re
 
 ## Scope and limitations
 
+Since Stage 8.3, `exclude-known-test` also leaves out events that match a recorded [test activity label](assurance.md#test-activity-labels). New tests must be labelled this way instead of extending the fixed exclusions below.
+
 The caller must choose `all` or `exclude-known-test`. The latter excludes records from the explicitly synthetic publisher IDs `stage53-synthetic` and `stage65-broker-synthetic`, and records attributed to `cowrie-lab`/`cowrie` or `opencanary-lab`/`opencanary` whose occurrence falls in the documented Stage 6.5 controlled interaction window, rounded to normalized milliseconds, inclusive. This bounded window can include unrelated concurrent events and is therefore a conservative exclusion, not proof of individual origin. Events outside the window from those same instances remain included. The verification allowed timestamp tolerance and ingestion delays; some test events may fall outside that window or have no occurrence time. The Stage 5.4 report identifies two controlled runs but does not record their exact windows or publication IDs, so they cannot safely be excluded automatically. See [normalization validation](event-normalization.md#live-validation-and-phase-6-closure-stage-65) and [Stage 5.4 verification](../infrastructure/README.md#stage-54---postgresql-integration-validation-and-phase-review).
 
-Neither scope proves that any remaining record is a real attack or operational activity. Historical provenance is incomplete, some test records remain unidentified, and future tests require explicit evidence and a maintained labelling policy. The filter does not use source IP as a test label. Results cover normalized rows only; malformed, unsupported, pending, missing or lost events are absent. Separate publication UUIDs count separately even for duplicate payloads; source IPs can represent NATs, proxies or laboratory peers. Time, retention, logging, skew, backfill and capture gaps limit interpretation. Decide durable per-publication provenance labels, authorized evidence access, retention, service vocabulary and reporting of ingestion gaps in later work.
+Neither scope proves that any remaining record is a real attack or operational activity. Historical provenance is incomplete, some test records remain unidentified, and future tests require explicit evidence and a maintained labelling policy. The filter does not use source IP as a test label. Results cover normalized rows only; malformed, unsupported, pending, missing or lost events are absent. Separate publication UUIDs count separately even for duplicate payloads; source IPs can represent NATs, proxies or laboratory peers. Time, retention, logging, skew, backfill and capture gaps limit interpretation. Decide authorized evidence access, retention, service vocabulary and reporting of ingestion gaps in later work.
 
 Run the focused Vitest file and typecheck, then build. With the existing database running, run the built `dist/modules/intelligence/verify.js` in the `worker-verification` container with the built `dist` mounted read-only; it uses the restricted application role and rolls back all synthetic records. It does not change historical evidence.
 
@@ -74,7 +76,7 @@ The live worker was rebuilt and recreated with the Stage 7.4 code on 22 December
 
 ### Known-test scope
 
-Six live controlled interactions (two Cowrie, four OpenCanary) passed through the operational pipeline after activation. Their exact publication IDs are now excluded by `exclude-known-test`, in addition to the existing exclusions; nothing was removed from the scope. A list of IDs in the query does not scale: replace it with durable per-publication provenance labels before running further live tests.
+Six live controlled interactions (two Cowrie, four OpenCanary) passed through the operational pipeline after activation. Their exact publication IDs are now excluded by `exclude-known-test`, in addition to the existing exclusions; nothing was removed from the scope. A list of IDs in the query does not scale, so later tests use [test activity labels](assurance.md#test-activity-labels) instead.
 
 ### Isolated verification
 
