@@ -105,6 +105,36 @@ async function migrate(): Promise<void> {
       );
       INSERT INTO hia.schema_migrations(version) VALUES (4);`);
     }
+    const automation = await client.query('SELECT 1 FROM hia.schema_migrations WHERE version = 5');
+    if (!automation.rowCount) {
+      await client.query(`ALTER TABLE hia.normalized_events ADD COLUMN analysis_pending boolean, ADD COLUMN analysis_queued_at timestamptz;
+      ALTER TABLE hia.normalized_events ALTER COLUMN analysis_pending SET DEFAULT true, ALTER COLUMN analysis_queued_at SET DEFAULT clock_timestamp();
+      CREATE INDEX normalized_analysis_pending_idx ON hia.normalized_events (analysis_queued_at, raw_event_id) WHERE analysis_pending = true;
+      CREATE TABLE hia.analysis_configuration (
+        name text PRIMARY KEY CHECK (name = 'automatic'),
+        activated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        scope text NOT NULL CHECK (scope = 'exclude-known-test')
+      );
+      INSERT INTO hia.analysis_configuration(name, scope) VALUES ('automatic', 'exclude-known-test');
+      CREATE TABLE hia.analysis_events (
+        raw_event_id uuid PRIMARY KEY REFERENCES hia.normalized_events(raw_event_id),
+        rule_revision_id uuid NOT NULL REFERENCES hia.detection_rule_settings(revision_id),
+        source_id text NOT NULL, source_ip inet NOT NULL, analysis_time timestamptz NOT NULL
+      );
+      CREATE INDEX analysis_events_stream_idx ON hia.analysis_events (rule_revision_id, source_id, source_ip, analysis_time DESC, raw_event_id DESC);
+      CREATE TABLE hia.analysis_streams (
+        rule_revision_id uuid NOT NULL REFERENCES hia.detection_rule_settings(revision_id),
+        source_id text NOT NULL, source_ip inet NOT NULL,
+        last_seen timestamptz NOT NULL, alert_active boolean NOT NULL,
+        PRIMARY KEY(rule_revision_id, source_id, source_ip)
+      );
+      INSERT INTO hia.schema_migrations(version) VALUES (5);`);
+    }
+    await client.query(`GRANT SELECT ON hia.analysis_configuration TO hia_app;
+      GRANT SELECT, INSERT ON hia.analysis_events TO hia_app;
+      GRANT SELECT, INSERT ON hia.analysis_streams TO hia_app;
+      GRANT UPDATE (last_seen, alert_active) ON hia.analysis_streams TO hia_app;
+      GRANT UPDATE (analysis_pending) ON hia.normalized_events TO hia_app`);
     await client.query('GRANT SELECT, INSERT ON hia.detection_rule_settings, hia.detection_alerts, hia.detection_alert_evidence TO hia_app');
     await client.query('GRANT SELECT, INSERT ON hia.raw_events, hia.normalized_events, hia.normalization_failures TO hia_app');
     await client.query('COMMIT');
