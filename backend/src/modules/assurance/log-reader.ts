@@ -19,7 +19,8 @@ export const logEvidenceSchema = z.strictObject({
   readAt: z.iso.datetime(), periodFrom: z.iso.datetime(),
   /** Later than periodFrom when the earlier part of the period cannot be compared. */
   coveredFrom: z.iso.datetime(),
-  uncoveredReason: z.enum(['rotated', 'size_limit']).nullable(),
+  uncoveredReason: z.enum(['rotated_log_unavailable', 'size_limit']).nullable(),
+  rotatedFilesRead: z.number().int().min(0),
   /** Complete lines that are not dated JSON events, so they cannot be placed in the period. */
   unreadableLines: z.number().int().min(0),
   bufferStatus: z.enum(['read', 'unreadable']),
@@ -69,55 +70,105 @@ async function readBuffer(directory: string): Promise<Set<string> | null> {
   } catch { return null; }
 }
 
-export async function readLog(logs: string, buffer: string, { honeypotType, from, marker }: LogRequest, limits = { bytes: MAX_LOG_BYTES, entries: MAX_ENTRIES }): Promise<LogEvidence> {
-  const file = `${honeypotType}.json`;
-  const evidence: LogEvidence = { status: 'read', readAt: new Date().toISOString(), periodFrom: from, coveredFrom: from, uncoveredReason: null,
-    unreadableLines: 0, bufferStatus: 'read', entries: [], marked: null };
-  let content: Buffer, skipped: boolean, rotated = false;
+interface LogFile { name: string; inode: number; modified: number }
+/** The current log and its rotated files, newest first. */
+async function listLogs(directory: string, file: string): Promise<LogFile[]> {
+  const found: LogFile[] = [];
+  for (const name of await readdir(directory)) {
+    if (name !== file && !name.startsWith(`${file}.`)) continue;
+    const { ino, mtimeMs } = await stat(join(directory, name));
+    found.push({ name, inode: ino, modified: mtimeMs });
+  }
+  // Numbered files are newest at 1; dated files sort by date.
+  const number = ({ name }: LogFile): number => name === file ? 0 : /^\d+$/.test(name.slice(file.length + 1)) ? Number(name.slice(file.length + 1)) : NaN;
+  return found.sort((a, b) => a.name === file ? -1 : b.name === file ? 1 : number(a) - number(b) || (a.name < b.name ? 1 : -1));
+}
+async function readTail(path: string, maximum: number): Promise<{ content: Buffer; skipped: boolean }> {
+  const handle = await open(path, 'r');
   try {
-    const handle = await open(join(logs, file), 'r');
-    try {
-      const { size } = await handle.stat();
-      const start = Math.max(0, size - limits.bytes);
-      content = Buffer.alloc(size - start);
-      content = content.subarray(0, (await handle.read(content, 0, content.length, start)).bytesRead);
-      skipped = start > 0;
-    } finally { await handle.close(); }
-    evidence.readAt = new Date().toISOString();
-    // Listed after reading, so a rotation in between is noticed.
-    for (const name of await readdir(logs)) {
-      if (name.startsWith(`${file}.`) && (await stat(join(logs, name))).mtimeMs >= Date.parse(from)) rotated = true;
-    }
-  } catch (error) {
-    return { ...evidence, status: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unreadable' };
-  }
-  const buffered = await readBuffer(buffer);
-  if (!buffered) evidence.bufferStatus = 'unreadable';
-  // Text after the last newline is still being written; text before the first is incomplete when the start was skipped.
-  let position = skipped ? content.indexOf(10) + 1 : 0;
-  let firstTime: string | null = null;
-  for (let end = content.indexOf(10, position); end >= 0; position = end + 1, end = content.indexOf(10, position)) {
-    const line = content.subarray(position, end);
-    if (!line.length) continue;
-    let time: string | null = null;
-    try { time = eventTime(honeypotType, JSON.parse(line.toString('utf8'))); } catch { /* Counted below. */ }
-    if (!time) { evidence.unreadableLines++; continue; }
-    firstTime ??= time;
-    const digest = hash(line);
-    const entry = { sha256: digest, time, buffered: buffered?.has(digest) ?? false };
-    if (time >= from) evidence.entries.push(entry);
-    if (marker && line.includes(marker)) evidence.marked = evidence.marked ? { ...evidence.marked, count: evidence.marked.count + 1 } : { count: 1, ...entry };
-  }
-  const limitCoverage = (time: string, reason: 'rotated' | 'size_limit'): void => {
+    const details = await handle.stat();
+    if (!details.isFile()) throw new Error('Not a file');
+    const { size } = details;
+    const start = Math.max(0, size - maximum);
+    const content = Buffer.alloc(size - start);
+    return { content: content.subarray(0, (await handle.read(content, 0, content.length, start)).bytesRead), skipped: start > 0 };
+  } finally { await handle.close(); }
+}
+
+/** OpenCanary keeps this many rotated files (backupCount in opencanary.conf) and deletes older ones. */
+const OPENCANARY_ROTATED_FILES = 3;
+type LogLimits = { bytes: number; entries: number };
+async function readOnce(logs: string, { honeypotType, from, marker }: LogRequest, limits: LogLimits): Promise<{ evidence: LogEvidence; stable: boolean }> {
+  const file = `${honeypotType}.json`, readAt = new Date().toISOString();
+  const evidence: LogEvidence = { status: 'read', readAt, periodFrom: from, coveredFrom: from, uncoveredReason: null, rotatedFilesRead: 0,
+    unreadableLines: 0, bufferStatus: 'read', entries: [], marked: null };
+  const limitCoverage = (time: string, reason: NonNullable<LogEvidence['uncoveredReason']>): void => {
     if (time > evidence.coveredFrom) { evidence.coveredFrom = time; evidence.uncoveredReason = reason; }
   };
-  if (skipped) limitCoverage(firstTime ?? evidence.readAt, 'size_limit');
-  if (rotated) limitCoverage(firstTime ?? evidence.readAt, 'rotated');
-  if (evidence.entries.length > limits.entries) {
-    evidence.entries = evidence.entries.slice(-limits.entries);
-    limitCoverage(evidence.entries[0]!.time, 'size_limit');
+  let files: LogFile[];
+  try {
+    files = await listLogs(logs, file);
+  } catch { return { evidence: { ...evidence, status: 'unreadable' }, stable: true }; }
+  if (files[0]?.name !== file) return { evidence: { ...evidence, status: 'missing' }, stable: true };
+
+  const start = Date.parse(from);
+  let remaining = limits.bytes, earliest: string | null = null, entries: LogEvidence['entries'] = [], numbered = 0;
+  for (const [index, { name, modified }] of files.entries()) {
+    // A rotated file last written before the period holds nothing from it, and shows that nothing between was deleted.
+    if (index && modified < start) break;
+    let part: Awaited<ReturnType<typeof readTail>> | undefined;
+    const continuous = honeypotType !== 'opencanary' || !index || name === `${file}.${index}`;
+    if (continuous) try { part = await readTail(join(logs, name), remaining); } catch { /* Handled below. */ }
+    if (!part) {
+      if (!index) return { evidence: { ...evidence, status: 'unreadable' }, stable: true };
+      // Nothing older is compared, because it would not be connected to the newer part.
+      limitCoverage(earliest ?? readAt, 'rotated_log_unavailable');
+      break;
+    }
+    const { content, skipped } = part;
+    remaining -= content.length;
+    if (index) { evidence.rotatedFilesRead++; numbered = index; }
+    // Text after the current log's last newline is still being written; text before the first is incomplete when the start was skipped.
+    let position = skipped ? content.indexOf(10) + 1 : 0, first: string | null = null;
+    const found: LogEvidence['entries'] = [];
+    for (let end = content.indexOf(10, position); end >= 0; position = end + 1, end = content.indexOf(10, position)) {
+      const line = content.subarray(position, end);
+      if (!line.length) continue;
+      let time: string | null = null;
+      try { time = eventTime(honeypotType, JSON.parse(line.toString('utf8'))); } catch { /* Counted below. */ }
+      if (!time) { evidence.unreadableLines++; continue; }
+      first ??= time;
+      const entry = { sha256: hash(line), time, buffered: false };
+      if (time >= from) found.push(entry);
+      if (marker && line.includes(marker)) evidence.marked = evidence.marked ? { ...evidence.marked, count: evidence.marked.count + 1 } : { count: 1, ...entry };
+    }
+    entries = [...found, ...entries];
+    earliest = first ?? earliest;
+    if (skipped) { limitCoverage(earliest ?? readAt, 'size_limit'); break; }
+    if (honeypotType === 'opencanary' && numbered >= OPENCANARY_ROTATED_FILES) limitCoverage(earliest ?? readAt, 'rotated_log_unavailable');
   }
-  return evidence;
+  if (entries.length > limits.entries) {
+    entries = entries.slice(-limits.entries);
+    limitCoverage(entries[0]!.time, 'size_limit');
+  }
+  evidence.entries = entries;
+  // A rotation while reading could skip or repeat a file.
+  const names = (list: LogFile[]): string => JSON.stringify(list.map((f) => [f.name, f.inode]));
+  return { evidence, stable: await listLogs(logs, file).then((after) => names(after) === names(files), () => false) };
+}
+
+export async function readLog(logs: string, buffer: string, request: LogRequest, limits: LogLimits = { bytes: MAX_LOG_BYTES, entries: MAX_ENTRIES }): Promise<LogEvidence> {
+  for (let attempt = 0; ; attempt++) {
+    const { evidence, stable } = await readOnce(logs, request, limits);
+    if (stable) {
+      // Read after the log, so an event that is logged in between cannot look as if it had already left the buffer.
+      const buffered = await readBuffer(buffer);
+      if (!buffered) return { ...evidence, bufferStatus: 'unreadable' };
+      for (const entry of [...evidence.entries, ...evidence.marked ? [evidence.marked] : []]) entry.buffered = buffered.has(entry.sha256);
+      return evidence;
+    }
+    if (attempt === 2) return { ...evidence, status: 'unreadable', entries: [], marked: null };
+  }
 }
 
 /** Waits a bounded time for the marked event to be logged and to leave the collector's buffer. */

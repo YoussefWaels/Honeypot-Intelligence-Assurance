@@ -1,11 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type pg from 'pg';
-import { AssuranceError, instanceSchema, type Assessment, type CheckResult, type CheckStatus, type HoneypotInstance } from './model.js';
+import type { AssessmentSummary } from './management.js';
+import { AssuranceError, CHECK_STATUSES, instanceSchema, type Assessment, type CheckResult, type CheckStatus, type HoneypotInstance } from './model.js';
 
 const instanceColumns = `instance_id AS "instanceId", name, honeypot_type AS "honeypotType", management_mode AS "managementMode",
   source_id AS "sourceId", connection, expected_services AS "expectedServices"`;
-const utc = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+export const utc = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+
+/** An assessment whose process died stays stored as running until something needs its place. */
+export const notInterrupted = (table: string): string => `CASE WHEN ${table}.state = 'running' AND clock_timestamp() >= ${table}.expires_at THEN 'interrupted' ELSE ${table}.state END`;
 
 export class AssuranceRepository {
   constructor(private readonly db: Pick<pg.Pool, 'query'>) {}
@@ -34,11 +38,14 @@ export class AssuranceRepository {
     return result.rowCount ? instanceSchema.parse(result.rows[0]) : null;
   }
 
-  /** The expiry lets readers recognize an assessment whose process died without recording it. */
+  /** Refuses a second assessment of the same instance. The expiry releases one whose process died without recording it. */
   async start(instanceId: string, maximumMs: number): Promise<string> {
     const id = randomUUID();
-    await this.db.query(`INSERT INTO hia.assessments (assessment_id, instance_id, expires_at)
-      VALUES ($1, $2, clock_timestamp() + $3::integer * interval '1 millisecond')`, [id, instanceId, maximumMs]);
+    await this.db.query("UPDATE hia.assessments SET state = 'interrupted' WHERE instance_id = $1 AND state = 'running' AND clock_timestamp() >= expires_at", [instanceId]);
+    const result = await this.db.query(`INSERT INTO hia.assessments (assessment_id, instance_id, expires_at)
+      VALUES ($1, $2, clock_timestamp() + $3::integer * interval '1 millisecond')
+      ON CONFLICT (instance_id) WHERE state = 'running' DO NOTHING`, [id, instanceId, maximumMs]);
+    if (!result.rowCount) throw new AssuranceError('An assessment of this instance is already running');
     return id;
   }
   async record(assessmentId: string, r: CheckResult): Promise<void> {
@@ -60,12 +67,27 @@ export class AssuranceRepository {
   async get(assessmentId: string): Promise<Assessment | null> {
     const result = await this.db.query(`SELECT assessment_id::text AS "assessmentId", instance_id AS "instanceId",
       ${utc('started_at')} AS "startedAt", ${utc('completed_at')} AS "completedAt",
-      CASE WHEN state = 'running' AND clock_timestamp() >= expires_at THEN 'interrupted' ELSE state END AS state,
-      overall_result AS "overallResult" FROM hia.assessments WHERE assessment_id = $1`, [assessmentId]);
+      ${notInterrupted('assessments')} AS state, overall_result AS "overallResult" FROM hia.assessments WHERE assessment_id = $1`, [assessmentId]);
     if (!result.rowCount) return null;
     const checks = await this.db.query(`SELECT check_id AS "checkId", category, status, ${utc('started_at')} AS "startedAt",
       ${utc('ended_at')} AS "endedAt", evidence, recommendation
       FROM hia.assessment_check_results WHERE assessment_id = $1 ORDER BY started_at, check_id`, [assessmentId]);
     return { ...result.rows[0], checks: checks.rows } as Assessment;
+  }
+  async latestCompleted(instanceId: string): Promise<string | null> {
+    const result = await this.db.query(`SELECT assessment_id::text AS id FROM hia.assessments WHERE instance_id = $1 AND state = 'completed'
+      ORDER BY started_at DESC, assessment_id DESC LIMIT 1`, [instanceId]);
+    return (result.rows[0]?.id as string | undefined) ?? null;
+  }
+  async history(instanceId: string, limit: number, before: string | null): Promise<AssessmentSummary[]> {
+    const count = (status: CheckStatus): string => `'${status}', (count(c.check_id) FILTER (WHERE c.status = '${status}'))::int`;
+    const result = await this.db.query(`SELECT a.assessment_id::text AS "assessmentId", a.instance_id AS "instanceId", ${utc('a.started_at')} AS "startedAt",
+        ${utc('a.completed_at')} AS "completedAt", ${notInterrupted('a')} AS state, a.overall_result AS "overallResult",
+        jsonb_build_object(${CHECK_STATUSES.map(count).join(', ')}) AS counts
+      FROM hia.assessments a LEFT JOIN hia.assessment_check_results c USING (assessment_id)
+      WHERE a.instance_id = $1 AND ($3::uuid IS NULL OR (a.started_at, a.assessment_id) <
+        (SELECT started_at, assessment_id FROM hia.assessments WHERE assessment_id = $3 AND instance_id = $1))
+      GROUP BY a.assessment_id ORDER BY a.started_at DESC, a.assessment_id DESC LIMIT $2`, [instanceId, limit, before]);
+    return result.rows as AssessmentSummary[];
   }
 }

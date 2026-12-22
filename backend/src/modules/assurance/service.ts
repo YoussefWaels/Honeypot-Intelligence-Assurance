@@ -9,10 +9,8 @@ const RECORDING_MARGIN_MS = 60_000;
 export const COLLECTION_MS = 300_000;
 
 export class AssuranceService {
-  constructor(private readonly repository: Pick<AssuranceRepository, 'list' | 'find' | 'start' | 'record' | 'complete' | 'interrupt' | 'get'>,
+  constructor(private readonly repository: Pick<AssuranceRepository, 'find' | 'start' | 'record' | 'complete' | 'interrupt' | 'get'>,
     private readonly checks: readonly AssuranceCheck[]) { validateChecks(checks); }
-
-  listInstances(): Promise<HoneypotInstance[]> { return this.repository.list(); }
 
   async getAssessment(assessmentId: string): Promise<Assessment> {
     const assessment = z.uuid().safeParse(assessmentId).success ? await this.repository.get(assessmentId) : null;
@@ -24,8 +22,11 @@ export class AssuranceService {
   async begin(instanceId: string, collectionMs = 0): Promise<{ assessmentId: string; instance: HoneypotInstance }> {
     const instance = identifierSchema.safeParse(instanceId).success ? await this.repository.find(instanceId) : null;
     if (!instance) throw new AssuranceError('Instance is not registered');
-    return { instance, assessmentId: await this.repository.start(instance.instanceId,
-      this.checks.reduce((total, check) => total + checkTimeout(check), RECORDING_MARGIN_MS + collectionMs)) };
+    return { instance, assessmentId: await this.repository.start(instance.instanceId, this.maximumMs(collectionMs)) };
+  }
+  /** The longest an assessment can take before it counts as interrupted. */
+  maximumMs(collectionMs = 0): number {
+    return this.checks.reduce((total, check) => total + checkTimeout(check), RECORDING_MARGIN_MS + collectionMs);
   }
 
   /** Resumes an assessment created by begin. */

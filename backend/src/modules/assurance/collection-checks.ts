@@ -165,20 +165,20 @@ export function evaluateGaps(collection: CollectionEvidence, { stored, quarantin
   const possiblyQueued = Math.min(absent.length, (queuedMessages ?? 0) + (paused ? 1 : 0));
   const possiblyMissing = absent.length - possiblyQueued;
   const inTransit = inCollectorBuffer + recent + possiblyQueued;
-  // Rotated entries are not hashed, so only events inside the compared range can be called unmatched.
+  // Only events inside the compared range can be called unmatched.
   const unlogged = stored.filter((s) => !groups.has(s.sha256) && s.firstTime.toISOString() > log.coveredFrom && s.firstTime.getTime() <= readAt).reduce((n, s) => n + s.count, 0);
   absent.sort();
 
   const findings: Finding[] = [];
   if (possiblyMissing) findings.push(['Warning', `${possiblyMissing} logged events have no stored copy (possible collection gap)`, 'Compare the times with collector, backend and worker interruptions. The collector does not resend events it has already read.']);
   if (duplicates) findings.push(['Warning', `${duplicates} additional stored copies of logged events`, 'Allow for duplicates when counting events, and review collector retries.']);
-  if (unlogged) findings.push(['Warning', `${unlogged} stored events are not in the current honeypot log`, 'Confirm that the honeypot log was not changed or truncated.']);
+  if (unlogged) findings.push(['Warning', `${unlogged} stored events are not in the honeypot log`, 'Confirm that the honeypot log was not changed or truncated.']);
   if (quarantined) findings.push(['Warning', `${quarantined} messages were quarantined during the period, across all honeypots`, 'Review the quarantined messages.']);
   if (paused) findings.push(['Warning', `event processing is ${processing}, so stored events may be behind`, 'Restore event processing, then run the assessment again.']);
   const uncovered = log.coveredFrom > log.periodFrom;
   const evidence: Evidence = {
     comparedFrom: log.coveredFrom, comparedTo: log.readAt,
-    notAssessedPeriods: uncovered ? [`${log.periodFrom} to ${log.coveredFrom}: ${log.uncoveredReason}`] : [], unreadableLogLines: log.unreadableLines,
+    notAssessedPeriods: uncovered ? [`${log.periodFrom} to ${log.coveredFrom}: ${log.uncoveredReason}`] : [], unreadableLogLines: log.unreadableLines, rotatedFilesRead: log.rotatedFilesRead,
     loggedEvents: covered.length, matchedEvents: covered.length - inTransit - possiblyMissing,
     possiblyMissing, firstUnmatchedAt: absent[0] ?? null, lastUnmatchedAt: absent.at(-1) ?? null, duplicates,
     inTransit, inCollectorBuffer, recentlyLogged: recent, possiblyQueued, storedWithoutLogEntry: unlogged,

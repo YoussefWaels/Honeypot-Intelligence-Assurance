@@ -6,6 +6,7 @@ import { QuarantineRepository } from '../messaging/quarantine.js';
 import { RAW_TOPOLOGY } from '../messaging/publisher.js';
 import { fileInput } from './input.js';
 import { labInstances } from './lab.js';
+import { AssessmentRequestRepository, AssuranceManagement, formatReport } from './management.js';
 import { AssuranceError } from './model.js';
 import { TestActivityRepository } from '../intelligence/test-activity.js';
 import { CollectionRepository, createCollectionChecks, STORAGE_WAIT_MS } from './collection-checks.js';
@@ -41,13 +42,17 @@ function queueStatusReader(): (() => Promise<{ messages: number; consumers: numb
 
 // The probe's own connection limits allow about 45 seconds; the interaction needs a few.
 const PROBE_LABEL_SECONDS = 90, INTERACTION_LABEL_SECONDS = 60;
-const ARGUMENTS: Readonly<Record<string, number>> = { list: 0, 'register-lab': 0, assess: 1, show: 1, begin: 1, run: 1, 'label-probe': 2, 'label-interaction': 1 };
-const USAGE = 'Usage: cli.js list | register-lab | assess <instance-id> | show <assessment-id>\n'
-  + 'Used by assess.py: begin <instance-id> | label-probe <assessment-id> <address> | label-interaction <assessment-id> | run <assessment-id>';
+const ARGUMENTS: Readonly<Record<string, readonly [minimum: number, maximum: number]>> = { list: [0, 0], 'register-lab': [0, 0], request: [1, 1], status: [1, 1], latest: [1, 1],
+  history: [1, 2], show: [1, 1], report: [1, 1], compare: [2, 2], assess: [1, 1], begin: [1, 1], claim: [1, 20], 'label-probe': [2, 2], 'label-interaction': [1, 1], run: [1, 1], interrupt: [1, 1] };
+const USAGE = 'Usage: cli.js list | register-lab | request <instance-id> | status <request-id> | latest <instance-id>\n'
+  + '       | history <instance-id> [before-assessment-id] | show <assessment-id> | report <assessment-id> | compare <assessment-id> <assessment-id> | assess <instance-id>\n'
+  + 'Used by assess.py: begin <instance-id> | claim <instance-id>... | label-probe <assessment-id> <address> | label-interaction <assessment-id> | run <assessment-id> | interrupt <assessment-id>';
 
 async function main(): Promise<number> {
-  const [command = '', argument = '', address = ''] = process.argv.slice(2);
-  if (!Object.hasOwn(ARGUMENTS, command) || process.argv.length - 3 !== ARGUMENTS[command]) {
+  const [command = '', ...parameters] = process.argv.slice(2);
+  const [argument = '', second = ''] = parameters;
+  const [minimum, maximum] = Object.hasOwn(ARGUMENTS, command) ? ARGUMENTS[command]! : [Infinity, 0];
+  if (parameters.length < minimum || parameters.length > maximum) {
     console.error(USAGE);
     return 2;
   }
@@ -67,20 +72,32 @@ async function main(): Promise<number> {
     const service = new AssuranceService(repository, [
       ...createPlatformChecks({ input, quarantineCount: () => new QuarantineRepository(pool).count(), queueStatus }),
       ...createCollectionChecks({ input, repository: new CollectionRepository(pool), activity: (id) => activities.find(id), queueStatus, waitMs })]);
+    const requests = new AssessmentRequestRepository(pool);
+    const management = new AssuranceManagement(repository, requests);
     const print = (value: unknown): void => console.log(JSON.stringify(value, null, 2));
-    if (command === 'list') print(await service.listInstances());
+    if (command === 'list') print(await management.listInstances());
     else if (command === 'register-lab') {
       for (const instance of labInstances) console.log(`${instance.instanceId}: ${await repository.register(instance)}`);
-    } else if (command === 'show') print(await service.getAssessment(argument));
+    } else if (command === 'request') print(await management.requestAssessment(argument));
+    else if (command === 'status') print(await management.getRequest(argument));
+    else if (command === 'latest') print(await management.getLatestReport(argument));
+    else if (command === 'history') print(await management.listHistory(argument, second ? { before: second } : {}));
+    else if (command === 'show') print(await management.getReport(argument));
+    else if (command === 'report') console.log(formatReport(await management.getReport(argument)));
+    else if (command === 'compare') print(await management.compare(argument, second));
+    else if (command === 'claim') {
+      const claimed = await requests.claim(parameters, service.maximumMs(COLLECTION_MS));
+      print(claimed && { ...claimed, instance: await repository.find(claimed.instanceId) });
+    } else if (command === 'interrupt') await repository.interrupt((await service.getAssessment(argument)).assessmentId);
     else if (command === 'begin') print(await service.begin(argument, COLLECTION_MS));
     else if (command === 'label-probe' || command === 'label-interaction') {
       const { assessmentId, instanceId } = await service.getAssessment(argument);
       print(await activities.record(command === 'label-probe'
-        ? { purpose: 'service-probe', instanceId, assessmentId, match: { address }, seconds: PROBE_LABEL_SECONDS }
+        ? { purpose: 'service-probe', instanceId, assessmentId, match: { address: second }, seconds: PROBE_LABEL_SECONDS }
         : { purpose: 'controlled-interaction', instanceId, assessmentId, match: 'marker', seconds: INTERACTION_LABEL_SECONDS }));
     } else {
       const assessment = command === 'run' ? await service.run(argument, stop.signal) : await service.assess(argument, stop.signal);
-      print(assessment);
+      print(await management.getReport(assessment.assessmentId));
       return assessment.state === 'completed' ? 0 : 1;
     }
     return 0;

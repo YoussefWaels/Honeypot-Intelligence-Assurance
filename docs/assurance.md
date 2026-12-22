@@ -1,6 +1,6 @@
-# Honeypot assurance (Stages 8.1 to 8.3)
+# Honeypot assurance (Phase 8)
 
-The assurance module (`backend/src/modules/assurance`) records which honeypots exist, checks their health and configuration, and stores the results. Stage 8.1 added the registry, assessments and common check interface. Stage 8.2 added the health and configuration checks. Stage 8.3 added event collection, gap reporting and test activity labels.
+The assurance module (`backend/src/modules/assurance`) records which honeypots exist, checks their health and configuration, and stores the results. Stage 8.1 added the registry, assessments and common check interface. Stage 8.2 added the health and configuration checks. Stage 8.3 added event collection, gap reporting and test activity labels. Stage 8.4 added assessment requests, reports, history and comparison.
 
 ## Run a full assessment
 
@@ -10,7 +10,7 @@ From the repository root, with the laboratory running and the current backend im
 python infrastructure/assurance/assess.py cowrie-lab
 ```
 
-Use `opencanary-lab` for the other honeypot, `--json` for the full evidence, and `--hours` to change the period checked for gaps. It takes about half a minute. The exit code is 0 when the assessment completed, whatever its result, and 1 otherwise.
+Use `opencanary-lab` for the other honeypot, `--json` for structured output, and `--hours` to change the period checked for gaps. It takes about half a minute. The exit code is 0 when the assessment completed, whatever its result, and 1 otherwise.
 
 The command runs on the Docker host and:
 
@@ -20,7 +20,50 @@ The command runs on the Docker host and:
 4. hashes the honeypot's log and counts the collector's delivery messages;
 5. runs the checks and stores the results, then deletes the temporary files.
 
-It starts, stops and changes no laboratory service.
+It starts, stops and changes no laboratory service. Only one assessment of an instance can run at a time; a second one is refused.
+
+## Requested assessments
+
+The backend can also record that an assessment is wanted, for the host-side script to carry out. This is how the Phase 10 interface will start one.
+
+```text
+backend records a request (pending)
+  -> assess.py on the Docker host claims it, which creates the assessment (running)
+  -> collection and checks -> completed, or interrupted if it fails
+```
+
+```powershell
+python infrastructure/assurance/assess.py --process-requests   # process pending requests, then exit
+python infrastructure/assurance/assess.py --watch              # keep checking every 15 seconds until Ctrl+C
+```
+
+- **Contents.** A request holds only a registered instance ID. The script decides what runs, and assesses only instances in its own fixed list, so a request cannot supply a command, address or option.
+- **No runner.** The request stays `pending`, and nothing starts a runner automatically. Its status shows when it was requested and when it expires.
+- **Duplicates.** An instance has at most one pending request. Asking again returns the same one. A request made during an assessment waits for it to finish.
+- **Claiming.** One database statement claims the request and creates its assessment, so two runners cannot take the same request. Unique indexes allow one pending request and one running assessment per instance.
+- **Abandoned work.** A pending request expires after 24 hours. A claimed one has the time limit of its assessment, about 10 minutes. If the runner fails or is stopped, it marks the assessment `interrupted`; if it is killed, the time limit does. An interrupted request is not retried, so request it again.
+
+A request's state is `pending` or `expired`, and once claimed it is that of its assessment: `running`, `completed` or `interrupted`.
+
+## Backend operations
+
+`AssuranceManagement` in `management.ts` returns structured data for the Phase 10 API. There are no HTTP endpoints until authentication exists.
+
+| Operation | Returns |
+| --- | --- |
+| `listInstances()` | Registered instances |
+| `requestAssessment(instanceId)` | The new or already pending request |
+| `getRequest(requestId)` | Its state, times, assessment ID and overall result |
+| `getLatestReport(instanceId)` | The latest completed report, or null |
+| `listHistory(instanceId, { limit, before })` | Assessments in every state, newest first, with counts per status. 20 by default, 100 at most; `before` is the last assessment ID of the previous page |
+| `getReport(assessmentId)` | The full report |
+| `compare(firstId, secondId)` | Each check in both assessments, in time order whichever is given first |
+
+Invalid or unknown IDs give an `AssuranceError`, whose message is safe to show.
+
+**Report.** It holds the overall result, the number of checks with each status, and for each check its title, explanation, status, findings, evidence and recommendation. A failed check always has a recommendation. Checks that were not assessed are also listed separately and counted in a note, because an overall `Failed` or `Warning` does not mention them. Every report states that passing does not prove the honeypot is fully secure or undetectable.
+
+**Comparison.** Only two completed assessments of one instance can be compared. A check is `unchanged`, `improved`, `worsened`, `now assessed`, `no longer assessed`, or in only one of them. `findingsChanged` shows when the findings differ, even if the status is the same.
 
 ## Checks
 
@@ -79,7 +122,7 @@ The check waits up to 15 seconds for the log entry and 45 seconds for storage. O
 
 ## Collection gaps
 
-`pipeline.collection-gaps` compares the honeypot's current log with stored raw events for the last 6 hours. Use `--hours` for 1 to 168. A short-lived container with no network, using the collector's own read access, hashes each log line. Only hashes, times and counts leave it.
+`pipeline.collection-gaps` compares the honeypot's log, including rotated files, with stored raw events for the last 6 hours. Use `--hours` for 1 to 168. A short-lived container with no network, using the collector's own read access, hashes each log line. Only hashes, times and counts leave it.
 
 | Result | Meaning |
 | --- | --- |
@@ -88,9 +131,11 @@ The check waits up to 15 seconds for the log entry and 45 seconds for storage. O
 | `inTransit` | Events still in the collector's buffer, logged in the last minute, or possibly in the broker queue. Queued messages cannot be read without consuming them, so the queue length is only an upper limit |
 | `storedWithoutLogEntry` | Stored events that the log should contain but does not, for example because it was changed |
 | `quarantinedAllHoneypots` | Messages quarantined in the period. The application role cannot see which honeypot they came from |
-| `notAssessedPeriods` | Parts that could not be compared because the log was rotated or is over 16 MB or 10,000 events |
+| `notAssessedPeriods` | Parts that could not be compared: `rotated_log_unavailable` if a rotated file is unreadable or may have been deleted, `size_limit` beyond 16 MB or 10,000 events |
 
-Missing, duplicate, unmatched and quarantined events and paused processing are warnings. If there are none, but part of the period was not compared or events are in transit, the result is `Not Assessed`. Cowrie rotates its log daily at 00:00 UTC, so an assessment in the hours after that is normally `Not Assessed`. A pass means that every event the honeypot logged in the period was stored. It does not prove complete collection.
+Missing, duplicate, unmatched and quarantined events and paused processing are warnings. If there are none, but part of the period was not compared or events are in transit, the result is `Not Assessed`. A pass means that every event the honeypot logged in the period was stored. It does not prove complete collection.
+
+Cowrie starts a new log daily at 00:00 UTC and keeps old files. OpenCanary starts one at its size limit and keeps three. Rotated files written during the period are read from newest to oldest, stopping at the first that is unreadable or missing from the numbering, so nothing is compared across an unknown gap. Events older than OpenCanary's oldest kept file may have been deleted, so that part stays unassessed. The honeypots' logging configuration is unchanged.
 
 ## Test activity labels
 
@@ -126,10 +171,15 @@ Replace `register-lab` with one of:
 | `register-lab` | Register the two laboratory instances. Safe to repeat |
 | `list` | List registered instances |
 | `assess <instance-id>` | Assess without host data, so most checks are `Not Assessed` |
-| `begin`, `label-probe`, `label-interaction`, `run` | Used by `assess.py` to create an assessment, label its activity and run its checks |
-| `show <assessment-id>` | Print a stored assessment |
+| `request <instance-id>`, `status <request-id>` | Request an assessment and follow it |
+| `latest <instance-id>` | Print the latest completed report |
+| `history <instance-id> [before-assessment-id]` | List assessments, newest first, 20 at a time |
+| `report <assessment-id>` | Print a report as text |
+| `show <assessment-id>` | Print a report as JSON |
+| `compare <assessment-id> <assessment-id>` | Compare two assessments check by check |
+| `begin`, `claim`, `label-probe`, `label-interaction`, `run`, `interrupt` | Used by `assess.py` |
 
-Output is JSON, except for `register-lab`. Exit code 0 means the command worked, 1 means it failed or the assessment was interrupted, and 2 means incorrect usage. A completed assessment exits with 0 whatever its overall result, so scripts must read `overallResult`.
+Output is JSON, except for `register-lab` and `report`. Exit code 0 means the command worked, 1 means it failed or the assessment was interrupted, and 2 means incorrect usage. A completed assessment exits with 0 whatever its overall result, so scripts must read `overallResult`.
 
 ## Instance registry
 
@@ -160,9 +210,9 @@ The overall result is the first of these that applies:
 3. `Not Assessed` if any check was not assessed, or there were no checks.
 4. `Passed` only if every check passed.
 
-`Failed` and `Warning` can hide the fact that other checks were not assessed, so review the individual results.
+`Failed` and `Warning` can hide the fact that other checks were not assessed, so reports list those separately.
 
-Only a completed assessment has a completion time and overall result, which the database enforces. Completion also requires every expected check result. Stopping the command marks the assessment `interrupted`. If the process is killed, the assessment stays `running` until its time limit, which is the sum of its check timeouts plus 60 seconds, and 5 minutes for `assess.py` to collect data, and is then reported as `interrupted`. The stored state remains `running` in that case, so read assessments through this module rather than directly from the table.
+Only a completed assessment has a completion time and overall result, which the database enforces. Completion also requires every expected check result. Stopping the command marks the assessment `interrupted`. If the process is killed, the assessment stays `running` until its time limit, which is the sum of its check timeouts plus 60 seconds, and 5 minutes for `assess.py` to collect data, and is then reported as `interrupted`. The stored state remains `running` until the next assessment of that instance starts, so read assessments through this module rather than directly from the table.
 
 ## Adding a check
 
@@ -179,11 +229,12 @@ Checks must not put credentials or captured content in evidence. As a safety net
 
 ## Database access
 
-Migrations 7 and 8 add `hia.honeypot_instances`, `hia.assessments`, `hia.assessment_check_results` and `hia.test_activities`. The application role can:
+Migrations 7 to 9 add `hia.honeypot_instances`, `hia.assessments`, `hia.assessment_check_results`, `hia.test_activities` and `hia.assessment_requests`. The application role can:
 
-- read all four tables;
+- read all five tables;
 - add instances and check results, but not change or delete them;
 - create assessments only as `running`, and then update only their state, completion time and overall result;
+- create assessment requests only as `pending`, and then update only their state and assessment ID;
 - read and add test activity labels, but not set their start time, change or delete them.
 
 This is the application role shared with the worker and API. A separate assurance role would isolate it further.
@@ -259,6 +310,35 @@ Migration 8 was then applied to the laboratory database and only the worker was 
 
 The `all` scope rose from 73 to 81 events. The `exclude-known-test` scope stayed at 57 with an identical breakdown, and there were no alerts or quarantined messages. Before that, labelling the two Stage 8.2 probe events in the migration had lowered it from 59 to 57. Earlier raw events were unchanged.
 
+## Stage 8.4 validation - 22 December 2026
+
+All 253 backend tests, typecheck, build and Compose validation passed sequentially. In the isolated project:
+
+| Isolated check | Result |
+| --- | --- |
+| Migration 8 to 9, applied twice | Existing assessments, results and permissions unchanged, except that expired running assessments became `interrupted` |
+| Request without a runner | Stayed `pending`; a second request returned the same one; an unregistered instance was refused |
+| Two runners and one request | Assessed once. A direct assessment of the same instance was refused meanwhile |
+| Runner failure | Assessment marked `interrupted`; the instance could be assessed again |
+| Expiry, history, paging, comparison and database permissions | Passed with the restricted role, then rolled back |
+| Rotated log | Compared while readable. Once unreadable, its period was not assessed |
+
+The Stage 8.2 and 8.3 scenarios passed again. To run the request scenarios, use `python infrastructure/assurance/verify_assessment.py requests` in place of a part above.
+
+Migration 9 was then applied to the laboratory database, and only the worker was recreated. One request for each honeypot stayed `pending` until `assess.py --process-requests --hours 24` completed it:
+
+| Live result | Cowrie | OpenCanary |
+| --- | --- | --- |
+| Overall result | Warning | Warning |
+| Checks | 14 Passed, 1 Warning | 14 Passed, 1 Warning |
+| Test event normalized after | 1.5 s | 0.8 s |
+| Logged events in 24 hours, with a stored copy | 38 of 52 | 49 of 115 |
+| Possibly missing | 14 | 66 |
+
+The warning is `pipeline.collection-gaps`. Every unmatched log entry was written before the platform stored its first event from that honeypot, at 04:56 UTC for Cowrie and 04:59 UTC for OpenCanary that day. All later entries have a stored copy. The three stored Cowrie events without a log entry are synthetic markers that the Stage 4.3 and 4.4 broker tests published directly, so the honeypot never logged them. These are true findings about the period, so they are reported rather than suppressed. The 6-hour assessments in Stage 8.3 did not reach back that far.
+
+The `all` scope rose from 81 to 89 events. The `exclude-known-test` scope stayed at 57 with an identical breakdown, with no alerts or quarantined messages. Earlier raw events and check results were unchanged.
+
 ## Limitations
 
 - An open HTTP port shows only that something accepts connections, because the probe sends no request.
@@ -270,10 +350,12 @@ The `all` scope rose from 73 to 81 events. The `exclude-known-test` scope stayed
 - Collection is tested with one event of one type per honeypot. Other event types and OpenCanary's FTP service are not traced.
 - Gap reporting trusts the honeypot's own log. Activity that the honeypot did not log, or a log that was changed before it was read, can go unnoticed.
 - Possibly missing events are not proof of loss, and the cause is not determined. A quarantined message also appears as possibly missing.
-- Rotated logs are not read, even where they still exist.
+- A deleted Cowrie log file cannot be recognized as missing. Its events then appear as stored without a log entry, and any that were also lost go unnoticed.
 - When an event is not stored, the collector's log shows only that some batch was accepted after it, not which events it contained.
 - Address labels rely on the laboratory's isolated networks. Behind NAT or a proxy, a real client could share a labelled address for up to 90 seconds.
 - If PostgreSQL is unavailable, the assessment cannot be stored and the command fails without a result.
 - A check that blocks the Node.js process without yielding cannot be timed out. The assessment is then reported as interrupted after its limit.
-- Assessments of the same instance can overlap. They have no retention policy, and there is no command to list past ones.
+- Nothing starts a runner automatically, and the backend cannot tell whether one is active. It can only show that a request is still pending.
+- Assessments and requests have no retention policy.
+- Requests do not record who made them, because there are no users yet.
 - Anyone who can run the command can register or assess instances. User authentication is planned for Phase 10.

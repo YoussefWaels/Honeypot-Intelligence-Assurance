@@ -1,9 +1,14 @@
-"""Assess one registered laboratory honeypot: python infrastructure/assurance/assess.py cowrie-lab
+"""Assess a registered laboratory honeypot now, or process assessments requested through the backend:
+
+  python infrastructure/assurance/assess.py cowrie-lab
+  python infrastructure/assurance/assess.py --process-requests
+  python infrastructure/assurance/assess.py --watch
 
 Runs on the Docker host. It writes an allowlisted snapshot of container settings, then probes the honeypot and
 sends it one harmless marked interaction from short-lived containers on the honeypot's own network. Both are
 recorded as test activity first. It compares the honeypot's log with stored events by hash and stores the results.
-No container receives Docker access. The temporary files are removed afterwards.
+No container receives Docker access. The temporary files are removed afterwards. A request contains only a registered
+instance ID; what is run, and against what, is defined here and in the registry.
 """
 
 import argparse
@@ -17,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = Path(__file__).resolve().parent / "runtime"
@@ -25,10 +31,8 @@ CLIENT_IMAGE = "cowrie/cowrie:3.1.12@sha256:c1eb55a0c1786fb7e29dad77b51974c50ddc
 # The one service of each honeypot type that the controlled interaction uses.
 INTERACTION_SERVICE = {"cowrie": "ssh", "opencanary": "http"}
 MAX_GAP_HOURS = 168
+WATCH_SECONDS = 15
 MAX_PROBE_BYTES = 64 * 1024
-# Collection evidence worth showing without --json.
-SUMMARY = ("steps", "lastConfirmedStep", "normalizedAfterMs", "comparedFrom", "comparedTo", "notAssessedPeriods", "loggedEvents", "matchedEvents",
-           "possiblyMissing", "duplicates", "inTransit", "quarantinedAllHoneypots", "processing")
 # Environment variables, commands and labels are never requested from Docker.
 INSPECT = ('{"name":{{json .Name}},"state":{{json .State}},"restarts":{{.RestartCount}},"user":{{json .Config.User}},'
            '"host":{{json .HostConfig}},"mounts":{{json .Mounts}},"networks":{{json .NetworkSettings.Networks}},'
@@ -119,7 +123,7 @@ def ask(details, source):
         return None
     try:
         return json.loads(docker("exec", details["name"], "node", "-e", source, timeout=30))
-    except (RuntimeError, ValueError, subprocess.TimeoutExpired):
+    except (RuntimeError, ValueError, KeyError, OSError, subprocess.TimeoutExpired):
         return None
 
 
@@ -253,58 +257,105 @@ def collect(lab, instance, directory, assessment_id, hours):
             (directory / f"{name}.json").write_text(json.dumps(value), encoding="utf-8")
 
 
+def perform(lab, started, hours, collected=lambda directory: None):
+    """Collect input for an assessment that has been created, then run its checks and return the report."""
+    instance, assessment_id = started["instance"], started["assessmentId"]
+    finished = False
+    try:
+        RUNTIME.mkdir(exist_ok=True)
+        directory = Path(tempfile.mkdtemp(prefix=f"{instance['instanceId']}-", dir=RUNTIME))
+        try:
+            directory.chmod(0o755)
+            collect(lab, instance, directory, assessment_id, hours)
+            collected(directory)
+            result = lab.command("run", assessment_id, directory=directory)
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+        if not result.stdout.strip():
+            raise RuntimeError("Assessment failed. Check PostgreSQL and the backend image.")
+        finished = True
+        return json.loads(result.stdout)
+    finally:
+        # Otherwise the instance could not be assessed again until this assessment expires.
+        if not finished:
+            attempt("assessment state", lambda: lab.command("interrupt", assessment_id))
+
+
 def assess(lab, instance_id, hours=6, collected=lambda directory: None):
     if instance_id not in lab.honeypots:
         raise RuntimeError("Instance is not part of this laboratory deployment")
     started = lab.command("begin", instance_id)
     if started.returncode:
-        raise RuntimeError("Cannot start the assessment. Check that the instance is registered, PostgreSQL is running and the backend image is current.")
-    started = json.loads(started.stdout)
-    RUNTIME.mkdir(exist_ok=True)
-    directory = Path(tempfile.mkdtemp(prefix=f"{instance_id}-", dir=RUNTIME))
-    try:
-        directory.chmod(0o755)
-        collect(lab, started["instance"], directory, started["assessmentId"], hours)
-        collected(directory)
-        result = lab.command("run", started["assessmentId"], directory=directory)
-    finally:
-        shutil.rmtree(directory, ignore_errors=True)
-    if not result.stdout.strip():
-        raise RuntimeError("Assessment failed. Check PostgreSQL and the backend image.")
-    return json.loads(result.stdout)
+        raise RuntimeError("Cannot start the assessment. Check that the instance is registered and not already being assessed, "
+                           "PostgreSQL is running and the backend image is current.")
+    return perform(lab, json.loads(started.stdout), hours, collected)
+
+
+def process_requests(lab, hours):
+    """Run every request that can be claimed now. Returns the number completed and the number that failed."""
+    completed = failed = 0
+    while started := command(lab, "claim", *lab.honeypots):
+        print(f"{started['instanceId']}: assessing request {started['requestId']}", flush=True)
+        try:
+            report = perform(lab, started, hours)
+        except (RuntimeError, ValueError, KeyError, OSError, subprocess.TimeoutExpired) as error:
+            print(f"{started['instanceId']}: failed ({error if isinstance(error, RuntimeError) else type(error).__name__})", file=sys.stderr, flush=True)
+            failed += 1
+            continue
+        print(f"{started['instanceId']}: {report['state']}, overall {report['overallResult'] or 'none'}, assessment {report['assessmentId']}", flush=True)
+        completed += report["state"] == "completed"
+        failed += report["state"] != "completed"
+    return completed, failed
+
+
+def watch(lab, hours):
+    print(f"Waiting for assessment requests every {WATCH_SECONDS} seconds. Press Ctrl+C to stop.", flush=True)
+    available = True
+    while True:
+        try:
+            process_requests(lab, hours)
+            available = True
+        except (RuntimeError, ValueError, KeyError, OSError, subprocess.TimeoutExpired):
+            if available:
+                print("Requests cannot be read; retrying. Check PostgreSQL and the backend image.", file=sys.stderr, flush=True)
+            available = False
+        time.sleep(WATCH_SECONDS)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Assess one registered laboratory honeypot.")
-    parser.add_argument("instance_id")
-    parser.add_argument("--json", action="store_true", help="print the stored assessment as JSON")
+    parser = argparse.ArgumentParser(description="Assess a registered laboratory honeypot, or process requested assessments.")
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("instance_id", nargs="?", help="assess this instance now")
+    action.add_argument("--process-requests", action="store_true", help="process pending requests, then exit")
+    action.add_argument("--watch", action="store_true", help="process requests until stopped with Ctrl+C")
+    parser.add_argument("--json", action="store_true", help="print the report of a direct assessment as JSON")
     parser.add_argument("--hours", type=int, default=6, help="period compared for collection gaps (default 6)")
     options = parser.parse_args()
     if not 1 <= options.hours <= MAX_GAP_HOURS:
         parser.error(f"--hours must be from 1 to {MAX_GAP_HOURS}")
-    assessment = assess(Lab(), options.instance_id, options.hours)
+    lab = Lab()
+    if options.watch:
+        watch(lab, options.hours)
+    if options.process_requests:
+        completed, failed = process_requests(lab, options.hours)
+        print(f"{completed} completed, {failed} failed")
+        return 1 if failed else 0
+    report = assess(lab, options.instance_id, options.hours)
     if options.json:
-        print(json.dumps(assessment, indent=2))
+        print(json.dumps(report, indent=2))
     else:
-        print(f"{assessment['instanceId']}  {assessment['state']}  overall: {assessment['overallResult'] or 'none'}\n")
-        for check in assessment["checks"]:
-            print(f"{check['status']:<13} {check['checkId']}")
-            for finding in check["evidence"].get("findings", [check["evidence"]["reason"]] if check["status"] == "Not Assessed" else []):
-                print(f"{'':<14}{finding}")
-            if check["checkId"] in ("pipeline.event-collection", "pipeline.collection-gaps"):
-                for key in SUMMARY:
-                    if key in check["evidence"]:
-                        value = check["evidence"][key]
-                        print(f"{'':<14}{key}: {'; '.join(value) if isinstance(value, list) else value}")
-            if check["recommendation"]:
-                print(f"{'':<14}-> {check['recommendation']}")
-        print(f"\nAssessment ID: {assessment['assessmentId']}")
-    return 0 if assessment["state"] == "completed" else 1
+        text = lab.command("report", report["assessmentId"])
+        if text.returncode:
+            raise RuntimeError(f"Assessment {report['assessmentId']} finished, but its report could not be read")
+        print(text.stdout.decode())
+    return 0 if report["state"] == "completed" else 1
 
 
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (RuntimeError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except (RuntimeError, ValueError, KeyError, OSError, subprocess.TimeoutExpired) as error:
         print(f"Assessment failed: {error if isinstance(error, RuntimeError) else type(error).__name__}", file=sys.stderr)
         sys.exit(1)

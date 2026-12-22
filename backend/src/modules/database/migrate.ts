@@ -212,6 +212,25 @@ async function migrate(): Promise<void> {
           AND (c.evidence->>'probeEndedAt')::timestamptz - (c.evidence->>'probeStartedAt')::timestamptz BETWEEN interval '0' AND interval '9 minutes';
       INSERT INTO hia.schema_migrations(version) VALUES (8);`);
     }
+    const requests = await client.query('SELECT 1 FROM hia.schema_migrations WHERE version = 9');
+    if (!requests.rowCount) {
+      await client.query(`UPDATE hia.assessments SET state = 'interrupted' WHERE state = 'running' AND clock_timestamp() >= expires_at;
+      CREATE UNIQUE INDEX assessments_one_running_idx ON hia.assessments (instance_id) WHERE state = 'running';
+      CREATE TABLE hia.assessment_requests (
+        request_id uuid PRIMARY KEY,
+        instance_id text NOT NULL REFERENCES hia.honeypot_instances(instance_id),
+        requested_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        expires_at timestamptz NOT NULL,
+        state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'claimed', 'expired')),
+        assessment_id uuid UNIQUE,
+        CHECK (expires_at > requested_at),
+        CHECK ((state = 'claimed') = (assessment_id IS NOT NULL)),
+        FOREIGN KEY (assessment_id, instance_id) REFERENCES hia.assessments(assessment_id, instance_id)
+      );
+      CREATE UNIQUE INDEX assessment_requests_one_pending_idx ON hia.assessment_requests (instance_id) WHERE state = 'pending';
+      INSERT INTO hia.schema_migrations(version) VALUES (9);`);
+    }
+    await client.query('GRANT SELECT, INSERT (request_id, instance_id, expires_at), UPDATE (state, assessment_id) ON hia.assessment_requests TO hia_app');
     // The database sets a label's start, so the application cannot label events that already happened.
     await client.query(`GRANT SELECT, INSERT (activity_id, purpose, instance_id, assessment_id, marker, source_ip, ends_at) ON hia.test_activities TO hia_app`);
     await client.query(`GRANT SELECT ON hia.analysis_configuration TO hia_app;

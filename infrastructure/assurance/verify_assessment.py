@@ -7,6 +7,7 @@ and never mounts the Docker socket. The insecure container is created for inspec
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -45,8 +46,8 @@ class IsolatedLab(Lab):
     worker: str = "worker"
 
     def command(self, *arguments, directory=None):
-        docker("exec", CLI, "rm", "-rf", "/run/assurance")
         if directory:
+            docker("exec", CLI, "rm", "-rf", "/run/assurance")
             docker("cp", f"{directory}/.", f"{CLI}:/run/assurance")
         return subprocess.run(["docker", "exec", CLI, "node", "dist/modules/assurance/cli.js", *arguments], capture_output=True, timeout=120)
 
@@ -203,13 +204,16 @@ def verify_gaps(lab):
     print(f"removed and duplicated copies: possiblyMissing 1, duplicates 1, inTransit {gaps['inTransit']}", flush=True)
     sql("DROP TRIGGER synthetic_fault ON hia.normalized_events; DROP FUNCTION hia.synthetic_fault()")
 
-    # A rotated log leaves the earlier part of the period unassessed.
+    # A rotated log is still compared, until it cannot be read.
     cowrie("import os; p='/cowrie/cowrie-git/var/log/cowrie/cowrie.json'; os.rename(p, p + '.2026-01-01'); open(p, 'w').close()")
     docker("restart", COWRIE)
     time.sleep(5)
     gaps = evidence(assess.assess(lab, "cowrie-lab"), "pipeline.collection-gaps")
-    require(len(gaps["notAssessedPeriods"]) == 1 and gaps["notAssessedPeriods"][0].endswith("rotated"), f"Rotation: {gaps}")
-    print("rotated log: earlier part of the period not assessed", flush=True)
+    require(gaps["rotatedFilesRead"] == 1 and not gaps["notAssessedPeriods"] and gaps["possiblyMissing"] == 1 and gaps["duplicates"] == 1, f"Rotation: {gaps}")
+    cowrie("import os; os.chmod('/cowrie/cowrie-git/var/log/cowrie/cowrie.json.2026-01-01', 0)")
+    gaps = evidence(assess.assess(lab, "cowrie-lab"), "pipeline.collection-gaps")
+    require(len(gaps["notAssessedPeriods"]) == 1 and gaps["notAssessedPeriods"][0].endswith("rotated_log_unavailable"), f"Unreadable rotation: {gaps}")
+    print("rotated log: compared while readable, otherwise its period is not assessed", flush=True)
     require(sql("SELECT count(*) FROM hia.detection_alerts WHERE source_id IN ('cowrie-lab', 'other-lab')") == "0", "Test activity raised an alert")
 
 
@@ -269,8 +273,53 @@ def verify_platform(lab):
         "health.honeypot-container": "Passed", "health.expected-services": "Failed", "network.unexpected-services": "Failed", "pipeline.rabbitmq": "Failed"})
 
 
+def verify_requests(lab):
+    def cli(*arguments):
+        return json.loads(lab.command(*arguments).stdout)
+
+    request = cli("request", "cowrie-lab")
+    require(cli("request", "cowrie-lab")["requestId"] == request["requestId"], "A second request was not combined with the first")
+    time.sleep(2)
+    require(cli("status", request["requestId"])["state"] == "pending", "Request did not stay pending without a runner")
+    require(lab.command("request", "unregistered").returncode == 1, "An unregistered instance was accepted")
+    print("request: stays pending without a runner; unregistered instance refused", flush=True)
+
+    # Two runners compete for one request; meanwhile a direct assessment of the instance is refused.
+    with ThreadPoolExecutor(3) as pool:
+        runners = [pool.submit(assess.process_requests, lab, 6) for _ in range(2)]
+        deadline = time.monotonic() + 30
+        while cli("status", request["requestId"])["state"] == "pending":
+            require(time.monotonic() < deadline, "Request was not claimed")
+        require(lab.command("begin", "cowrie-lab").returncode == 1, "A concurrent assessment was started")
+        waiting = cli("request", "cowrie-lab")
+        results = sorted(r.result() for r in runners)
+    status, queued = cli("status", request["requestId"]), cli("status", waiting["requestId"])
+    require(status["state"] == "completed" and status["overallResult"], f"Request finished as {status}")
+    require(sum(done for done, _ in results) == (2 if queued["state"] == "completed" else 1) and not any(failed for _, failed in results), f"Runners reported {results}")
+    print(f"two runners: request assessed once ({status['overallResult']}); concurrent assessment refused; next request {queued['state']}", flush=True)
+    if queued["state"] == "pending":
+        assess.process_requests(lab, 6)
+
+    # A runner that fails releases the instance instead of blocking it.
+    broken = cli("request", "cowrie-lab")
+    collect, assess.collect = assess.collect, lambda *_: (_ for _ in ()).throw(RuntimeError("synthetic failure"))
+    try:
+        require(assess.process_requests(lab, 6) == (0, 1), "Failure was not reported")
+    finally:
+        assess.collect = collect
+    require(cli("status", broken["requestId"])["state"] == "interrupted", "Failed assessment was not interrupted")
+
+    history = cli("history", "cowrie-lab")
+    require(len(history) >= 3 and history[0]["state"] == "interrupted" and cli("latest", "cowrie-lab")["assessmentId"] == history[1]["assessmentId"], "History differs")
+    comparison = cli("compare", history[1]["assessmentId"], history[2]["assessmentId"])
+    require(comparison["later"]["assessmentId"] == history[1]["assessmentId"] and len(comparison["checks"]) == 15, "Comparison differs")
+    report = lab.command("report", history[1]["assessmentId"]).stdout.decode()
+    require("Passing does not prove" in report and not any(t in report for t in ("hia-test-", "synthetic-invalid")), "Report content differs")
+    print("history, latest, comparison and report agree; failed run interrupted", flush=True)
+
+
 def main():
-    parts = {"platform": verify_platform, "interruptions": verify_interruptions, "gaps": verify_gaps}
+    parts = {"platform": verify_platform, "interruptions": verify_interruptions, "gaps": verify_gaps, "requests": verify_requests}
     parser = argparse.ArgumentParser(description="Verify assessments in the isolated project.")
     parser.add_argument("part", choices=parts, help="run platform first, on newly created services; it ends by stopping the broker, so start that again before the others")
     part = parser.parse_args().part

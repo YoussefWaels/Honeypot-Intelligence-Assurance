@@ -23,7 +23,7 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(
 const source = { eventid: 'cowrie.login.failed', username: MARKER, password: 'synthetic-captured-value', timestamp: at(500) };
 const raw = JSON.stringify(source);
 type Log = NonNullable<CollectionEvidence['log']>;
-const log = (change: Partial<Log> = {}): Log => ({ status: 'read', readAt: at(5000), periodFrom: at(-3600_000), coveredFrom: at(-3600_000), uncoveredReason: null,
+const log = (change: Partial<Log> = {}): Log => ({ status: 'read', readAt: at(5000), periodFrom: at(-3600_000), coveredFrom: at(-3600_000), uncoveredReason: null, rotatedFilesRead: 0,
   unreadableLines: 0, bufferStatus: 'read', entries: [], marked: { count: 1, sha256: sha(raw), time: at(500), buffered: false }, ...change });
 const collected = (change: Partial<CollectionEvidence> = {}): CollectionEvidence => ({ version: 1, instanceId: 'cowrie-lab', assessmentId: ASSESSMENT, endedAt: at(6000), activityId: ACTIVITY,
   interaction: { sentAt: at(), endedAt: at(1000), clientAddress: '192.0.2.9', clientPort: 40000, serverAddress: '192.0.2.1', serverPort: 2222, expected: true },
@@ -110,10 +110,10 @@ describe('collection gaps', () => {
     expect(gaps({}, { quarantined: 2 })).toMatchObject({ status: 'Warning', evidence: { quarantinedAllHoneypots: 2 } });
     expect(gaps({}, { queuedMessages: null })).toMatchObject({ status: 'Not Assessed', evidence: { reason: 'processing_state_unavailable' } });
   });
-  it('does not assess rotated, unreadable or unavailable periods', () => {
-    const rotated = { coveredFrom: at(-60_000), uncoveredReason: 'rotated' as const, entries: [entry('a', -30_000)] };
+  it('does not assess unreadable or unavailable periods', () => {
+    const rotated = { coveredFrom: at(-60_000), uncoveredReason: 'rotated_log_unavailable' as const, entries: [entry('a', -30_000)] };
     expect(gaps(rotated, { stored: [row('a', 1, -30_000), row('before', 1, -600_000)] })).toMatchObject({ status: 'Not Assessed',
-      evidence: { reason: 'period_partly_not_assessed', notAssessedPeriods: [`${at(-3600_000)} to ${at(-60_000)}: rotated`], storedWithoutLogEntry: 0 } });
+      evidence: { reason: 'period_partly_not_assessed', notAssessedPeriods: [`${at(-3600_000)} to ${at(-60_000)}: rotated_log_unavailable`], storedWithoutLogEntry: 0 } });
     expect(gaps({ unreadableLines: 1 }).status).toBe('Not Assessed');
     for (const status of ['missing', 'unreadable'] as const) expect(gaps({ status })).toMatchObject({ status: 'Not Assessed', evidence: { reason: `honeypot_log_${status}` } });
     expect(evaluateGaps(collected({ log: null }), { stored: [], quarantined: 0, queuedMessages: 0, processing: 'ready' }).status).toBe('Not Assessed');
@@ -167,16 +167,40 @@ describe('honeypot log reader', () => {
     expect(result).toMatchObject({ status: 'read', coveredFrom: at(-1000), unreadableLines: 1, entries: [{ sha256: sha(line('new', 0)), time: at(), buffered: false }] });
     expect(JSON.stringify(result)).not.toContain('eventid');
   });
-  it('limits coverage after a rotation or when only the end of a large log is read', async () => {
+  it('includes readable rotated logs that cover the period, oldest first', async () => {
     const { root, buffer, path } = await files();
-    await writeFile(path, `${line('a', -500)}\n${line('b', 0)}\n${line('c', 100)}\n`);
-    await writeFile(`${path}.2026-12-21`, 'x\n');
-    await utimes(`${path}.2026-12-21`, new Date(NOW - 5000), new Date(NOW - 5000));
-    expect((await readLog(root, buffer, request)).uncoveredReason).toBeNull();
-    await utimes(`${path}.2026-12-21`, new Date(NOW - 600), new Date(NOW - 600));
-    expect(await readLog(root, buffer, request)).toMatchObject({ coveredFrom: at(-500), uncoveredReason: 'rotated' });
-    expect(await readLog(root, buffer, request, { bytes: 100, entries: 10 })).toMatchObject({ coveredFrom: at(100), uncoveredReason: 'size_limit' });
-    expect(await readLog(root, buffer, request, { bytes: 10_000, entries: 2 })).toMatchObject({ coveredFrom: at(), uncoveredReason: 'size_limit' });
+    const write = async (name: string, ms: number[], modified: number): Promise<void> => {
+      await writeFile(join(root, name), ms.map((m) => `${line(name, m)}\n`).join('')); await utimes(join(root, name), new Date(NOW + modified), new Date(NOW + modified));
+    };
+    await write('cowrie.json', [100], 100);
+    await write('cowrie.json.2026-12-21', [-900, -100], -100);
+    await write('cowrie.json.2026-12-20', [-2000, -950], -950);
+    await write('cowrie.json.2026-12-19', [-90_000], -90_000);
+    const result = await readLog(root, buffer, request);
+    expect(result).toMatchObject({ coveredFrom: at(-1000), uncoveredReason: null, rotatedFilesRead: 2 });
+    expect(result.entries.map((e) => e.time)).toEqual([at(-950), at(-900), at(-100), at(100)]);
+    // The total size limit applies across files, and the marker is found in any of them.
+    expect(await readLog(root, buffer, { ...request, marker: 'cowrie.json.2026-12-21' }, { bytes: 250, entries: 10 }))
+      .toMatchObject({ coveredFrom: at(-900), uncoveredReason: 'size_limit', marked: { count: 2 } });
+    expect(await readLog(root, buffer, request, { bytes: 10_000, entries: 2 })).toMatchObject({ coveredFrom: at(-100), uncoveredReason: 'size_limit' });
+    await rm(path);
+    expect((await readLog(root, buffer, request)).status).toBe('missing');
+  });
+  it('does not assess the part before a rotated log that is unreadable, missing or deleted', async () => {
+    const { root, buffer, path } = await files();
+    await writeFile(path, `${line('a', -500)}\n`);
+    await mkdir(`${path}.2026-12-21`); // Cannot be read as a file.
+    expect(await readLog(root, buffer, request)).toMatchObject({ coveredFrom: at(-500), uncoveredReason: 'rotated_log_unavailable', rotatedFilesRead: 0 });
+
+    const canaryLine = (ms: number): string => `${JSON.stringify({ logtype: 3000, utc_time: at(ms).replace('T', ' ').replace('Z', '000') })}\n`;
+    const read = () => readLog(root, buffer, { ...request, honeypotType: 'opencanary' });
+    const rotate = (n: number | null, ms: number) => writeFile(join(root, `opencanary.json${n ? `.${n}` : ''}`), canaryLine(ms));
+    await rotate(null, -100); await rotate(1, -200); await rotate(2, -300);
+    expect(await read()).toMatchObject({ uncoveredReason: null, rotatedFilesRead: 2 });
+    await rotate(3, -400); // The oldest file kept: an older one may have been deleted.
+    expect(await read()).toMatchObject({ coveredFrom: at(-400), uncoveredReason: 'rotated_log_unavailable', rotatedFilesRead: 3 });
+    await rm(join(root, 'opencanary.json.2'));
+    expect(await read()).toMatchObject({ coveredFrom: at(-200), uncoveredReason: 'rotated_log_unavailable', rotatedFilesRead: 1 });
   });
   it('reports a missing log and an unreadable collector buffer', async () => {
     const { root, buffer, path } = await files();
