@@ -5,14 +5,14 @@ import { Button } from './ui/button';
 
 export interface Column<T> { header: string; cell: (row: T, index: number) => ReactNode; className?: string; hideHeader?: boolean }
 /** Fills its panel from edge to edge. */
-export function DataTable<T>({ label, columns, rows, rowKey, selected }: { label: string; columns: Column<T>[]; rows: T[]; rowKey: (row: T) => string; selected?: string | null }): ReactNode {
+export function DataTable<T>({ label, columns, rows, rowKey, selected, compact }: { /** Less space between the columns, for a table beside a panel. */ compact?: boolean; label: string; columns: Column<T>[]; rows: T[]; rowKey: (row: T) => string; selected?: string | null }): ReactNode {
   return (
     // Focusable, so a wide table can be scrolled with the keyboard.
     <div className="relative overflow-x-auto" role="region" aria-label={label} tabIndex={0}>
       <table className="w-full border-separate border-spacing-0 text-left tabular-nums">
-        <thead><tr>{columns.map(({ header, className, hideHeader }) => <th key={header} scope="col" className={cn('whitespace-nowrap bg-panel-sunken px-5 py-3 text-sm font-medium text-text-muted', className)}>{hideHeader ? <span className="sr-only">{header}</span> : header}</th>)}</tr></thead>
+        <thead><tr>{columns.map(({ header, className, hideHeader }) => <th key={header} scope="col" className={cn('whitespace-nowrap bg-panel-sunken py-3', compact ? 'px-2.5 first:pl-5 last:pr-5' : 'px-5', ' text-sm font-medium text-text-muted', className)}>{hideHeader ? <span className="sr-only">{header}</span> : header}</th>)}</tr></thead>
         <tbody>{rows.map((row, index) => <tr key={rowKey(row)} className={rowKey(row) === selected ? 'bg-selected' : 'hover:bg-panel-hover'}>
-          {columns.map(({ header, cell, className }) => <td key={header} className={cn('border-t px-5 py-[9px] align-middle', className)}>{cell(row, index)}</td>)}</tr>)}</tbody>
+          {columns.map(({ header, cell, className }) => <td key={header} className={cn('border-t py-[9px] align-middle', compact ? 'px-2.5 first:pl-5 last:pr-5' : 'px-5', className)}>{cell(row, index)}</td>)}</tr>)}</tbody>
       </table>
     </div>
   );

@@ -26,8 +26,9 @@ export const settled = async (page: Page): Promise<void> => { await expect(page.
 export const total = async (page: Page, count: number, unit = 'event'): Promise<void> => { await expect(page.getByText(new RegExp(`^${count} ${unit}s?$`))).toBeVisible(); };
 export async function inspect(page: Page, name: string): Promise<void> {
   await settled(page);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${name} scrolls sideways`).toBeLessThanOrEqual(0);
+  // One problem does not hide those of the pages after it.
+  expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${name} scrolls sideways`).toBeLessThanOrEqual(0);
   await page.screenshot({ path: `${SHOTS}/${name}.png` });
   const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
-  expect(violations.map(({ id, nodes }) => `${id}: ${nodes.map(({ target }) => target.join(' ')).join(', ')}`), name).toEqual([]);
+  expect.soft(violations.map(({ id, nodes }) => `${id}: ${nodes.map(({ target }) => target.join(' ')).join(', ')}`), name).toEqual([]);
 }

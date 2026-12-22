@@ -1,6 +1,7 @@
 """Browser test of the web interface on an isolated in-memory database.
 
 Uses synthetic data and a temporary user with a random password. It never contacts the live services.
+With --look=busy, --look=little or --look=none it photographs every page with that much data instead.
 With --performance it adds 10,000 synthetic events and measures the API instead.
 Build first: docker compose -f infrastructure/compose.yaml --profile web build web-api
 """
@@ -38,13 +39,15 @@ def clean():
 def main():
     user, password = "browser-test", secrets.token_urlsafe(18)
     # Values are passed by name only, so they do not appear in a process list.
-    measure = "--performance" in sys.argv
-    login = {"TEST_USER": user, "TEST_PASSWORD": password, "SEED_EVENTS": "10000" if measure else "0"}
+    measure, look = "--performance" in sys.argv, next((value[7:] for value in sys.argv if value.startswith("--look=")), "")
+    if look not in ("", "busy", "little", "none"):
+        raise SystemExit("--look needs busy, little or none")
+    login = {"TEST_USER": user, "TEST_PASSWORD": password, "SEED_EVENTS": "10000" if measure else "0", "SEED_DATA": look}
     clean()
     try:
         run(*COMPOSE, "up", "-d", "--wait", "postgres")
         run(*COMPOSE, "run", "--rm", "--no-deps", "migrate")
-        expected = run("docker", "run", "--rm", "--network", "hia-phase75-isolated_lab", "--user", "0:0", "--memory", "192m", "-e", "TEST_USER", "-e", "TEST_PASSWORD", "-e", "SEED_EVENTS",
+        expected = run("docker", "run", "--rm", "--network", "hia-phase75-isolated_lab", "--user", "0:0", "--memory", "192m", "-e", "TEST_USER", "-e", "TEST_PASSWORD", "-e", "SEED_EVENTS", "-e", "SEED_DATA",
             "-v", f"{ROOT / 'frontend/e2e/seed.mjs'}:/seed.mjs:ro", "--entrypoint", "sh", IMAGE, "-c", SECRETS + "exec node /seed.mjs", env=login).splitlines()[-1]
         run("docker", "network", "create", NAME)
         # The same limits as the live service.
@@ -53,7 +56,7 @@ def main():
             "-e", "DATABASE_PASSWORD_FILE=/run/postgres/web-password", "--entrypoint", "sh", IMAGE, "-c", SECRETS + "exec node --max-old-space-size=64 dist/web.js")
         run("docker", "network", "connect", "hia-phase75-isolated_lab", NAME)
         run("docker", "start", NAME)
-        if not measure:
+        if not measure and not look:
             # Stands in for the honeypots, the worker and the assessment runner while a page is open.
             run("docker", "run", "-d", "--name", LAB, "--network", "hia-phase75-isolated_lab", "--user", "0:0", "--memory", "128m", "-v", f"{ROOT / 'frontend/e2e/lab.mjs'}:/lab.mjs:ro",
                 "--entrypoint", "sh", IMAGE, "-c", SECRETS + "exec sleep 900")
@@ -66,9 +69,9 @@ def main():
         else:
             raise SystemExit("The isolated web API did not start")
         npx = shutil.which("npx") or "npx"
-        command = ["node", "e2e/performance.mjs"] if measure else [npx, "playwright", "test", *sys.argv[1:]]
+        command = ["node", "e2e/performance.mjs"] if measure else [npx, "playwright", "test", *(["screens.spec.ts"] if look else sys.argv[1:])]
         result = subprocess.run(command, cwd=ROOT / "frontend",
-                                env={**os.environ, "HIA_TEST_URL": URL, "HIA_TEST_USER": user, "HIA_TEST_PASSWORD": password, "HIA_TEST_EXPECTED": expected, "HIA_TEST_LAB": LAB})
+                                env={**os.environ, "HIA_TEST_URL": URL, "HIA_TEST_USER": user, "HIA_TEST_PASSWORD": password, "HIA_TEST_EXPECTED": expected, "HIA_TEST_LAB": LAB, "HIA_TEST_LOOK": look, "HIA_TEST_CONTAINER": NAME})
         logs = [line for line in run("docker", "logs", NAME, check=False).splitlines() if '"level":50' in line or not line.startswith("{")]
         if logs:
             print("Server errors:", *logs[-10:], sep="\n")

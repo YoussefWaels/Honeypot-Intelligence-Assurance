@@ -58,14 +58,14 @@ test('an error replaces old data and can be retried', async () => {
   const { routes } = signedIn();
   const good = routes['GET /overview']!;
   open();
-  await screen.findByText('6 failed logins from 192.0.2.10');
+  await screen.findByText('6 failed logins on Cowrie');
   routes['GET /overview'] = { status: 500, body: { error: 'internal_error' } };
   await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('The server could not complete the request.');
-  expect(screen.queryByText('6 failed logins from 192.0.2.10')).toBeNull();
+  expect(screen.queryByText('6 failed logins on Cowrie')).toBeNull();
   routes['GET /overview'] = good;
   await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  expect(await screen.findByText('6 failed logins from 192.0.2.10')).toBeInTheDocument();
+  expect(await screen.findByText('6 failed logins on Cowrie')).toBeInTheDocument();
 });
 test('a wrong filter says so, and an unknown honeypot or page is explained', async () => {
   signedIn({ 'GET /events': { status: 400, body: { error: 'invalid_request' } } });
@@ -127,8 +127,8 @@ test('honeypot details list every check with its status', async () => {
 test('times are local or UTC, and the switch changes them', async () => {
   signedIn();
   open();
-  await screen.findByText('6 failed logins from 192.0.2.10');
-  const time = () => screen.getByText('6 failed logins from 192.0.2.10').closest('li')!.querySelector('time')!;
+  await screen.findByText('6 failed logins on Cowrie');
+  const time = () => screen.getByText('6 failed logins on Cowrie').closest('li')!.querySelector('time')!;
   expect(time()).toHaveTextContent('08:15');
   expect(time().title).toBe('14 Jan 2026, 08:15:04 UTC');
   await userEvent.click(screen.getByRole('button', { name: 'UTC' }));

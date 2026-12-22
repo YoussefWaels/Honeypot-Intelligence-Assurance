@@ -44,7 +44,7 @@ export function HourComb({ hours, title, now }: { hours: ReadonlyArray<{ start: 
         <g aria-hidden>{[0, 6, 12, 18, 23].map((hour) => <text key={hour} x={85 + hour * 29.4} y="211" fill="#a9bfc1" fontSize="13" textAnchor="middle">{two(hour)}</text>)}</g>
       </svg></div>
     <div aria-hidden className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-text-muted"><span>Events per hour</span>{[{ ...EMPTY, stroke: '#4d6d77' }, ...LEVELS.toReversed()].map(({ name, fill, ...rest }) => <span key={name} className="inline-flex items-center gap-[7px]"><svg width="14" height="16" viewBox="-15 -17 30 34"><path d="M0 -16 L14 -8 L14 8 L0 16 L-14 8 L-14 -8 Z" fill={fill} stroke={'stroke' in rest ? rest.stroke : fill} strokeWidth="2" /></svg>{name}</span>)}</div>
-    <div className="relative"><table className="sr-only"><caption>Events per hour</caption><thead><tr><th scope="col">Day</th>{Array.from({ length: HOURS }, (_, hour) => <th key={hour} scope="col">{two(hour)}</th>)}</tr></thead>
-      <tbody>{Array.from({ length: DAYS }, (_, row) => { const own = cells.filter((cell) => cell.row === row); return <tr key={row}><th scope="row">{formatDay(own[0]!.day, zone, false)}</th>{own.map(({ hour, count }) => <td key={hour}>{count || 'None recorded'}</td>)}</tr>; })}</tbody></table></div>
+    <div className="relative"><div className="sr-only"><table><caption>Events per hour</caption><thead><tr><th scope="col">Day</th>{Array.from({ length: HOURS }, (_, hour) => <th key={hour} scope="col">{two(hour)}</th>)}</tr></thead>
+      <tbody>{Array.from({ length: DAYS }, (_, row) => { const own = cells.filter((cell) => cell.row === row); return <tr key={row}><th scope="row">{formatDay(own[0]!.day, zone, false)}</th>{own.map(({ hour, count }) => <td key={hour}>{count || 'None recorded'}</td>)}</tr>; })}</tbody></table></div></div>
   </div>;
 }

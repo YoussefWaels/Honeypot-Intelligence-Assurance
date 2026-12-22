@@ -27,7 +27,8 @@ function start(): void {
   }
   let pool: ReturnType<typeof createDatabasePool>;
   try {
-    pool = createDatabasePool({ host: c.DATABASE_HOST, port: c.DATABASE_PORT, database: c.DATABASE_NAME, user: c.DATABASE_USER, passwordFile: c.DATABASE_PASSWORD_FILE, max: 3 });
+    // Compiling a page's statistics query takes seconds with half a CPU. Running it takes milliseconds.
+    pool = createDatabasePool({ host: c.DATABASE_HOST, port: c.DATABASE_PORT, database: c.DATABASE_NAME, user: c.DATABASE_USER, passwordFile: c.DATABASE_PASSWORD_FILE, max: 3, settings: '-c jit=off' });
   } catch {
     log.error('Invalid database configuration');
     process.exitCode = 1;

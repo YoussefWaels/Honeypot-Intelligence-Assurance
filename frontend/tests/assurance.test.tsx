@@ -14,7 +14,7 @@ test('checks that were not assessed stay visible whatever the overall result', a
     const { unmount } = open('/assurance');
     const row = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
     await screen.findByRole('heading', { name: 'All checks' });
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(overallResult === 'Failed' ? '1 check failed, and 1 more needs a look' : 'Nothing failed, but 2 checks need a look');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(overallResult === 'Failed' ? '1 check failed on Cowrie laboratory' : 'Nothing failed, but 2 checks need a look');
     expect(row('Check three')).toHaveTextContent('Not assessed');
     expect(row('Check three').querySelector('[data-tone="unknown"]')).not.toBeNull();
     // The first failed check starts open; a warning does not.

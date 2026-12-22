@@ -52,14 +52,14 @@ export function Layout(): ReactNode {
   };
   return <div className="flex min-h-dvh max-nav:flex-col">
     <a href="#main" className="no-print sr-only z-20 rounded-control bg-text px-4 py-2 font-medium text-ink focus:not-sr-only focus:fixed focus:top-3 focus:left-3">Skip to content</a>
-    <aside className="no-print flex shrink-0 flex-col bg-sidebar px-3 py-[22px] nav:sticky nav:top-0 nav:h-dvh nav:w-[236px] nav:overflow-y-auto max-nav:py-3">
+    <aside className="no-print shrink-0 bg-sidebar nav:w-[236px]"><div className="flex flex-col px-3 py-[22px] nav:sticky nav:top-0 nav:h-dvh nav:overflow-y-auto max-nav:py-3">
       <p className="flex items-center gap-3 px-3 pt-1 pb-5 max-nav:pb-1.5"><Logo /><abbr title="Honeypot Intelligence & Assurance" className="font-display text-[25px] font-bold no-underline">HIA</abbr></p>
       <Navigation />
       <div className="mt-[26px] border-t border-selected pt-3 nav:mt-auto max-nav:mt-1 max-nav:flex max-nav:flex-wrap max-nav:items-center max-nav:justify-between max-nav:pt-1">
         <p className="truncate px-3 py-1 text-sm text-text-muted"><span className="sr-only">Signed in as </span>{username}</p>
         <button type="button" disabled={leaving} onClick={() => { void leave(); }} className="flex min-h-11 w-full items-center gap-3 rounded-control px-3 text-left text-subtle hover:bg-panel max-nav:w-auto"><LogOut className="size-5 shrink-0" strokeWidth={1.8} aria-hidden />Sign out</button>
         {error && <p role="alert" className="px-3 py-2 text-sm text-failed">{error}</p>}</div>
-    </aside>
+    </div></aside>
     <div className="min-w-0 flex-1 px-[clamp(16px,2.5vw,36px)] pt-[22px] pb-12 print:p-0"><div className="max-w-[1240px] print:max-w-none"><TopBar />
       <main id="main" tabIndex={-1} className="grid grid-cols-[minmax(0,1fr)] gap-[26px] outline-none"><Outlet /></main></div></div>
   </div>;

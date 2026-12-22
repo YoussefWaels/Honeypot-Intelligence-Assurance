@@ -43,7 +43,7 @@ export function EventPanel({ id, includeTestActivity, onClose }: { id: string; i
   const panel = useRef<HTMLElement>(null);
   useEffect(() => { panel.current?.focus({ preventScroll: true }); panel.current?.scrollIntoView?.({ block: 'nearest' }); }, [id]);
   const close = (): void => { const view = document.querySelector<HTMLElement>(`[data-view="${CSS.escape(id)}"]`); onClose(); (view ?? document.querySelector<HTMLElement>('main'))?.focus(); };
-  return <aside ref={panel} tabIndex={-1} aria-label="Event details" onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); close(); } }} className="min-w-0 rounded-card border bg-panel p-5 outline-none wide:w-[400px] wide:shrink-0">
+  return <aside ref={panel} tabIndex={-1} aria-label="Event details" onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); close(); } }} className="min-w-0 rounded-card border bg-panel p-5 outline-none wide:w-[350px] wide:shrink-0">
     <div className="mb-3 flex items-start justify-between gap-3"><h2 className="font-display text-[21px] leading-tight font-[650]">Event details</h2><Button variant="outline" size="icon" aria-label="Close details" onClick={close}><X aria-hidden /></Button></div>
     <EventView key={id} id={id} includeTestActivity={includeTestActivity} /></aside>;
 }

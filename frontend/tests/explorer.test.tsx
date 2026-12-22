@@ -135,7 +135,7 @@ test('overview items open the matching page with the same period and test settin
   await waitFor(() => { expect(asked(calls)).toEqual({ includeTestActivity: 'true', order: 'newest', limit: '25', eventType: 'cowrie.login.failed' }); });
   expect(shown.search).not.toContain('cowrie.login');
   await userEvent.click(screen.getByRole('link', { name: 'Overview' }));
-  await userEvent.click(await screen.findByRole('link', { name: '6 failed logins from 192.0.2.10' }));
+  await userEvent.click(await screen.findByRole('link', { name: '6 failed logins on Cowrie' }));
   expect(await screen.findByRole('heading', { level: 1, name: '192.0.2.10 failed to log in 6 times in 20 seconds' })).toBeInTheDocument();
   expect(shown.pathname).toBe('/alerts/b1');
 });

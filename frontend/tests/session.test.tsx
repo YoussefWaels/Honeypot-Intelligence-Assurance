@@ -55,38 +55,38 @@ test('empty fields are not sent', async () => {
 test('an expired session removes the data and returns to the sign-in page', async () => {
   const { routes } = signedIn();
   open();
-  expect(await screen.findByText('6 failed logins from 192.0.2.10')).toBeInTheDocument();
+  expect(await screen.findByText('6 failed logins on Cowrie')).toBeInTheDocument();
   routes['GET /overview'] = EXPIRED;
   await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   expect(await screen.findByText('Your session has ended. Sign in again to continue.')).toBeInTheDocument();
-  expect(screen.queryByText('6 failed logins from 192.0.2.10')).toBeNull();
+  expect(screen.queryByText('6 failed logins on Cowrie')).toBeNull();
   // The next user must not see anything from before.
   routes['POST /auth/sign-in'] = () => ({ body: session() });
   routes['GET /overview'] = { unreachable: true };
   await enter();
   expect(await screen.findByRole('heading', { level: 1, name: '1 alert this week' })).toBeInTheDocument();
-  expect(screen.queryByText('6 failed logins from 192.0.2.10')).toBeNull();
+  expect(screen.queryByText('6 failed logins on Cowrie')).toBeNull();
 });
 test('an idle page is cleared once the session has expired', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const { routes, calls } = signedIn();
   open();
-  expect(await screen.findByText('6 failed logins from 192.0.2.10')).toBeInTheDocument();
+  expect(await screen.findByText('6 failed logins on Cowrie')).toBeInTheDocument();
   routes['GET /auth/session'] = EXPIRED;
   const before = calls.length;
   await act(() => vi.advanceTimersByTimeAsync(29 * 60_000));
   // Checking in the background would keep the session alive for ever.
   expect(calls).toHaveLength(before);
-  expect(screen.getByText('6 failed logins from 192.0.2.10')).toBeInTheDocument();
+  expect(screen.getByText('6 failed logins on Cowrie')).toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(70_000));
   expect(screen.getByText(/session has ended/)).toBeInTheDocument();
-  expect(screen.queryByText('6 failed logins from 192.0.2.10')).toBeNull();
+  expect(screen.queryByText('6 failed logins on Cowrie')).toBeNull();
 });
 test('a replaced CSRF token is fetched again once', async () => {
   let token = 'csrf-one';
   const { calls } = signedIn({ 'GET /auth/session': () => ({ body: { ...session(), csrfToken: token } }), 'POST /auth/sign-out': ({ headers }) => headers.get('X-CSRF-Token') === 'csrf-two' ? { status: 204 } : { status: 403, body: { error: 'invalid_csrf_token' } } });
   open();
-  await screen.findByText('6 failed logins from 192.0.2.10');
+  await screen.findByText('6 failed logins on Cowrie');
   token = 'csrf-two';
   await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
   expect(await screen.findByRole('heading', { name: 'Sign in to your honeypots' })).toBeInTheDocument();

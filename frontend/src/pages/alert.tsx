@@ -92,7 +92,7 @@ const SHOWN = 10;
 function Related({ alert, onOpen }: { alert: AlertDetails; onOpen: (id: string) => void }): ReactNode {
   return <Card><CardTitle>Other honeypots at the same time</CardTitle>
     <p className="mt-1.5 mb-4 text-text-muted">Events from the same source IP, from one hour before to one hour after the alert&rsquo;s events. Related does not mean the same person or attacker: an address can be shared or change.</p>
-    <QueryView query={useCorrelations(alert.alertId, alert.includesTestActivity)}>{({ items }) => items.length ? <div className="grid gap-6">{items.map((group) => <Group key={group.from} group={group} instanceId={alert.instanceId} onOpen={onOpen} />)}</div>
+    <QueryView query={useCorrelations(alert.alertId, alert.includesTestActivity)}>{({ items }) => items.length ? <div className="grid grid-cols-[minmax(0,1fr)] gap-6">{items.map((group) => <Group key={group.from} group={group} instanceId={alert.instanceId} onOpen={onOpen} />)}</div>
       : <EmptyState title="No related activity found">No other honeypot recorded events from this source IP in that time.{!alert.includesTestActivity && ' Test activity is not included.'}</EmptyState>}</QueryView></Card>;
 }
 function Group({ group, instanceId, onOpen }: { group: Correlation; instanceId: string; onOpen: (id: string) => void }): ReactNode {

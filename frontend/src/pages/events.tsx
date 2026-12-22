@@ -73,11 +73,11 @@ function ValueFilter({ label, all, value, values = [], name = visibleText, onCha
 function EventTable({ events, onOpen, selected }: Listing): ReactNode {
   const columns: Column<EventSummary>[] = [
     { header: 'Time', cell: (event) => <Time value={event.time} short /> },
-    { header: 'Honeypot', cell: (event) => <HoneypotName instanceId={event.instanceId} type={event.honeypotType} />, className: 'min-w-44' },
+    { header: 'Honeypot', cell: (event) => <HoneypotName instanceId={event.instanceId} type={event.honeypotType} />, className: selected ? 'min-w-28' : 'min-w-44' },
     { header: 'Service', cell: (event) => <Service value={event.service} />, className: 'max-w-32 truncate' },
-    { header: 'Event', cell: (event) => <span className="flex min-w-32 items-center gap-2"><span className="min-w-0 [overflow-wrap:anywhere]"><EventType value={event.eventType} /></span>{event.testActivity && <TestLabel />}</span>, className: 'max-w-64' },
+    { header: 'Event', cell: (event) => <span className="flex min-w-26 items-center gap-2"><span className="min-w-0 [overflow-wrap:anywhere]"><EventType value={event.eventType} /></span>{event.testActivity && <TestLabel />}</span>, className: 'max-w-64' },
     { header: 'Source IP', cell: (event) => <Captured value={event.sourceIp} className="font-mono text-[13.5px] whitespace-nowrap" /> },
     { header: 'Details', hideHeader: true, cell: (event) => <ViewButton event={event} onOpen={onOpen} />, className: 'text-right' },
   ];
-  return <DataTable label="Events" columns={columns} rows={events} rowKey={(event) => event.eventId} selected={selected} />;
+  return <DataTable label="Events" columns={columns} rows={events} rowKey={(event) => event.eventId} selected={selected} compact={Boolean(selected)} />;
 }

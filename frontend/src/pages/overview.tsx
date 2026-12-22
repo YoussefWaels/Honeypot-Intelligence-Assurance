@@ -8,7 +8,7 @@ import { Captured } from '@/components/captured';
 import { CheckComb, cellsOf, score } from '@/components/check-comb';
 import { EventType, Service } from '@/components/event-details';
 import { Choice, TestActivityFilter, TestActivityNotice, TestLabel } from '@/components/filters';
-import { Mark } from '@/components/honeypot';
+import { Mark, TYPES } from '@/components/honeypot';
 import { HourComb } from '@/components/hour-comb';
 import { BarRow, Bars, PageHeader } from '@/components/page';
 import { EmptyState, LoadingState, QueryView } from '@/components/states';
@@ -45,7 +45,7 @@ export function OverviewPage(): ReactNode {
     <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,290px),1fr))] gap-5">
       {!query.isError && <><Card><CardTitle>Busiest sources</CardTitle><QueryView query={query} loading="mt-4 h-48">{({ breakdown, totals }) => <Breakdown items={breakdown.sources} total={totals.events} mono link={(sourceIp) => eventsLink({ ...selection, sourceIp })} empty="Source addresses are listed here once a honeypot is contacted." />}</QueryView></Card>
       <Card><CardTitle>What they did</CardTitle><QueryView query={query} loading="mt-4 h-48">{({ breakdown, totals }) => <><Breakdown items={breakdown.eventTypes} total={totals.events} name={eventTypeName} link={(eventType) => eventsLink({ ...selection, eventType })} empty="Logins, commands and page requests are counted here." />
-        {totals.events > 0 && <><h3 className="mt-6 text-[15px] font-semibold">By service</h3><Breakdown items={breakdown.services} total={totals.events} name={serviceName} link={(service) => eventsLink({ ...selection, service })} empty="" /></>}</>}</QueryView></Card></>}
+        {totals.events > 0 && <Services items={breakdown.services} link={(service) => eventsLink({ ...selection, service })} />}</>}</QueryView></Card></>}
       <Latest selection={selection} /></div></>;
 }
 
@@ -75,8 +75,8 @@ function WorthALook({ alerts, honeypots, failed }: { alerts: Alert[] | undefined
   const about = (instanceId: string, checkId?: string): LinkProps => ({ to: { pathname: '/assurance', search: new URLSearchParams({ honeypot: instanceId, ...checkId && { check: checkId } }).toString() } });
   const group = (statuses: string[], tone: Tone, text: (count: number, name: string) => string): ReactNode[] => all.flatMap(({ instanceId, name, checks }) => { const found = checks?.filter(({ status }) => statuses.includes(status)) ?? []; return found.length ? [<LookRow key={`${tone} ${instanceId}`} icon={<StatusIcon tone={tone} className="size-4.5" />} title={text(found.length, name)} note={found.map(({ title }) => title).join(', ')} link={about(instanceId, found[0]!.checkId)} />] : []; });
   const rows = [...group(['Failed'], 'danger', (count, name) => `${name} failed ${count === 1 ? 'a check' : `${count} checks`}`),
-    ...alerts.map((alert) => <LookRow key={alert.alertId} icon={<SeverityIcon value={alert.severity} className="size-4.5" />} title={`${alert.failedLogins.countIsMinimum ? 'At least ' : ''}${alert.failedLogins.count} failed logins from ${alert.sourceIp}`} link={{ to: `/alerts/${encodeURIComponent(alert.alertId)}` }}
-      note={<>{severityName(alert.severity)} severity, <Time value={alert.detectedAt} short />{alert.includesTestActivity && <> <TestLabel /></>}</>} />),
+    ...alerts.map((alert) => <LookRow key={alert.alertId} icon={<SeverityIcon value={alert.severity} className="size-4.5" />} title={`${alert.failedLogins.countIsMinimum ? 'At least ' : ''}${alert.failedLogins.count} failed logins on ${TYPES[alert.honeypotType]?.name ?? alert.honeypotType}`} link={{ to: `/alerts/${encodeURIComponent(alert.alertId)}` }}
+      note={<>{severityName(alert.severity)} severity, <Time value={alert.detectedAt} short />{', '}<Captured value={alert.sourceIp} />{alert.includesTestActivity && <> <TestLabel /></>}</>} />),
     ...group(['Warning'], 'warning', (count, name) => `${name} has ${count === 1 ? 'a warning' : `${count} warnings`}`),
     ...unassessed.length < all.length ? unassessed.map(({ instanceId, name }) => <LookRow key={`none ${instanceId}`} icon={<StatusIcon tone="unknown" className="size-4.5" />} title={`${name} has not been assessed`} note="It is not known whether it works." link={about(instanceId)} />) : [],
     ...group(['Not Assessed'], 'unknown', (count, name) => `${units(count, 'check')} of ${name} not assessed`)];
@@ -119,6 +119,9 @@ function Breakdown({ items, total, name, link, empty, mono }: { items: Count[]; 
   const label = (value: string): ReactNode => mono ? <Captured value={value} className="font-mono text-[13.5px]" /> : name ? name(value) : <Captured value={value} />;
   return <div className="mt-4"><Bars>{shown.map(({ value, count }) => <BarRow key={`value ${value}`} count={count} share={count / most} label={value === null ? <span className="text-text-muted">Not available</span> : value.length > MAX_FILTER_LENGTH ? <Captured value={value} truncate /> : <Link {...link(value)} className="rounded hover:underline">{label(value)}</Link>} />)}</Bars>
     {rest > 0 && <p className="mt-3.5 flex justify-between text-sm text-text-muted"><span>All others</span><span className="tabular-nums">{rest.toLocaleString()}</span></p>}</div>;
+}
+function Services({ items, link }: { items: Count[]; link: (value: string) => LinkProps }): ReactNode {
+  return <div className="mt-5 border-t pt-3.5 text-sm"><h3 className="text-text-muted">By service</h3><ul className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1.5">{items.map(({ value, count }) => <li key={`value ${value}`} className="flex min-w-0 gap-1.5"><span className="min-w-0 truncate">{value === null ? <span className="text-text-muted">Not available</span> : value.length > MAX_FILTER_LENGTH ? <Captured value={value} truncate /> : <Link {...link(value)} className="rounded hover:underline">{serviceName(value)}</Link>}</span><span className="text-text-muted tabular-nums">{count.toLocaleString()}</span></li>)}</ul></div>;
 }
 function Latest({ selection }: { selection: Selection }): ReactNode {
   const { zone } = useZone(), query = useEvents({ includeTestActivity: selection.includeTestActivity, order: 'newest', limit: 6 });
