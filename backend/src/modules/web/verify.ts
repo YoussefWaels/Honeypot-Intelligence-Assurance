@@ -12,15 +12,15 @@ import { AnalysisStore } from '../intelligence/automatic.js';
 import { TestActivityRepository } from '../intelligence/test-activity.js';
 import { NormalizingEventStore } from '../normalization/processor.js';
 import { createWebApp } from './app.js';
-import { createServices } from './services.js';
+import { CONNECTION_SETTINGS, createServices } from './services.js';
 
 const PASSWORD = 'synthetic-verification-password', CAPTURED = 'synthetic-captured-credential';
 type Json = Record<string, any>;
 
 /** Drives the real HTTP API with the restricted web role. It writes and keeps synthetic data, so it runs only on an empty isolated database. */
 async function main(): Promise<void> {
-  const pool = (user: string, file: string): pg.Pool => new pg.Pool({ host: 'postgres', database: 'hia', user, password: readFileSync(`/run/postgres/${file}`, 'utf8').trim(), max: 3 });
-  const admin = pool('hia_admin', 'password'), app = pool('hia_app', 'app-password'), web = pool('hia_web', 'web-password');
+  const pool = (user: string, file: string, options?: string): pg.Pool => new pg.Pool({ host: 'postgres', database: 'hia', user, password: readFileSync(`/run/postgres/${file}`, 'utf8').trim(), max: 3, options });
+  const admin = pool('hia_admin', 'password'), app = pool('hia_app', 'app-password'), web = pool('hia_web', 'web-password', CONNECTION_SETTINGS);
   const count = async (table: string): Promise<number> => (await admin.query(`SELECT count(*)::int AS n FROM hia.${table}`)).rows[0].n as number;
   if (await count('web_users') || await count('raw_events')) throw new Error('Not an empty isolated database');
 

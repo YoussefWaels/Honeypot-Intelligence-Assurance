@@ -6,7 +6,7 @@ import { createDatabasePool } from './modules/database/pool.js';
 import { createWebApp } from './modules/web/app.js';
 import { webConfigSchema } from './modules/web/config.js';
 import { loadPages, type Pages } from './modules/web/pages.js';
-import { createServices } from './modules/web/services.js';
+import { CONNECTION_SETTINGS, createServices } from './modules/web/services.js';
 
 /** The web interface and its API. It shares no process, port, network or database role with event ingestion. */
 function start(): void {
@@ -27,8 +27,7 @@ function start(): void {
   }
   let pool: ReturnType<typeof createDatabasePool>;
   try {
-    // Compiling a page's statistics query takes seconds with half a CPU. Running it takes milliseconds.
-    pool = createDatabasePool({ host: c.DATABASE_HOST, port: c.DATABASE_PORT, database: c.DATABASE_NAME, user: c.DATABASE_USER, passwordFile: c.DATABASE_PASSWORD_FILE, max: 3, settings: '-c jit=off' });
+    pool = createDatabasePool({ host: c.DATABASE_HOST, port: c.DATABASE_PORT, database: c.DATABASE_NAME, user: c.DATABASE_USER, passwordFile: c.DATABASE_PASSWORD_FILE, max: 3, settings: CONNECTION_SETTINGS });
   } catch {
     log.error('Invalid database configuration');
     process.exitCode = 1;
