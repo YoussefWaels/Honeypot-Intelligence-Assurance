@@ -98,8 +98,9 @@ services:
 
   web-api:
     profiles: [web]
-    image: hia-backend:phase-4
-    build: {context: ../backend}
+    # The backend image plus the built frontend. The other services keep their own image.
+    image: hia-web:phase-10
+    build: {context: ../backend, target: web, additional_contexts: {frontend: ../frontend}}
     command: ["node", "--max-old-space-size=64", "dist/web.js"]
     healthcheck:
 # A second Node.js process here would share, and could exhaust, this container's memory.

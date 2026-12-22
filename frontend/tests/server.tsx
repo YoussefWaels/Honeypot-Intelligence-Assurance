@@ -1,0 +1,35 @@
+import { render } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { vi } from 'vitest';
+import type { Alert, EventDetails, EventSummary, Honeypot, HoneypotStatus, Overview, Session } from '@/api/types';
+import { App } from '@/app';
+
+export const session = (): Session => ({ user: { username: 'test-user', role: 'administrator' }, csrfToken: 'csrf-one', expiresAt: new Date(Date.now() + 12 * 3_600_000).toISOString(), idleExpiresAt: new Date(Date.now() + 30 * 60_000).toISOString() });
+const PASSED = { Passed: 15, Failed: 0, Warning: 0, 'Not Assessed': 0 };
+export const honeypot = (over: Partial<Honeypot> = {}): Honeypot => ({ instanceId: 'cowrie-lab', name: 'Cowrie laboratory', honeypotType: 'cowrie', status: 'available', statusReason: 'assessed', statusAsOf: '2026-01-14T09:00:30.000Z',
+  latestAssessment: { assessmentId: 'a1', startedAt: '2026-01-14T09:00:00.000Z', completedAt: '2026-01-14T09:00:30.000Z', state: 'completed', overallResult: 'Passed', counts: PASSED },
+  managementMode: 'managed', sourceId: 'cowrie-lab', connection: { host: 'cowrie', network: 'cowrie_lab' }, expectedServices: [{ name: 'SSH', protocol: 'tcp', port: 2222 }], ...over });
+export const unassessed = (over: Partial<Honeypot> = {}): Honeypot => honeypot({ instanceId: 'opencanary-lab', name: 'OpenCanary laboratory', honeypotType: 'opencanary', status: 'unknown', statusReason: 'never_assessed', statusAsOf: null, latestAssessment: null, ...over });
+export const event = (over: Partial<EventSummary> = {}): EventSummary => ({ eventId: 'e1', time: '2026-01-14T08:15:00.123000Z', receivedAt: '2026-01-14T08:15:01.000Z', instanceId: 'cowrie-lab', honeypotType: 'cowrie', eventType: 'cowrie.login.failed', category: 'authentication', service: 'ssh', sourceIp: '192.0.2.10', sourcePort: 40000, destinationPort: 2222, sessionId: 's1', message: 'login failed', testActivity: false, ...over });
+export const details = (over: Partial<EventDetails> = {}): EventDetails => ({ ...event(), occurredAt: '2026-01-14T08:15:00.123Z', originalTimestamp: null, destinationIp: null, attributes: {}, ...over });
+export const alert: Alert = { alertId: 'b1', severity: 'medium', detectedAt: '2026-01-14T08:15:04.000Z', observedFrom: '2026-01-14T08:15:00.000Z', observedTo: '2026-01-14T08:15:03.000Z', instanceId: 'cowrie-lab', honeypotType: 'cowrie', sourceIp: '192.0.2.10', description: 'Five failed sign-ins', includesTestActivity: false, rule: { key: 'k', title: 'Repeated failed logins', revisionId: 'r', threshold: 5, windowSeconds: 60 } };
+export const overview = (honeypots: HoneypotStatus[], over: Partial<Overview> = {}): Overview => ({ from: null, to: null, includesTestActivity: false, totals: { events: 42, uniqueSourceIps: 3, honeypots: honeypots.length, alerts: 1 }, activity: { bucket: 'day', points: [{ start: '2026-01-14T00:00:00Z', count: 42 }] }, recentAlerts: [alert], honeypots, ...over });
+
+export interface Reply { status?: number; body?: unknown; headers?: Record<string, string>; unreachable?: boolean }
+export type Handler = Reply | ((call: { method: string; url: URL; headers: Headers; body: string }) => Reply);
+/** Answers `METHOD /path` like the API. Anything not listed fails the request with a 404. */
+export function serve(routes: Record<string, Handler>) {
+  const calls: Array<{ key: string; url: URL; headers: Headers; body: string }> = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit = {}) => {
+    const url = new URL(input, 'http://127.0.0.1:3100'), method = init.method ?? 'GET', key = `${method} ${url.pathname.replace('/api/v1', '')}`, headers = new Headers(init.headers), body = String(init.body ?? '');
+    calls.push({ key, url, headers, body });
+    const handler = routes[key] ?? { status: 404, body: { error: 'not_found' } }, reply = typeof handler === 'function' ? handler({ method, url, headers, body }) : handler;
+    if (reply.unreachable) throw new TypeError('Failed to fetch');
+    const status = reply.status ?? 200;
+    return new Response(status === 204 ? null : JSON.stringify(reply.body ?? {}), { status, headers: reply.headers });
+  }));
+  return { routes, calls };
+}
+export const signedIn = (routes: Record<string, Handler> = {}) => serve({ 'GET /auth/session': () => ({ body: session() }), 'GET /honeypots': { body: { items: [honeypot(), unassessed()] } }, 'GET /overview': { body: overview([honeypot(), unassessed()]) }, ...routes });
+export const EXPIRED: Reply = { status: 401, body: { error: 'unauthenticated' } };
+export const open = (path = '/') => render(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>);

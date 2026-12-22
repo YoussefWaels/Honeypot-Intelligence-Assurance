@@ -1,0 +1,89 @@
+import type { Alert, AssessmentSummary, EventDetails, EventSummary, Honeypot, Overview, Page, Report, Session } from './types';
+
+/** `code` is the API's fixed error code, or `unreachable` if there was no usable answer. */
+export class ApiError extends Error {
+  constructor(readonly status: number, readonly code: string, readonly retryAfterSeconds: number | null = null) { super(code); }
+}
+export type Query = Record<string, string | number | boolean | undefined>;
+
+const TIMEOUT_MS = 30_000;
+
+/** Holds the CSRF token in memory only. The session token is in an HttpOnly cookie that scripts cannot read. */
+export class ApiClient {
+  private csrfToken = '';
+  /** Called when the server no longer accepts the session. */
+  onSessionEnd: () => void = () => {};
+  /** Called after every answer to a signed-in request, because each one extends the session. */
+  onActivity: () => void = () => {};
+
+  private async send(method: string, path: string, body?: object): Promise<Response> {
+    let response: Response;
+    try {
+      response = await fetch(`/api/v1${path}`, { method, credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS),
+        headers: { Accept: 'application/json', ...body && { 'Content-Type': 'application/json' }, ...method !== 'GET' && this.csrfToken && { 'X-CSRF-Token': this.csrfToken } },
+        ...body && { body: JSON.stringify(body) } });
+    } catch { throw new ApiError(0, 'unreachable'); }
+    if (response.ok) return response;
+    const answer = await response.json().catch(() => null) as { error?: unknown } | null;
+    const wait = Number(response.headers.get('Retry-After'));
+    throw new ApiError(response.status, typeof answer?.error === 'string' ? answer.error : 'unreachable', wait > 0 ? wait : null);
+  }
+  private async request<T>(method: string, path: string, body?: object): Promise<T> {
+    const token = this.csrfToken;
+    try {
+      const response = await this.send(method, path, body).catch(async (error: unknown) => {
+        // Another tab signed in again, which replaced the session and its token.
+        if (!(error instanceof ApiError) || error.code !== 'invalid_csrf_token') throw error;
+        await this.session();
+        return this.send(method, path, body);
+      });
+      this.onActivity();
+      return (response.status === 204 ? undefined : await response.json().catch(() => { throw new ApiError(0, 'unreachable'); })) as T;
+    } catch (error) {
+      // A late answer for an earlier session says nothing about the current one.
+      if (error instanceof ApiError && error.code === 'unauthenticated' && token === this.csrfToken) { this.csrfToken = ''; this.onSessionEnd(); }
+      throw error;
+    }
+  }
+  private get<T>(path: string, query: Query = {}): Promise<T> {
+    const parameters = new URLSearchParams(Object.entries(query).flatMap(([key, value]) => value === undefined || value === '' ? [] : [[key, String(value)]]));
+    return this.request('GET', parameters.size ? `${path}?${parameters}` : path);
+  }
+
+  async signIn(username: string, password: string): Promise<Session> {
+    const session = await (await this.send('POST', '/auth/sign-in', { username, password })).json() as Session;
+    this.csrfToken = session.csrfToken;
+    return session;
+  }
+  /** Null when signed out. */
+  async session(): Promise<Session | null> {
+    try {
+      const session = await (await this.send('GET', '/auth/session')).json() as Session;
+      this.csrfToken = session.csrfToken;
+      return session;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) return null;
+      throw error;
+    }
+  }
+  async signOut(): Promise<void> { await this.request('POST', '/auth/sign-out'); this.csrfToken = ''; }
+
+  overview(query: Query): Promise<Overview> { return this.get('/overview', query); }
+  events(query: Query): Promise<Page<EventSummary>> { return this.get('/events', query); }
+  event(id: string): Promise<EventDetails> { return this.get(`/events/${encodeURIComponent(id)}`); }
+  alerts(query: Query): Promise<Page<Alert>> { return this.get('/alerts', query); }
+  honeypots(): Promise<{ items: Honeypot[] }> { return this.get('/honeypots'); }
+  honeypot(id: string): Promise<Honeypot> { return this.get(`/honeypots/${encodeURIComponent(id)}`); }
+  latestReport(id: string): Promise<{ report: Report | null }> { return this.get(`/honeypots/${encodeURIComponent(id)}/assessments/latest`); }
+  assessments(id: string, query: Query): Promise<{ items: AssessmentSummary[]; nextBefore: string | null }> { return this.get(`/honeypots/${encodeURIComponent(id)}/assessments`, query); }
+}
+export const api = new ApiClient();
+
+const MESSAGES: Readonly<Record<string, string>> = {
+  unreachable: 'The server did not answer. Check that the web API is running, then try again.',
+  not_found: 'This item does not exist.',
+  invalid_request: 'The filters are not valid. Check them and try again.',
+  selection_too_large: 'Too many events match. Narrow the filters.',
+  forbidden: 'Your account is not allowed to see this.',
+};
+export const errorMessage = (error: unknown): string => MESSAGES[error instanceof ApiError ? error.code : ''] ?? 'The server could not complete the request. Try again.';

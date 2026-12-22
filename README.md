@@ -16,7 +16,7 @@ A university cybersecurity project for honeypot integration, attack intelligence
 │   ├── tests/             # Vitest and Supertest
 │   ├── .env.example
 │   └── package.json
-├── frontend/              # Reserved for the future React/Vite application
+├── frontend/              # React/Vite web interface
 ├── infrastructure/        # Local honeypot laboratory
 │   ├── compose.yaml       # Pinned images, network and volumes
 │   ├── cowrie/            # Lab configuration and synthetic user database
@@ -180,6 +180,8 @@ Run `python infrastructure/assurance/assess.py cowrie-lab` (or `opencanary-lab`)
 
 ## Phase 10 - web platform
 
-Stage 10.1 adds the web API with administrator sign-in, on `http://127.0.0.1:3100` and reachable only from this computer. It serves events, alerts, detection settings, honeypot status and assessments. See the [web API guide](docs/web-api.md) for setup, creating the first user, endpoints and limitations. The frontend follows in Stages 10.2 to 10.4.
+Stage 10.1 adds the web API with administrator sign-in, on `http://127.0.0.1:3100` and reachable only from this computer. It serves events, alerts, detection settings, honeypot status and assessments. See the [web API guide](docs/web-api.md) for setup, creating the first user, endpoints and limitations.
+
+Stage 10.2 adds the web interface at the same address: sign-in, an overview, honeypot status and details, and simple lists of events, alerts and assessments. Stages 10.3 and 10.4 complete those lists. See the [web interface guide](docs/frontend.md).
 
 **MVP scope.** The MVP covers attack intelligence and honeypot assurance. Controlled experiments (Phase 9) and registering, editing and removing honeypots through the interface are postponed SRS functions and are not implemented.

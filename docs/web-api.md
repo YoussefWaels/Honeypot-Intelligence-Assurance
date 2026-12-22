@@ -1,6 +1,6 @@
-# Web API (Stage 10.1)
+# Web API (Phase 10)
 
-The web API serves the administrator interface: attack intelligence and honeypot assurance over HTTP, behind sign-in. It is a separate process (`backend/src/web.ts`) from event ingestion, with its own container, network and database role. There are no screens yet.
+The web API serves the administrator interface: attack intelligence and honeypot assurance over HTTP, behind sign-in. It is a separate process (`backend/src/web.ts`) from event ingestion, with its own container, network and database role. It also serves the [web interface](frontend.md) at the same address.
 
 ## MVP scope
 
@@ -14,7 +14,7 @@ The honeypot list is therefore view only. The two laboratory honeypots are regis
 | Phase 10 stage | Content | State |
 | --- | --- | --- |
 | 10.1 | Authentication and protected API | Done |
-| 10.2 | Frontend foundation | Not started |
+| 10.2 | [Frontend foundation](frontend.md) | Done |
 | 10.3 | Dashboard and event explorer | Not started |
 | 10.4 | Intelligence and assurance pages | Not started |
 
@@ -28,6 +28,8 @@ docker compose -f infrastructure/compose.yaml --profile web build web-api
 docker compose -f infrastructure/compose.yaml --profile database-tools run --rm --no-deps database-migrate
 docker compose -f infrastructure/compose.yaml --profile web up -d --no-deps --wait web-api
 ```
+
+The build includes the web interface in the `hia-web:phase-10` image, which only this service uses. The other backend services keep `hia-backend:phase-4`.
 
 The first command creates the `hia_web` database password once and refuses to replace it. `database-migrate` now needs that file.
 
@@ -65,7 +67,7 @@ Every user has the one role, `administrator`. There is no command to remove a us
 
 ## Captured data
 
-Everything a honeypot recorded is untrusted, including user names, messages, event types and attributes. The API returns it as JSON strings with markup characters escaped, `nosniff` and a policy that blocks all content. **The frontend must show these values as text and never as HTML, links or styles.**
+Everything a honeypot recorded is untrusted, including user names, messages, event types and attributes. The API returns it as JSON strings with markup characters escaped, `nosniff` and a policy that blocks all content. The [web interface](frontend.md#security) shows these values as text and never as HTML, links or styles.
 
 Event lists, details and alert evidence mask credential-like values as `[masked]`:
 
@@ -307,6 +309,8 @@ All values are invented.
 The two summaries also contain the other fields of `latestAssessment`.
 
 ## Validation
+
+These are the Stage 10.1 results. For Stage 10.2, see the [web interface](frontend.md#validation).
 
 On 22 December 2026, all 355 backend tests, typecheck, build and Compose validation passed sequentially. In the isolated Compose project:
 

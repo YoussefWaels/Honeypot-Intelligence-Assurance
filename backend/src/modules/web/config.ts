@@ -15,4 +15,6 @@ export const webConfigSchema = z.object({
   WEB_ORIGINS: originsSchema.default(['http://127.0.0.1:3100', 'http://localhost:3100']),
   DATABASE_HOST: z.string().trim().min(1), DATABASE_PORT: z.coerce.number().int().min(1).max(65535).default(5432),
   DATABASE_NAME: z.string().trim().min(1), DATABASE_USER: z.literal('hia_web'), DATABASE_PASSWORD_FILE: z.string().min(1),
+  /** Directory of the built frontend. */
+  WEB_PAGES_DIRECTORY: z.string().min(1).optional(),
 });

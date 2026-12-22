@@ -5,6 +5,7 @@ import { verifyPassword } from '../auth/password.js';
 import { ADMINISTRATOR, csrfToken, SESSION_LIMITS, type Session, type SessionRepository, type UserRepository } from '../auth/repository.js';
 import type { SignInLimiter } from '../auth/sign-in-limiter.js';
 import { SelectionTooLargeError } from '../intelligence/correlation.js';
+import { servePages, type Pages } from './pages.js';
 import { createRoutes, type WebServices } from './routes.js';
 import { ApiError, emptyQuery, parse, signInBody } from './validation.js';
 
@@ -15,6 +16,8 @@ export interface WebOptions {
   limiter: Pick<SignInLimiter, 'begin' | 'succeeded'>;
   origins: readonly string[];
   ready: () => Promise<boolean>;
+  /** The built frontend. Without it there is only the API. */
+  pages?: Pages;
   log: { info(details: object, message: string): void; warn(details: object, message: string): void; error(details: object, message: string): void };
   now?: () => number;
 }
@@ -34,7 +37,7 @@ function same(actual: string, expected: string): boolean {
 const describe = (session: Session, token: string): object => ({ user: { username: session.user.username, role: session.user.role },
   csrfToken: csrfToken(token), expiresAt: session.expiresAt, idleExpiresAt: session.idleExpiresAt });
 
-export function createWebApp({ services, users, sessions, limiter, origins, ready, log, now = Date.now }: WebOptions): Express {
+export function createWebApp({ services, users, sessions, limiter, origins, ready, pages, log, now = Date.now }: WebOptions): Express {
   const app = express();
   app.disable('x-powered-by');
   app.disable('etag');
@@ -117,6 +120,7 @@ export function createWebApp({ services, users, sessions, limiter, origins, read
     log.info({ userId: (response.locals.session as Session).user.userId, ...details }, action);
   }, now));
   app.use('/api/v1', api);
+  if (pages) app.use(servePages(pages));
   app.use(() => { throw new ApiError(404, 'not_found'); });
 
   const onError: ErrorRequestHandler = (error: unknown, _request, response: Response, next) => {
