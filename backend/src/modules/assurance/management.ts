@@ -59,10 +59,16 @@ export class AssessmentRequestRepository {
       const request = inserted.rowCount ? await this.get(id) : existing?.rowCount ? await this.get(existing.rows[0].id as string) : null;
       if (request) return request;
     }
-    throw new AssuranceError('The assessment could not be requested. Try again');
+    throw new AssuranceError('The assessment could not be requested. Try again', 'conflict');
   }
   async get(requestId: string): Promise<AssessmentRequest | null> {
     const result = await this.db.query(`SELECT ${requestColumns} FROM hia.assessment_requests r LEFT JOIN hia.assessments a USING (assessment_id) WHERE r.request_id = $1`, [requestId]);
+    return (result.rows[0] as AssessmentRequest | undefined) ?? null;
+  }
+  /** The most recent request in any state; null if there is none. */
+  async latest(instanceId: string): Promise<AssessmentRequest | null> {
+    const result = await this.db.query(`SELECT ${requestColumns} FROM hia.assessment_requests r LEFT JOIN hia.assessments a USING (assessment_id) WHERE r.instance_id = $1
+      ORDER BY r.requested_at DESC, r.request_id DESC LIMIT 1`, [instanceId]);
     return (result.rows[0] as AssessmentRequest | undefined) ?? null;
   }
   /**
@@ -103,7 +109,8 @@ export function createReport(assessment: Assessment, instance: HoneypotInstance)
   const notAssessed = checks.filter((c) => c.status === 'Not Assessed').map((c) => c.checkId);
   const notes = [REPORT_NOTE];
   if (assessment.state !== 'completed') notes.unshift(`This assessment is ${assessment.state}, so it has no overall result and checks may be missing.`);
-  if (notAssessed.length) notes.unshift(`${notAssessed.length} checks were not assessed. Their results are unknown, whatever the overall result.`);
+  if (notAssessed.length) notes.unshift(notAssessed.length === 1 ? '1 check was not assessed. Its result is unknown, whatever the overall result.'
+    : `${notAssessed.length} checks were not assessed. Their results are unknown, whatever the overall result.`);
   return { ...assessment, instance: { instanceId: instance.instanceId, name: instance.name, honeypotType: instance.honeypotType },
     counts: countStatuses(checks), notAssessed, notes, checks };
 }
@@ -135,12 +142,12 @@ const pageSchema = z.strictObject({ limit: z.number().int().min(1).max(MAX_HISTO
 /** Operations for the API and CLI. They read results and record requests; none of them runs an assessment. */
 export class AssuranceManagement {
   constructor(private readonly assessments: Pick<AssuranceRepository, 'list' | 'find' | 'get' | 'history' | 'latestCompleted'>,
-    private readonly requests: Pick<AssessmentRequestRepository, 'create' | 'get'>) {}
+    private readonly requests: Pick<AssessmentRequestRepository, 'create' | 'get' | 'latest'>) {}
 
   listInstances(): Promise<HoneypotInstance[]> { return this.assessments.list(); }
   private async instance(instanceId: string): Promise<HoneypotInstance> {
     const instance = identifierSchema.safeParse(instanceId).success ? await this.assessments.find(instanceId) : null;
-    if (!instance) throw new AssuranceError('Instance is not registered');
+    if (!instance) throw new AssuranceError('Instance is not registered', 'not_found');
     return instance;
   }
   /** Records that an assessment is wanted. Only the registered instance ID is taken from the caller. */
@@ -149,12 +156,15 @@ export class AssuranceManagement {
   }
   async getRequest(requestId: string): Promise<AssessmentRequest> {
     const request = z.uuid().safeParse(requestId).success ? await this.requests.get(requestId) : null;
-    if (!request) throw new AssuranceError('Assessment request not found');
+    if (!request) throw new AssuranceError('Assessment request not found', 'not_found');
     return request;
+  }
+  async getLatestRequest(instanceId: string): Promise<AssessmentRequest | null> {
+    return this.requests.latest((await this.instance(instanceId)).instanceId);
   }
   async getReport(assessmentId: string): Promise<AssessmentReport> {
     const assessment = z.uuid().safeParse(assessmentId).success ? await this.assessments.get(assessmentId) : null;
-    if (!assessment) throw new AssuranceError('Assessment not found');
+    if (!assessment) throw new AssuranceError('Assessment not found', 'not_found');
     return createReport(assessment, await this.instance(assessment.instanceId));
   }
   /** The most recent completed assessment; null if there is none. */
@@ -172,7 +182,7 @@ export class AssuranceManagement {
   async compare(firstId: string, secondId: string): Promise<AssessmentComparison> {
     const reports = [await this.getReport(firstId), await this.getReport(secondId)] as const;
     if (reports[0].instanceId !== reports[1].instanceId) throw new AssuranceError('Assessments of different instances cannot be compared');
-    if (reports.some((r) => r.state !== 'completed')) throw new AssuranceError('Only completed assessments can be compared');
+    if (reports.some((r) => r.state !== 'completed')) throw new AssuranceError('Only completed assessments can be compared', 'conflict');
     return reports[0].startedAt <= reports[1].startedAt ? compareReports(reports[0], reports[1]) : compareReports(reports[1], reports[0]);
   }
 }

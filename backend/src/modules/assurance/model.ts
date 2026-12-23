@@ -2,7 +2,9 @@ import { isIP } from 'node:net';
 import { z } from 'zod';
 
 /** An error whose message is fixed text and safe to show to an operator. */
-export class AssuranceError extends Error {}
+export class AssuranceError extends Error {
+  constructor(message: string, readonly kind: 'not_found' | 'invalid' | 'conflict' = 'invalid') { super(message); }
+}
 
 // Same form as the authenticated ingestion source ID.
 export const identifierSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/);

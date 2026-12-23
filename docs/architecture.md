@@ -20,7 +20,7 @@ The application factory (`backend/src/app.ts`) constructs Express independently 
 | Structured application logging | Pino |
 | Persistent storage and data access (future) | PostgreSQL and Drizzle ORM |
 | Asynchronous messaging | RabbitMQ 4.4.2 and amqplib |
-| Web application (future) | React and Vite |
+| Web application | React, Vite, TypeScript, Tailwind CSS, shadcn/ui, TanStack Query and Recharts |
 | Local service orchestration | Docker Compose |
 | SSH honeypot (Phase 2, Stage 2.1) | Cowrie simulated shell |
 | HTTP and FTP honeypot (Phase 3, Stage 3.1) | OpenCanary simulated services |
@@ -98,8 +98,16 @@ The worker commits raw evidence with a normalized event or durable fixed failure
 
 ## Attack intelligence (Phase 7)
 
-The worker runs automatic failed-authentication analysis in a loop separate from ingestion, using durable pending markers and per-stream state in PostgreSQL. Statistics, cross-honeypot correlation and explicit rule evaluation are internal modules with no API endpoint. See the [intelligence design and validation](intelligence.md).
+The worker runs automatic failed-authentication analysis in a loop separate from ingestion, using durable pending markers and per-stream state in PostgreSQL. Statistics, cross-honeypot correlation and explicit rule evaluation are internal modules, which the [web API](web-api.md) uses. See the [intelligence design and validation](intelligence.md).
 
 ## Honeypot assurance (Phase 8)
 
-The assurance module registers honeypot instances, runs checks through one common interface and stores assessments and check results in PostgreSQL. It is an internal service with an operator command, using the restricted application role. It has no HTTP endpoint, schedule or Docker access. A host-side script supplies a sanitized configuration snapshot, the result of a short-lived network probe, one marked test interaction, and hashes of the honeypot's log for comparison with stored events. Test activity is recorded in PostgreSQL before it is sent, and the intelligence module excludes it from operational results. To start an assessment, the backend only records a request for a registered instance in PostgreSQL. The host-side script claims it atomically, so no container needs Docker access. See the [assurance design and operating guide](assurance.md).
+The assurance module registers honeypot instances, runs checks through one common interface and stores assessments and check results in PostgreSQL. It is an internal service with an operator command, using the restricted application role. It has no schedule or Docker access; the web API exposes its operations. A host-side script supplies a sanitized configuration snapshot, the result of a short-lived network probe, one marked test interaction, and hashes of the honeypot's log for comparison with stored events. Test activity is recorded in PostgreSQL before it is sent, and the intelligence module excludes it from operational results. To start an assessment, the backend only records a request for a registered instance in PostgreSQL. The host-side script claims it atomically, so no container needs Docker access. See the [assurance design and operating guide](assurance.md).
+
+## Web API and interface (Phase 10)
+
+The web API is a third process from the same codebase, beside ingestion and the worker. It reuses the intelligence and assurance modules, and adds modules for authentication and HTTP. It has its own container, a network shared with no other service, and a restricted PostgreSQL role (`hia_web`) that cannot change events, alerts, results or users. Its port is published only on the host's loopback address, and honeypots and collectors share no network with it. Sessions are stored in PostgreSQL. To start an assessment it only records a request, which the host-side script claims. See the [web API guide](web-api.md).
+
+The same process serves the built React application from memory, so the browser uses one origin and no CORS. The build adds it to a separate image target; the images of ingestion and the worker do not contain it. The interface has no access of its own: all data comes through the signed-in API. See the [web interface guide](frontend.md).
+
+Controlled experiments and honeypot registration, editing and removal through the interface are outside the MVP and postponed.

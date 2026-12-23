@@ -1,0 +1,219 @@
+import { Router, type Response } from 'express';
+import { MAX_REPORT_ALERTS, type ReportRepository } from '../intelligence/report.js';
+import type { InsightsRepository } from '../intelligence/insights.js';
+import { exportName, writeCsv } from './csv.js';
+import type { AssuranceManagement } from '../assurance/management.js';
+import { RULE, type AlertRepository, type Burst } from '../intelligence/alerts.js';
+import type { CorrelationRepository } from '../intelligence/correlation.js';
+import type { DetectionSettingsRepository } from '../intelligence/detection.js';
+import { MAX_COUNT, type EventRepository, type EventSearch } from '../intelligence/events.js';
+import type { AnalysisFilter } from '../intelligence/filters.js';
+import type { IntelligenceRepository } from '../intelligence/repository.js';
+import { listHoneypots } from './honeypots.js';
+import { alertCorrelationsQuery, alertsQuery, ApiError, comparisonQuery, correlationsQuery, emptyQuery, encodeCursor, eventActivityQuery, eventsQuery, exportBody, historyQuery, idSchema, MAX_REPORT_MS,
+  overviewQuery, parse, reportQuery, settingsBody, toFilter, weekQuery } from './validation.js';
+
+export interface WebServices {
+  statistics: Pick<IntelligenceRepository, 'statistics' | 'activity'>;
+  events: Pick<EventRepository, 'list' | 'count' | 'activity' | 'ids' | 'exported' | 'relation' | 'filterValues' | 'find' | 'findRaw'>;
+  insights: Pick<InsightsRepository, 'highlights' | 'source' | 'week' | 'checkResults'>;
+  reports: Pick<ReportRepository, 'create'>;
+  alerts: Pick<AlertRepository, 'list' | 'count' | 'find' | 'forEvent' | 'bursts'>;
+  correlation: Pick<CorrelationRepository, 'correlate'>;
+  settings: Pick<DetectionSettingsRepository, 'current' | 'history' | 'update'>;
+  assurance: Pick<AssuranceManagement, 'listInstances' | 'requestAssessment' | 'getRequest' | 'getLatestRequest' | 'getReport' | 'getLatestReport' | 'listHistory' | 'compare'>;
+}
+export type Audit = (response: Response, action: string, details: Record<string, string>) => void;
+
+const HOURLY_RANGE_MS = 3 * 86_400_000, HOUR_MS = 3_600_000, STRIP_HOURLY_MS = 8 * 86_400_000;
+export const MAX_EXPORT_ROWS = 10_000;
+const RECENT_ALERTS = 5, MAX_BREAKDOWN = 20, MAX_EVIDENCE = 100, MAX_REVISIONS = 50;
+
+/** Every route here is mounted behind authentication, the role check and CSRF protection. */
+export function createRoutes({ statistics, events, insights, reports, alerts, correlation, settings, assurance }: WebServices, audit: Audit, now: () => number): Router {
+  const router = Router();
+  const found = <T>(value: T | null): T => { if (value === null) throw new ApiError(404, 'not_found'); return value; };
+
+  /** The shared address or session is looked up here, so that a caller never has to put it in an address. */
+  const toSearch = async ({ eventType, relatedTo, relation, ...query }: Parameters<typeof toFilter>[0] & { eventType?: string[]; relatedTo?: string; relation?: 'source' | 'session' }): Promise<EventSearch> =>
+    ({ filters: toFilter(query), eventTypes: eventType, related: relatedTo && relation ? found(await events.relation(relatedTo, relation)) : undefined });
+  const withBursts = async <T extends { alertId: string; observedFrom: string; observedTo: string; rule: { threshold: number } }>(items: T[]): Promise<Array<T & { failedLogins: Burst }>> => {
+    const bursts = await alerts.bursts(items.map(({ alertId }) => alertId));
+    return items.map((alert) => ({ ...alert, failedLogins: bursts[alert.alertId] ?? { count: alert.rule.threshold, countIsMinimum: true, lastAt: alert.observedTo, offsetsMs: [] } }));
+  };
+
+  /** Always today and the six days before it, whatever period the page shows. */
+  router.get('/overview/week', async (request, response) => {
+    const { timeZone, includeTestActivity } = parse(weekQuery, request.query);
+    response.json({ ...await insights.week(includeTestActivity, timeZone, now()), timeZone, includesTestActivity: includeTestActivity });
+  });
+  router.get('/overview', async (request, response) => {
+    const query = parse(overviewQuery, request.query), filter = toFilter(query);
+    const hourly = query.from !== undefined && Date.parse(query.to ?? new Date(now()).toISOString()) - Date.parse(query.from) <= HOURLY_RANGE_MS;
+    const bucket = hourly ? 'hour' : 'day';
+    const period = { from: query.from, to: query.to, includeTestActivity: query.includeTestActivity };
+    const totals = await statistics.statistics(filter), points = await statistics.activity(filter, bucket, query.timeZone), { failedLogins, sources } = await insights.highlights(filter);
+    const recent = await alerts.list(period, RECENT_ALERTS), honeypots = await listHoneypots(assurance, now());
+    const breakdown = (kind: string): Array<{ value: string | null; count: number }> => totals.breakdown.filter((b) => b.kind === kind)
+      .map(({ value, count }) => ({ value, count: Number(count) })).sort((a, b) => b.count - a.count).slice(0, MAX_BREAKDOWN);
+    response.json({ from: query.from ?? null, to: query.to ?? null, includesTestActivity: query.includeTestActivity,
+      totals: { events: Number(totals.total), uniqueSourceIps: Number(totals.uniqueSourceIps), failedLogins, honeypots: honeypots.length, alerts: await alerts.count(period) },
+      activity: { bucket, points },
+      breakdown: { instances: breakdown('instances'), categories: breakdown('categories'), services: breakdown('services'), eventTypes: breakdown('eventTypes'), sources },
+      recentAlerts: await withBursts(recent.items),
+      honeypots: honeypots.map(({ instanceId, name, honeypotType, status, statusReason, statusAsOf, latestAssessment }) =>
+        ({ instanceId, name, honeypotType, status, statusReason, statusAsOf, latestAssessment })) });
+  });
+
+  router.get('/events', async (request, response) => {
+    const { limit, cursor, order, ...query } = parse(eventsQuery, request.query), search = await toSearch(query);
+    const page = await events.list({ ...search, limit, after: cursor, order }), total = await events.count(search);
+    response.json({ items: page.items, nextCursor: encodeCursor(page.next), total, totalIsMinimum: total === MAX_COUNT, includesTestActivity: query.includeTestActivity });
+  });
+  /** Matching events over time, and how many there are in the same period without the other filters. */
+  router.get('/events/activity', async (request, response) => {
+    const { timeZone, ...query } = parse(eventActivityQuery, request.query), search = await toSearch(query), { from, to } = query;
+    const bucket = from !== undefined && Date.parse(to ?? new Date(now()).toISOString()) - Date.parse(from) <= STRIP_HOURLY_MS ? 'hour' : 'day';
+    const points = await events.activity(search, bucket, timeZone), of = await events.count({ filters: toFilter({ from, to, includeTestActivity: query.includeTestActivity }) });
+    response.json({ from: from ?? null, to: to ?? null, bucket, points, of, ofIsMinimum: of === MAX_COUNT, includesTestActivity: query.includeTestActivity });
+  });
+  let exporting = false;
+  /** Reads only. It is a POST so that the filters are in the body and the CSRF token is checked. One file at a time limits the memory. */
+  router.post('/events/export', async (request, response) => {
+    parse(emptyQuery, request.query);
+    const { order, ...query } = parse(exportBody, request.body), search = await toSearch(query);
+    if (exporting) throw new ApiError(409, 'export_in_progress');
+    exporting = true;
+    try {
+      const ids = await events.ids({ ...search, order, limit: MAX_EXPORT_ROWS + 1 });
+      if (ids.length > MAX_EXPORT_ROWS) throw new ApiError(422, 'export_too_large');
+      if (!ids.length) throw new ApiError(422, 'nothing_to_export');
+      audit(response, 'events exported', { rows: String(ids.length) });
+      response.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${exportName(now())}"` });
+      await writeCsv(response, events.exported(ids));
+    } finally { exporting = false; }
+  });
+  router.get('/event-filters', async (request, response) => {
+    parse(emptyQuery, request.query);
+    response.json(await events.filterValues());
+  });
+  router.get('/events/:id', async (request, response) => {
+    parse(emptyQuery, request.query);
+    const event = found(await events.find(parse(idSchema, request.params.id)));
+    response.json({ ...event, alerts: await alerts.forEvent(event.eventId) });
+  });
+  router.get('/events/:id/raw', async (request, response) => {
+    parse(emptyQuery, request.query);
+    const raw = found(await events.findRaw(parse(idSchema, request.params.id)));
+    audit(response, 'raw event viewed', { eventId: raw.eventId });
+    response.json({ ...raw, warning: 'Unmasked captured data. It can contain credentials and hostile text.' });
+  });
+
+  router.get('/alerts', async (request, response) => {
+    const query = parse(alertsQuery, request.query);
+    const filter = { from: query.from, to: query.to, sourceIps: query.sourceIp, instanceIds: query.instanceId, severities: query.severity, includeTestActivity: query.includeTestActivity };
+    const page = await alerts.list(filter, query.limit, query.cursor);
+    response.json({ items: await withBursts(page.items), nextCursor: encodeCursor(page.next), total: await alerts.count(filter), includesTestActivity: query.includeTestActivity });
+  });
+  router.get('/alerts/:id', async (request, response) => {
+    parse(emptyQuery, request.query);
+    const [alert] = await withBursts([found(await alerts.find(parse(idSchema, request.params.id)))]), recorded = new Map<string, { username: string | null; password: string | null }>();
+    for await (const batch of events.exported(alert!.evidence.map(({ eventId }) => eventId))) for (const { eventId, username, password } of batch) recorded.set(eventId, { username, password });
+    response.json({ ...alert, evidence: alert!.evidence.map((event) => ({ ...event, username: null, password: null, ...recorded.get(event.eventId) })) });
+  });
+  /** Everything recorded from the alert's source IP, by honeypot and event type. */
+  router.get('/alerts/:id/source', async (request, response) => {
+    parse(emptyQuery, request.query);
+    const alert = found(await alerts.find(parse(idSchema, request.params.id)));
+    response.json({ ...await insights.source({ scope: alert.includesTestActivity ? 'all' : 'exclude-known-test', sourceIps: [alert.sourceIp] }), sourceIp: alert.sourceIp, includesTestActivity: alert.includesTestActivity });
+  });
+
+  router.get('/report', async (request, response) => {
+    const { from, to, includeTestActivity } = parse(reportQuery, request.query), generatedAt = new Date(now()).toISOString(), end = to ?? generatedAt;
+    const length = Date.parse(end) - Date.parse(from);
+    if (length <= 0 || length > MAX_REPORT_MS) throw new ApiError(400, 'invalid_request', ['from']);
+    response.json({ generatedAt, ...await reports.create({ from, to: end, includeTestActivity }), alertLimit: MAX_REPORT_ALERTS });
+  });
+
+  const correlate = async (filters: AnalysisFilter, page: { windowSeconds: number; limit: number; offset: number }): Promise<object> => {
+    const { correlations } = await correlation.correlate({ filters, windowSeconds: page.windowSeconds });
+    const end = page.offset + page.limit;
+    return { from: filters.from, to: filters.to, windowSeconds: page.windowSeconds, includesTestActivity: filters.scope === 'all', total: correlations.length,
+      nextOffset: end < correlations.length ? end : null,
+      items: correlations.slice(page.offset, end).map((group) => ({ ...group, evidence: group.evidence.slice(0, MAX_EVIDENCE), evidenceTruncated: group.evidence.length > MAX_EVIDENCE })) };
+  };
+  /** Activity from the alert's source IP across honeypots, from an hour before to an hour after it. */
+  router.get('/alerts/:id/correlations', async (request, response) => {
+    const query = parse(alertCorrelationsQuery, request.query);
+    const alert = found(await alerts.find(parse(idSchema, request.params.id)));
+    response.json(await correlate({ scope: query.includeTestActivity ? 'all' : 'exclude-known-test', sourceIps: [alert.sourceIp],
+      from: new Date(Date.parse(alert.observedFrom) - HOUR_MS).toISOString(), to: new Date(Date.parse(alert.observedTo) + HOUR_MS).toISOString() }, query));
+  });
+  router.get('/correlations', async (request, response) => {
+    const query = parse(correlationsQuery, request.query);
+    response.json(await correlate(toFilter(query), query));
+  });
+
+  router.get('/detection-settings', async (request, response) => {
+    parse(emptyQuery, request.query);
+    response.json({ rule: RULE, ...await settings.current() });
+  });
+  router.get('/detection-settings/revisions', async (request, response) => {
+    parse(emptyQuery, request.query);
+    response.json({ items: await settings.history(MAX_REVISIONS) });
+  });
+  router.put('/detection-settings', async (request, response) => {
+    parse(emptyQuery, request.query);
+    const { baseRevisionId, ...values } = parse(settingsBody, request.body);
+    const updated = await settings.update(baseRevisionId, values);
+    if (!updated) throw new ApiError(409, 'settings_changed');
+    if (updated.revisionId !== baseRevisionId) audit(response, 'detection settings changed', { revisionId: updated.revisionId });
+    response.json({ rule: RULE, ...updated });
+  });
+
+  router.get('/honeypots', async (request, response) => {
+    parse(emptyQuery, request.query);
+    response.json({ items: await listHoneypots(assurance, now()) });
+  });
+  router.get('/honeypots/:id', async (request, response) => {
+    parse(emptyQuery, request.query);
+    response.json(found((await listHoneypots(assurance, now())).find((honeypot) => honeypot.instanceId === request.params.id) ?? null));
+  });
+
+  router.post('/honeypots/:id/assessment-requests', async (request, response) => {
+    parse(emptyQuery, request.query);
+    // The honeypot is the only choice a caller has; anything else in the body is refused rather than ignored.
+    parse(emptyQuery, request.body ?? {});
+    const created = await assurance.requestAssessment(request.params.id);
+    audit(response, 'assessment requested', { requestId: created.requestId });
+    response.status(202).json(created);
+  });
+  router.get('/honeypots/:id/assessment-requests/latest', async (request, response) => {
+    parse(emptyQuery, request.query);
+    response.json({ request: await assurance.getLatestRequest(request.params.id) });
+  });
+  router.get('/assessment-requests/:id', async (request, response) => {
+    parse(emptyQuery, request.query);
+    response.json(await assurance.getRequest(parse(idSchema, request.params.id)));
+  });
+  router.get('/honeypots/:id/assessments', async (request, response) => {
+    const { limit, before } = parse(historyQuery, request.query);
+    const items = await assurance.listHistory(request.params.id, { limit, before });
+    const results = await insights.checkResults(items.map(({ assessmentId }) => assessmentId));
+    response.json({ items: items.map((item) => ({ ...item, results: results[item.assessmentId] ?? {} })), nextBefore: items.length === limit ? items.at(-1)!.assessmentId : null });
+  });
+  router.get('/honeypots/:id/assessments/latest', async (request, response) => {
+    parse(emptyQuery, request.query);
+    // Null when it has never been assessed; an unknown honeypot is not found.
+    response.json({ report: await assurance.getLatestReport(request.params.id) });
+  });
+  router.get('/assessments/comparison', async (request, response) => {
+    const { first, second } = parse(comparisonQuery, request.query);
+    response.json(await assurance.compare(first, second));
+  });
+  router.get('/assessments/:id', async (request, response) => {
+    parse(emptyQuery, request.query);
+    response.json(await assurance.getReport(parse(idSchema, request.params.id)));
+  });
+  return router;
+}

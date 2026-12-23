@@ -1,0 +1,89 @@
+import type { Bucket } from '@/lib/time';
+
+/** Responses of the web API, as described in docs/web-api.md. Fields marked captured hold untrusted text: show them only through <Captured>. */
+export type CheckStatus = 'Passed' | 'Failed' | 'Warning' | 'Not Assessed';
+export type StatusCounts = Record<CheckStatus, number>;
+export interface Session { user: { username: string; role: string }; csrfToken: string; expiresAt: string; idleExpiresAt: string }
+
+export interface AssessmentSummary {
+  assessmentId: string; startedAt: string; completedAt: string | null; state: 'running' | 'completed' | 'interrupted';
+  /** Null unless completed. */
+  overallResult: CheckStatus | null; counts: StatusCounts;
+}
+/** `results` has the status of each check, by its ID. */
+export interface PastAssessment extends AssessmentSummary { results: Record<string, CheckStatus> }
+/** Pending until the assessment runner takes it, then the state of its assessment. */
+export interface AssessmentRequest {
+  requestId: string; instanceId: string; requestedAt: string; expiresAt: string; state: 'pending' | 'expired' | AssessmentSummary['state'];
+  assessmentId: string | null; startedAt: string | null; completedAt: string | null; overallResult: CheckStatus | null;
+}
+export interface HoneypotStatus {
+  instanceId: string; name: string; honeypotType: string;
+  status: 'available' | 'unavailable' | 'unknown'; statusReason: 'assessed' | 'not_assessed' | 'outdated' | 'never_assessed';
+  statusAsOf: string | null; latestAssessment: AssessmentSummary | null;
+}
+export interface Honeypot extends HoneypotStatus {
+  managementMode: 'managed' | 'external'; sourceId: string; connection: { host: string; network: string | null };
+  expectedServices: Array<{ name: string; protocol: string; port: number }>;
+}
+export interface Check {
+  checkId: string; category: string; status: CheckStatus; title: string; explanation: string; startedAt: string; endedAt: string;
+  findings: string[]; evidence: Record<string, string | number | boolean | null | string[]>; recommendation: string | null;
+}
+export interface Report extends AssessmentSummary { instanceId: string; instance: { instanceId: string; name: string; honeypotType: string }; notAssessed: string[]; notes: string[]; checks: Check[] }
+export type CheckChange = 'unchanged' | 'improved' | 'worsened' | 'now assessed' | 'no longer assessed' | 'only in earlier' | 'only in later';
+export interface CheckComparison { checkId: string; title: string; change: CheckChange; findingsChanged: boolean; earlier: Check | null; later: Check | null }
+export interface Comparison { instanceId: string; earlier: AssessmentSummary; later: AssessmentSummary; checks: CheckComparison[] }
+
+export interface EventSummary {
+  eventId: string; time: string; receivedAt: string; instanceId: string; honeypotType: string;
+  /** Captured. */ eventType: string | null; category: string; /** Captured. */ service: string | null;
+  sourceIp: string | null; sourcePort: number | null; destinationPort: number | null;
+  /** Captured. */ sessionId: string | null; /** Captured. */ message: string | null; testActivity: boolean;
+}
+export interface EventDetails extends EventSummary { occurredAt: string | null; /** Captured. */ originalTimestamp: string | null; destinationIp: string | null; /** Captured. */ attributes: unknown; alerts: Alert[] }
+export interface RawEvent { eventId: string; receivedAt: string; /** Captured and unmasked. */ rawEvent: string }
+export interface EventPage extends Page<EventSummary> { total: number; /** The real total is higher. */ totalIsMinimum: boolean }
+/** Event types and services are captured. */
+export interface EventFilters { instances: string[]; eventTypes: string[]; services: string[] }
+export interface Count { value: string | null; count: number }
+/** Every failed login of an alert, also those after the ones that raised it. The offsets are milliseconds after the first; not all are given for a long burst. */
+export interface Burst { count: number; countIsMinimum: boolean; lastAt: string; offsetsMs: number[] }
+/** The password is always masked. Both are captured. */
+export interface Evidence extends EventSummary { username: string | null; password: string | null }
+export interface Alert {
+  alertId: string; severity: string; detectedAt: string; observedFrom: string; observedTo: string; instanceId: string; honeypotType: string; sourceIp: string;
+  description: string; includesTestActivity: boolean; failedLogins: Burst; rule: { key: string; title: string; revisionId: string; threshold: number; windowSeconds: number };
+}
+export interface AlertDetails extends Omit<Alert, 'rule'> { rule: Alert['rule'] & { explanation: string }; evidence: Evidence[] }
+export interface AlertPage extends Page<Alert> { total: number }
+/** Events from one source IP on at least two honeypots, close together in time. */
+export interface Correlation {
+  from: string; to: string; eventCount: number; instances: Array<{ instanceId: string; honeypotType: string }>; evidenceTruncated: boolean;
+  evidence: Array<{ publicationId: string; time: string; instanceId: string; category: string; /** Captured. */ protocol: string | null }>;
+}
+export interface Correlations { from: string; to: string; total: number; items: Correlation[] }
+export interface RuleRevision { revisionId: string; enabled: boolean; threshold: number; windowSeconds: number; createdAt: string }
+export interface DetectionSettings extends RuleRevision { rule: { key: string; title: string; explanation: string } }
+export interface Page<T> { items: T[]; nextCursor: string | null; includesTestActivity: boolean }
+export interface Totals { events: number; uniqueSourceIps: number; failedLogins: number; alerts: number }
+/** Today and the six days before it. A day is available if anything was delivered on it. */
+export interface Week {
+  from: string; hours: Bucket[]; days: Array<{ start: string; available: boolean } & Totals>; totals: Totals; /** Null if the week before is not complete. */ previous: Totals | null;
+  instances: Array<{ instanceId: string; events: number; uniqueSourceIps: number; alerts: number; days: Array<{ start: string; count: number; available: boolean }>; services: Count[] }>;
+}
+export interface EventActivity { from: string | null; to: string | null; bucket: 'hour' | 'day'; points: Bucket[]; /** Events in the same period without the other filters. */ of: number; ofIsMinimum: boolean }
+export interface SourceActivity { events: number; instances: Array<{ value: string; honeypotType: string; count: number }>; eventTypes: Count[] }
+export interface ActivityReport {
+  generatedAt: string; from: string; to: string; includesTestActivity: boolean; totals: Totals; eventTypes: Count[]; services: Array<{ instanceId: string; service: string | null; count: number }>;
+  alertLimit: number; alerts: Array<Pick<Alert, 'alertId' | 'severity' | 'detectedAt' | 'instanceId' | 'honeypotType' | 'sourceIp' | 'includesTestActivity' | 'rule' | 'failedLogins'>>; rule: RuleRevision;
+  assurance: Array<{ instanceId: string; name: string; honeypotType: string; assessment: Pick<Report, 'assessmentId' | 'completedAt' | 'overallResult' | 'counts'> & { findings: Array<Pick<Check, 'checkId' | 'title' | 'status' | 'findings' | 'recommendation'>> } | null }>;
+}
+export interface Overview {
+  from: string | null; to: string | null; includesTestActivity: boolean;
+  totals: Totals & { honeypots: number };
+  /** Zero means that collection was working. A period without a point has no record. */
+  activity: { bucket: 'hour' | 'day'; points: Bucket[] };
+  breakdown: Record<'instances' | 'categories' | 'services' | 'eventTypes' | 'sources', Count[]>;
+  recentAlerts: Alert[]; honeypots: HoneypotStatus[];
+}

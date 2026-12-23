@@ -38,7 +38,7 @@ services:
     networks: [lab]
     entrypoint: [/bin/sh, -c]
     command:
-      - 'mkdir -p /run/postgres; printf phase75-synthetic-admin > /run/postgres/password; printf phase75-synthetic-app > /run/postgres/app-password; exec node /app/dist/modules/database/migrate.js'
+      - 'mkdir -p /run/postgres; printf phase75-synthetic-admin > /run/postgres/password; printf phase75-synthetic-app > /run/postgres/app-password; printf phase75-synthetic-web > /run/postgres/web-password; exec node /app/dist/modules/database/migrate.js'
   verify:
     image: hia-backend:phase-4
     networks: [lab]

@@ -5,22 +5,24 @@ import pg from 'pg';
 async function migrate(): Promise<void> {
   const password = readFileSync('/run/postgres/password', 'utf8').trim();
   const appPassword = readFileSync('/run/postgres/app-password', 'utf8').trim();
-  if (!password || !appPassword) throw new Error('Missing database credential');
+  const webPassword = readFileSync('/run/postgres/web-password', 'utf8').trim();
+  if (!password || !appPassword || !webPassword) throw new Error('Missing database credential');
   const client = new pg.Client({ host: 'postgres', port: 5432, database: 'hia', user: 'hia_admin', password, connectionTimeoutMillis: 5000 });
   await client.connect();
   try {
     await client.query('BEGIN');
     await client.query("SELECT pg_advisory_xact_lock(hashtext('hia_migrations'))");
-    const role = await client.query("SELECT 1 FROM pg_roles WHERE rolname = 'hia_app'");
-    if (!role.rowCount) {
-      const escaped = appPassword.replace(/'/g, "''");
-      await client.query(`CREATE ROLE hia_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '${escaped}'`);
+    for (const [name, secret] of [['hia_app', appPassword], ['hia_web', webPassword]] as const) {
+      const role = await client.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [name]);
+      if (role.rowCount) continue;
+      const escaped = secret.replace(/'/g, "''");
+      await client.query(`CREATE ROLE ${name} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '${escaped}'`);
     }
     await client.query(`REVOKE ALL ON DATABASE hia FROM PUBLIC;
-      GRANT CONNECT ON DATABASE hia TO hia_app;
+      GRANT CONNECT ON DATABASE hia TO hia_app, hia_web;
       CREATE SCHEMA IF NOT EXISTS hia AUTHORIZATION hia_admin;
       REVOKE ALL ON SCHEMA hia FROM PUBLIC;
-      GRANT USAGE ON SCHEMA hia TO hia_app;
+      GRANT USAGE ON SCHEMA hia TO hia_app, hia_web;
       REVOKE CREATE ON SCHEMA public FROM PUBLIC;
       CREATE TABLE IF NOT EXISTS hia.schema_migrations (version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());`);
     const done = await client.query('SELECT 1 FROM hia.schema_migrations WHERE version = 1');
@@ -240,6 +242,34 @@ async function migrate(): Promise<void> {
       GRANT UPDATE (analysis_pending) ON hia.normalized_events TO hia_app`);
     await client.query('GRANT SELECT, INSERT ON hia.detection_rule_settings, hia.detection_alerts, hia.detection_alert_evidence TO hia_app');
     await client.query('GRANT SELECT, INSERT ON hia.raw_events, hia.normalized_events, hia.normalization_failures TO hia_app');
+    const web = await client.query('SELECT 1 FROM hia.schema_migrations WHERE version = 10');
+    if (!web.rowCount) {
+      await client.query(`CREATE TABLE hia.web_users (
+        user_id uuid PRIMARY KEY,
+        username text NOT NULL UNIQUE CHECK (username ~ '^[a-z0-9][a-z0-9._-]{2,31}$'),
+        password_hash text NOT NULL CHECK (password_hash LIKE '$argon2id$%'),
+        role text NOT NULL CHECK (role = 'administrator'),
+        created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+      );
+      CREATE TABLE hia.web_sessions (
+        token_sha256 bytea PRIMARY KEY CHECK (length(token_sha256) = 32),
+        user_id uuid NOT NULL REFERENCES hia.web_users(user_id) ON DELETE CASCADE,
+        created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        last_seen_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        expires_at timestamptz NOT NULL CHECK (expires_at > created_at)
+      );
+      CREATE INDEX web_sessions_user_idx ON hia.web_sessions (user_id);
+      INSERT INTO hia.schema_migrations(version) VALUES (10);`);
+    }
+    // The web role reads results, records requests and rule revisions, and manages sessions. It cannot add or change users,
+    // events, alerts or assessments, and the ingestion and worker role cannot read users or sessions.
+    await client.query(`ALTER ROLE hia_web CONNECTION LIMIT 6;
+      ALTER ROLE hia_web SET statement_timeout = '10s';
+      GRANT SELECT ON hia.raw_events, hia.normalized_events, hia.detection_rule_settings, hia.detection_alerts, hia.detection_alert_evidence, hia.test_activities,
+        hia.honeypot_instances, hia.assessments, hia.assessment_check_results, hia.assessment_requests, hia.web_users, hia.web_sessions TO hia_web;
+      GRANT INSERT (revision_id, rule_key, enabled, threshold, window_seconds) ON hia.detection_rule_settings TO hia_web;
+      GRANT INSERT (request_id, instance_id, expires_at), UPDATE (state) ON hia.assessment_requests TO hia_web;
+      GRANT INSERT (token_sha256, user_id, expires_at), UPDATE (last_seen_at), DELETE ON hia.web_sessions TO hia_web`);
     await client.query('COMMIT');
     console.log('Database migrations complete.');
   } catch (error) {
