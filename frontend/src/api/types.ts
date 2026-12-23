@@ -101,7 +101,8 @@ export interface Week {
   instances: Array<{ instanceId: string; events: number; uniqueSourceIps: number; alerts: number; days: Array<{ start: string; count: number; available: boolean }>; services: Count[] }>;
 }
 export interface EventActivity { from: string | null; to: string | null; bucket: 'hour' | 'day'; points: Bucket[]; /** Events in the same period without the other filters. */ of: number; ofIsMinimum: boolean }
-export interface SourceActivity { events: number; instances: Array<{ value: string; honeypotType: string; count: number }>; eventTypes: Count[] }
+/** What one source IP did. Services and event types are the most frequent ones, and captured. */
+export interface SourceActivity { events: number; failedLogins: number; firstAt: string | null; lastAt: string | null; services: Count[]; instances: Array<{ value: string; honeypotType: string; count: number }>; eventTypes: Count[] }
 export interface ActivityReport {
   generatedAt: string; from: string; to: string; includesTestActivity: boolean; totals: Totals; eventTypes: Count[]; eventTypesTruncated: boolean; servicesTruncated: boolean; services: Array<{ instanceId: string; service: string | null; count: number }>;
   alertLimit: number; alerts: Array<Pick<Alert, 'alertId' | 'severity' | 'detectedAt' | 'instanceId' | 'honeypotType' | 'sourceIp' | 'includesTestActivity' | 'rule' | 'matches'>>;

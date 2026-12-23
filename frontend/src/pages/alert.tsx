@@ -8,7 +8,7 @@ import { DataTable, type Column } from '@/components/data-table';
 import { EventSheet, Service, ViewButton } from '@/components/event-details';
 import { TestLabel } from '@/components/filters';
 import { HoneypotName, Mark } from '@/components/honeypot';
-import { BackLink, BarRow, Bars, PageHeader, PageTitle } from '@/components/page';
+import { BackLink, CountBars, PageHeader, PageTitle } from '@/components/page';
 import { EmptyState, LoadingState, QueryView } from '@/components/states';
 import { SeverityIcon, severityName } from '@/components/status';
 import { Time, useZone } from '@/components/time';
@@ -16,7 +16,7 @@ import { buttonVariants } from '@/components/ui/button';
 import { Card, CardTitle } from '@/components/ui/card';
 import { eventTypeName } from '@/lib/event-types';
 import { burstLength, capital, condition, counted, countsLogins } from '@/lib/rules';
-import { eventsLink, UUID } from '@/lib/search';
+import { eventsLink, sourceLink, UUID } from '@/lib/search';
 import { formatClock, formatDuration, formatWindow, units } from '@/lib/time';
 
 const mono = 'font-mono text-[13.5px]';
@@ -89,12 +89,13 @@ function EvidenceEvents({ alert, onOpen }: { alert: AlertDetails; onOpen: (id: s
 function Source({ alert }: { alert: AlertDetails }): ReactNode {
   return <Card className="flex-[1_1_290px]"><CardTitle>Related activity</CardTitle><p className="mt-1.5 mb-4 text-sm text-text-muted">Everything recorded from the same source IP. Related does not prove that it is the same attacker.</p>
     <QueryView query={useAlertSource(alert.alertId)} loading="h-48">{(data) => <SourceEvents data={data} alert={alert} />}</QueryView>
-    <Link {...eventsLink({ period: 'all', sourceIp: alert.sourceIp, includeTestActivity: alert.includesTestActivity })} className={buttonVariants({ variant: 'outline', className: 'mt-5' })}>See all its events</Link></Card>;
+    <div className="mt-5 flex flex-wrap gap-2"><Link {...sourceLink({ period: 'all', sourceIp: alert.sourceIp, includeTestActivity: alert.includesTestActivity })} className={buttonVariants({ variant: 'outline' })}>Summary of this source IP</Link>
+      <Link {...eventsLink({ period: 'all', sourceIp: alert.sourceIp, includeTestActivity: alert.includesTestActivity })} className={buttonVariants({ variant: 'outline' })}>See all its events</Link></div></Card>;
 }
 function SourceEvents({ data, alert }: { data: SourceActivity; alert: AlertDetails }): ReactNode {
-  const name = useHoneypotName(), others = data.instances.filter(({ value }) => value !== alert.instanceId), most = data.eventTypes[0]?.count ?? 1, rest = data.events - data.eventTypes.reduce((sum, { count }) => sum + count, 0);
+  const name = useHoneypotName(), others = data.instances.filter(({ value }) => value !== alert.instanceId);
   return <><ul className="mb-4 grid gap-1">{data.instances.map(({ value, honeypotType, count }) => <li key={value} className="flex items-center gap-2"><Mark type={honeypotType} />{name(value)}<span className="ml-auto tabular-nums">{units(count, 'event')}</span></li>)}{!others.length && <li>No events from this IP on another honeypot.</li>}</ul>
-    <Bars>{data.eventTypes.map(({ value, count }) => <BarRow key={String(value)} label={value === null ? 'Not available' : eventTypeName(value)} count={count} share={count / most} />)}</Bars>{rest > 0 && <p className="mt-3.5 flex justify-between text-sm text-text-muted"><span>All others</span><span className="tabular-nums">{rest.toLocaleString()}</span></p>}</>;
+    <CountBars items={data.eventTypes} total={data.events} name={eventTypeName} /></>;
 }
 
 const SHOWN = 10;

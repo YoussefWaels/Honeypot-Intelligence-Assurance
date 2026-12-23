@@ -60,6 +60,7 @@ export const eventActivityQuery = z.strictObject({ ...eventFilters, includeTestA
 /** A body, so that captured values stay out of addresses. */
 export const exportBody = z.strictObject({ ...eventFilters, includeTestActivity: z.boolean().default(false), order }).refine(ordered, RANGE).refine(paired, PAIR);
 export const alertsQuery = z.strictObject({ ...range, sourceIp: many(ip), instanceId: many(text), severity: many(z.enum(SEVERITIES)), rule: many(text.refine((value) => ruleByKey(value) !== undefined)), includeTestActivity: flag, limit, cursor }).refine(ordered, RANGE);
+export const sourceActivityQuery = z.strictObject({ ...range, sourceIp: ip, includeTestActivity: flag }).refine(ordered, RANGE);
 const MAX_CORRELATION_MS = 31 * 86_400_000;
 const windowSeconds = whole(1, 86_400, 3600);
 export const correlationsQuery = z.strictObject({ from: timestamp, to: timestamp, sourceIp: many(ip), instanceId: many(text), service: many(text), windowSeconds,

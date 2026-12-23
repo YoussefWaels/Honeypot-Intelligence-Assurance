@@ -102,7 +102,7 @@ export class RabbitPublisher implements IngestionSink {
     }
     const id = randomUUID();
     const body = Buffer.from(JSON.stringify({ version: 1, eventId: id, sourceId: event.sourceId,
-      sourceType: event.sourceType, receivedAt: event.receivedAt, rawEvent: event.rawEvent }), 'utf8');
+      sourceType: event.sourceType, receivedAt: event.receivedAt, rawEvent: event.rawEvent, logOffset: event.logOffset }), 'utf8');
     return new Promise<void>((resolve, reject) => {
       let finished = false;
       const finish = (error?: Error): void => {

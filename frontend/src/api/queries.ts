@@ -41,6 +41,7 @@ function sameZone<T>(query: Query) { return (previous: T | undefined, { queryKey
 export const useWeek = (query: Query) => useQuery({ queryKey: ['week', query], queryFn: () => api.week(query), placeholderData: sameZone<Week>(query) });
 export const useEventActivity = (query: Query) => useQuery({ queryKey: ['event-activity', query], queryFn: () => api.eventActivity(query), placeholderData: sameZone<EventActivity>(query) });
 export const useAlertSource = (id: string) => useQuery({ queryKey: ['alert-source', id], queryFn: () => api.alertSource(id) });
+export const useSourceActivity = (query: Query) => useQuery({ queryKey: ['source-activity', query], queryFn: () => api.sourceActivity(query) });
 export const useActivityReport = (query: Query, enabled: boolean) => useQuery({ queryKey: ['activity-report', query], queryFn: () => api.activityReport(query), enabled });
 export const useEvents = (query: Query) => useQuery({ queryKey: ['events', query], queryFn: () => api.events(query), placeholderData: keepPreviousData });
 export const useEventFilters = () => useQuery({ queryKey: ['event-filters'], queryFn: () => api.eventFilters(), staleTime: 300_000 });

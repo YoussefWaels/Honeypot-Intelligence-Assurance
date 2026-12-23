@@ -116,7 +116,7 @@ The backend admits at most two ingestion requests at a time and starts at most 1
 
 When the deadline expires, the backend returns HTTP 503 with all unconfirmed or not-yet-submitted valid indices marked failed. If the client disconnects, it stops starting further publications as soon as the disconnect is observed. Already submitted messages may still be confirmed or routed after either event, so failure or disconnect remains an ambiguous outcome. If both request slots are occupied, a new authenticated request receives HTTP 503 without any publication.
 
-When any valid record cannot be confirmed, the endpoint returns HTTP 503 and identifies failed indices while reporting records confirmed in the same request. A client retry can duplicate already-confirmed records; a timeout or dropped connection can also leave a message queued despite the failure response. UUIDs are regenerated on retries and are not a stable idempotency key. No exactly-once or unconditional lossless delivery guarantee is made. Future deduplication must use an explicit stable provenance design, not payload similarity alone.
+When any valid record cannot be confirmed, the endpoint returns HTTP 503 and identifies failed indices while reporting records confirmed in the same request. A client retry can publish already-confirmed records again; a timeout or dropped connection can also leave a message queued despite the failure response. UUIDs are regenerated on retries and are not a stable idempotency key, so the worker recognizes [repeated log lines](#repeated-log-lines) instead. No unconditional lossless delivery guarantee is made.
 
 Fluent Bit retries a failed chunk until it is delivered and retains up to 32 MiB per output buffer. Its waits are at most five seconds. A full buffer, a request the backend refuses permanently, oversized lines and log rotation can cause loss. The timeout margin does not eliminate ambiguous outcomes caused by network failure or backend overload. Persistent validation errors are reported in a successful batch response and are not queued. See the [recovery and capacity guide](../infrastructure/README.md#stage-44--recovery-and-capacity).
 
@@ -126,7 +126,17 @@ Run `npm.cmd test`, `npm.cmd run typecheck`, and `npm.cmd run build` from `backe
 
 ## Raw-event consumer (Stage 5.3)
 
-The opt-in worker uses a separate `hia-consumer` identity with read access only to `hia.raw.events`, and the restricted PostgreSQL application role. It validates the envelope and AMQP message ID and persists the original raw-event string and trusted envelope fields. Its prefetch and processing concurrency are both one. A database insert uses PostgreSQL autocommit; only after that operation commits, or an identical publication UUID is already stored, does the worker acknowledge. A crash or connection loss before acknowledgment can redeliver; a repeated UUID is idempotent. Different publication UUIDs are retained, even with identical raw events. Publisher retries create new UUIDs, so cross-publication duplicates remain possible.
+The opt-in worker uses a separate `hia-consumer` identity with read access only to `hia.raw.events`, and the restricted PostgreSQL application role. It validates the envelope and AMQP message ID and persists the original raw-event string and trusted envelope fields. Its prefetch and processing concurrency are both one. A database insert uses PostgreSQL autocommit; only after that operation commits, or an identical publication UUID is already stored, does the worker acknowledge. A crash or connection loss before acknowledgment can redeliver; a repeated UUID is idempotent. Different publication UUIDs are retained, even with identical raw events, unless they carry the same [log line](#repeated-log-lines).
+
+### Repeated log lines
+
+A collector that gets no clear answer sends its batch again, and the backend publishes it under new UUIDs. To store each event once, both collectors add `log_offset`, the position at which the line starts in the honeypot's log (`Offset_Key` in the collector configuration). The backend passes it on as `logOffset`, and the worker stores a SHA-256 hash of position and text as `log_key`. A unique index on honeypot and `log_key` refuses a second copy. The worker logs that it recognized one, and acknowledges the message.
+
+- **Equal events are kept.** An attacker who tries the same password twice causes two lines at two positions.
+- **Log rotation.** Positions start again at 0 in a new log, but the honeypots write the time in every line, so the text differs.
+- **No position.** Events from before migration 13, or with a missing or unusable `log_offset`, are stored without a key and never treated as repeats.
+
+Apply migration 13 before starting the new worker. The older worker still works with the new database.
 
 Database failures leave the delivery unacknowledged and retry after 5, 10, 20 and then at most 30 seconds. Broker reconnections wait five seconds. Invalid and conflicting messages are quarantined and do not block later events; see below.
 

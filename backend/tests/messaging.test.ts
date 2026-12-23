@@ -47,6 +47,11 @@ describe('RabbitPublisher', () => {
     channel.callbacks[0]!(null);
     await expect(result).resolves.toBeUndefined();
   });
+  it('sends the position in the log along', async () => {
+    const result = publisher.accept({ ...event, logOffset: 0 });
+    expect(JSON.parse(channel.messages[0]!.body.toString())).toMatchObject({ logOffset: 0 });
+    channel.callbacks[0]!(null); await result;
+  });
   it('rejects a negative confirmation and an unroutable return', async () => {
     const first = publisher.accept(event);
     channel.callbacks[0]!(new Error('nack'));

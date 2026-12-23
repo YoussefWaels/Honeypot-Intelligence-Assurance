@@ -25,6 +25,11 @@ export function BackLink({ children, ...props }: LinkProps): ReactNode {
 export function Facts({ items, className }: { items: Array<[string, ReactNode]>; className?: string }): ReactNode {
   return <dl className={cn('divide-y', className)}>{items.map(([name, value]) => <div key={name} className="grid gap-x-3 gap-y-0.5 py-2 sm:grid-cols-[8.5rem_minmax(0,1fr)]"><dt className="text-text-muted">{name}</dt><dd className="min-w-0 [overflow-wrap:anywhere]">{value}</dd></div>)}</dl>;
 }
+/** The most frequent values of one kind. The rest of the total is one line, so a cut list does not look complete. */
+export function CountBars({ items, total, name }: { items: ReadonlyArray<{ value: string | null; count: number }>; total: number; name: (value: string) => string }): ReactNode {
+  const most = items[0]?.count ?? 1, rest = total - items.reduce((sum, { count }) => sum + count, 0);
+  return <><Bars>{items.map(({ value, count }) => <BarRow key={String(value)} label={value === null ? 'Not available' : name(value)} count={count} share={count / most} />)}</Bars>{rest > 0 && <p className="mt-3.5 flex justify-between text-sm text-text-muted"><span>All others</span><span className="tabular-nums">{rest.toLocaleString()}</span></p>}</>;
+}
 export function Bars({ children }: { children: ReactNode }): ReactNode { return <ul className="grid gap-3.5">{children}</ul>; }
 /** One labelled bar. `share` is 0 to 1 of the longest one. */
 export function BarRow({ label, count, share, color = '#d99a22' }: { label: ReactNode; count: number; share: number; color?: string }): ReactNode {

@@ -39,6 +39,18 @@ async function verify(): Promise<void> {
     const normalized = await client.query('SELECT category FROM hia.normalized_events WHERE raw_event_id = $1', [base.eventId]);
     assert.equal(normalized.rowCount, 1); assert.equal(normalized.rows[0].category, 'connection');
     await assert.rejects(processor.insert({ ...base, rawEvent: '{}' }), PublicationConflictError);
+    // The collector sends a line again in a new message: recognized by its position, also when it could not be normalized.
+    const count = async (): Promise<number> => (await client.query('SELECT count(*)::int AS n FROM hia.raw_events WHERE source_id = $1', [sourceId])).rows[0].n;
+    for (const [logOffset, rawEvent] of [[0, base.rawEvent], [100, '{unreadable']] as const) {
+      const line = { ...base, rawEvent, logOffset }, before = await count();
+      assert.equal(await processor.insert({ ...line, eventId: randomUUID() }), 'inserted');
+      assert.equal(await processor.insert({ ...line, eventId: randomUUID() }), 'duplicate');
+      assert.equal(await count(), before + 1);
+      // An equal event on another line, another event at the same position after a rotation, and another honeypot are all kept.
+      for (const other of [{ logOffset: logOffset + 1 }, { rawEvent: `${rawEvent} ` }, { sourceId: `${sourceId}-other` }]) assert.equal(await processor.insert({ ...line, ...other, eventId: randomUUID() }), 'inserted');
+    }
+    // Without a position nothing is treated as a repeat.
+    assert.equal(await processor.insert({ ...base, eventId: randomUUID() }), 'inserted');
     const malformed = { ...base, eventId: randomUUID(), rawEvent: '{broken' };
     await processor.insert(malformed);
     assert.equal((await repo.findByPublicationId(malformed.eventId))?.rawEvent, malformed.rawEvent);

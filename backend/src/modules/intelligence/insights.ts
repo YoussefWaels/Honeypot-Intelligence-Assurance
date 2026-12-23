@@ -10,7 +10,8 @@ const seconds = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC
 export interface Count { value: string | null; count: number }
 /** `services` holds one more than a report shows, to learn whether its list is cut. */
 export interface Highlights { failedLogins: number; sources: Array<{ value: string; count: number }>; services: Array<{ instanceId: string; service: string | null; count: number }> }
-export interface SourceActivity { events: number; instances: Array<{ value: string; honeypotType: string; count: number }>; eventTypes: Count[] }
+/** Times are null without events. */
+export interface SourceActivity { events: number; failedLogins: number; firstAt: string | null; lastAt: string | null; services: Count[]; instances: Array<{ value: string; honeypotType: string; count: number }>; eventTypes: Count[] }
 export interface Totals { events: number; uniqueSourceIps: number; failedLogins: number; alerts: number }
 export interface Week {
   /** Start of the first day. */
@@ -37,10 +38,12 @@ export class InsightsRepository {
     return rows[0] as Highlights;
   }
 
-  /** What one selection, normally one source IP, did on each honeypot. */
+  /** What one selection, normally one source IP, did: when, on which honeypots and services, and the kinds of events. */
   async source(filter: AnalysisFilter): Promise<SourceActivity> {
     const { rows } = await this.db.query(`WITH selected AS MATERIALIZED (${selectedEventsSql})
-      SELECT (SELECT count(*)::int FROM selected) AS events,
+      SELECT (SELECT count(*)::int FROM selected) AS events, (SELECT count(*)::int FROM selected WHERE ${failedLoginSql}) AS "failedLogins",
+        (SELECT ${seconds('min(analysis_time)')} FROM selected) AS "firstAt", (SELECT ${seconds('max(analysis_time)')} FROM selected) AS "lastAt",
+        ARRAY(SELECT jsonb_build_object('value', protocol, 'count', count(*)) FROM selected GROUP BY protocol ORDER BY count(*) DESC, protocol LIMIT ${MAX_TYPES}) AS services,
         ARRAY(SELECT jsonb_build_object('value', source_id, 'honeypotType', honeypot_type, 'count', count(*)) FROM selected GROUP BY source_id, honeypot_type ORDER BY count(*) DESC, source_id LIMIT 20) AS instances,
         ARRAY(SELECT jsonb_build_object('value', original_event_type, 'count', count(*)) FROM selected GROUP BY original_event_type ORDER BY count(*) DESC, original_event_type LIMIT ${MAX_TYPES}) AS "eventTypes"`,
     selectionParameters(analysisFilterSchema.parse(filter)));

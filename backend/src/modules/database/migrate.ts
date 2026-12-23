@@ -320,6 +320,12 @@ async function migrate(): Promise<void> {
       CREATE INDEX detection_alert_evidence_event_idx ON hia.detection_alert_evidence (raw_event_id);
       INSERT INTO hia.schema_migrations(version) VALUES (12);`);
     }
+    if (!(await client.query('SELECT 1 FROM hia.schema_migrations WHERE version = 13')).rowCount) {
+      // Events that are already stored keep a null key: their position in the log is unknown, so they are never treated as repeats.
+      await client.query(`ALTER TABLE hia.raw_events ADD COLUMN log_key text CHECK (log_key ~ '^[0-9a-f]{64}$');
+      CREATE UNIQUE INDEX raw_events_log_line_idx ON hia.raw_events (source_id, log_key) WHERE log_key IS NOT NULL;
+      INSERT INTO hia.schema_migrations(version) VALUES (13);`);
+    }
     // The only way to delete an event. It reads the setting itself and keeps events that support an alert or still wait for analysis,
     // so that neither the worker nor the website can choose which events disappear. The lock keeps an event from becoming evidence meanwhile.
     await client.query(`CREATE OR REPLACE FUNCTION hia.delete_old_events(batch integer) RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
