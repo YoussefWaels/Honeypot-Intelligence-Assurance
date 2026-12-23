@@ -1,6 +1,18 @@
 # Honeypot Intelligence & Assurance Workbench
 
-A university cybersecurity project for honeypot integration, attack intelligence and security assurance. Phase 1 establishes the project foundation. Phase 2 configures and verifies an isolated Cowrie laboratory, Fluent Bit raw-event collection and authenticated HTTPS ingestion. Phase 3 adds OpenCanary and dual-honeypot ingestion. Phase 4 adds durable RabbitMQ queuing for authenticated raw events.
+A university cybersecurity project for honeypot integration, attack intelligence and security assurance. Phase 1 establishes the project foundation. Phase 2 configures and verifies an isolated Cowrie laboratory, Fluent Bit raw-event collection and authenticated HTTPS ingestion. Phase 3 adds OpenCanary and dual-honeypot ingestion. Phase 4 adds durable RabbitMQ queuing for authenticated raw events. Later phases add storage, detection, assurance and the website.
+
+## Start here
+
+| Document | Content |
+| --- | --- |
+| [Setup guide](docs/setup.md) | Install, start, stop, update and maintain the whole laboratory |
+| [Demo guide](docs/demo.md) | A 10-minute demonstration |
+| [SRS checklist](docs/srs-checklist.md) | The state of all 67 requirements |
+| [Validation](docs/validation.md) | Results of the performance, recovery and isolation tests |
+| [Backup and restore](docs/backup.md) | Save the data and rebuild it elsewhere |
+
+The sections below describe the backend for development and how each phase was built.
 
 ## Project structure
 
@@ -24,13 +36,14 @@ A university cybersecurity project for honeypot integration, attack intelligence
 │   ├── fluent-bit/        # Raw-event collection and verification
 │   └── README.md          # Deployment and validation procedures
 └── docs/
+    ├── setup.md           # Start here to run the laboratory
     ├── architecture.md
-    └── event-ingestion.md # Stage 2.4 API contract and local testing
+    └── ...                # One guide for each part
 ```
 
-## Installation
+## Development installation
 
-Install Node.js 24 LTS with npm. Run the following commands from the repository root in PowerShell.
+To run the whole laboratory, use the [setup guide](docs/setup.md) instead. Install Node.js 24 LTS with npm. Run the following commands from the repository root in PowerShell.
 
 ```powershell
 cd backend
@@ -166,7 +179,7 @@ The dual-ingestion profile adds a dedicated OpenCanary collector with its own cr
 
 ## Phase 4 - durable raw-event queuing
 
-The isolated RabbitMQ 4.4.2 service stores persistent raw-event envelopes in a durable bounded queue. Only the backend joins its messaging network; no service ports are published to the host. Up to two requests can each pipeline 16 confirmed publications within a 60-second deadline; the collectors wait 75 seconds for a response. HTTP 200 requires confirmation for every accepted record; failures return 503 and a partial result. Retries and ambiguous confirms can produce duplicates, and bounded collector buffers and retry counts can lose events during prolonged outages. There is no consumer or exactly-once guarantee.
+The isolated RabbitMQ 4.4.2 service stores persistent raw-event envelopes in a durable bounded queue. Only the backend joins its messaging network; no service ports are published to the host. Up to two requests can each pipeline 16 confirmed publications within a 60-second deadline; the collectors wait 75 seconds for a response. HTTP 200 requires confirmation for every accepted record; failures return 503 and a partial result. Retries and ambiguous confirms can produce duplicates, and bounded collector buffers can lose events during prolonged outages. There is no exactly-once guarantee.
 
 See the [Phase 4 operating and verification guide](infrastructure/README.md#stage-43--durable-ingestion-sink) and [ingestion contract](docs/event-ingestion.md) for startup, shutdown, recovery, envelope fields, security boundaries and test limitations.
 

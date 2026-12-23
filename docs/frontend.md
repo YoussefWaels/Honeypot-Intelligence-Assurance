@@ -4,7 +4,7 @@ The administrator interface for attack intelligence and honeypot assurance. It i
 
 ## Open it
 
-With the web API running and a [user created](web-api.md#create-the-first-user), open <http://127.0.0.1:3100> in Chrome, Edge or Firefox on this computer and sign in.
+With the [laboratory started](setup.md#start) and a [user created](web-api.md#create-the-first-user), open <http://127.0.0.1:3100> in Chrome, Edge or Firefox on this computer and sign in.
 
 After changing the frontend or the web API:
 
