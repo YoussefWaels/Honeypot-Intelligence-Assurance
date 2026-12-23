@@ -64,11 +64,11 @@ function RequestState({ request, earlier }: { request: AssessmentRequest; earlie
       : request.state === 'interrupted' ? <>It started <Time value={request.startedAt} /> but did not finish, so it has no overall result, and nothing was saved as passed. Request it again.{old} {request.assessmentId && <Link to={`/assurance/reports/${encodeURIComponent(request.assessmentId)}`} className="link text-text">View what was recorded</Link>}</>
       : request.state === 'expired' ? <>No runner took it within 24 hours, so nothing was assessed. Start the runner, then request it again.{old}</> : null}</p>
       {request.state === 'completed' && request.overallResult && <p className="mt-2.5"><StatusBadge {...checkStatus(request.overallResult)} /></p>}</div></div>
-    {request.state === 'pending' && <><Command /><p className="text-sm text-text-muted">An active runner looks for requests every 15 seconds. Requested <Time value={request.requestedAt} />. The request expires <Time value={request.expiresAt} />.</p></>}</div>;
+    {request.state === 'pending' && <><RunnerCommand /><p className="text-sm text-text-muted">An active runner looks for requests every few seconds. Requested <Time value={request.requestedAt} />. The request expires <Time value={request.expiresAt} />.</p></>}</div>;
 }
-function Command(): ReactNode {
+export function RunnerCommand(): ReactNode {
   const [state, setState] = useState<'copied' | 'failed' | null>(null);
   const copy = async (): Promise<void> => { try { await navigator.clipboard.writeText(RUNNER_COMMAND); setState('copied'); } catch { setState('failed'); } };
-  return <div className="flex flex-wrap items-center justify-between gap-x-3.5 gap-y-2 rounded-control bg-[#0c1b20] px-3.5 py-3"><code tabIndex={0} aria-label="Command that starts the assessment runner" className="min-w-0 font-mono text-[13.5px] [overflow-wrap:anywhere]">{RUNNER_COMMAND}</code>
+  return <div className="flex flex-wrap items-center justify-between gap-x-3.5 gap-y-2 rounded-control bg-[#0c1b20] px-3.5 py-3"><code tabIndex={0} aria-label="Command that starts the runner" className="min-w-0 font-mono text-[13.5px] [overflow-wrap:anywhere]">{RUNNER_COMMAND}</code>
     <Button variant="outline" onClick={() => { void copy(); }}>{state === 'copied' ? 'Copied' : 'Copy command'}</Button>{state === 'failed' && <p role="alert" className="w-full text-sm text-failed">The browser did not allow copying. Select the command and copy it.</p>}</div>;
 }

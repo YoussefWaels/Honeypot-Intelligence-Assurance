@@ -34,7 +34,7 @@ for (const [size, viewport] of [['laptop', LAPTOP], ['phone', PHONE]] as const) 
   await expect(page.getByText(/passed every check/)).toHaveCount(0);
   await inspect(page, `overview-${size}`);
   await page.screenshot({ path: `${SHOTS}/overview-${size}-full.png`, fullPage: true });
-  for (const name of ['Honeypots', 'Events', 'Alerts', 'Assurance', 'Report']) {
+  for (const name of ['Honeypots', 'Events', 'Alerts', 'Assurance', 'Report', 'Settings']) {
     await nav(page, name).click();
     await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
     await expect(page).toHaveTitle(`${name} - HIA Workbench`);

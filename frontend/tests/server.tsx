@@ -1,7 +1,7 @@
 import { render } from '@testing-library/react';
 import { MemoryRouter, useLocation, type Location } from 'react-router';
 import { vi } from 'vitest';
-import type { Alert, AlertDetails, AssessmentRequest, AssessmentSummary, Check, CheckStatus, DetectionRule, EventDetails, EventActivity, EventPage, EventSummary, Evidence, Honeypot, HoneypotStatus, Overview, PastAssessment, Report, Session, SourceActivity, Week } from '@/api/types';
+import type { Alert, AlertDetails, AssessmentRequest, AssessmentSummary, Check, CheckStatus, DetectionRule, EventDetails, EventActivity, EventPage, EventSummary, Evidence, Honeypot, HoneypotOperation, HoneypotStatus, HoneypotTemplates, Overview, PastAssessment, Report, Retention, Session, SourceActivity, Week } from '@/api/types';
 import { App } from '@/app';
 
 export const E1 = '00000000-0000-4000-8000-000000000001';
@@ -9,7 +9,12 @@ export const session = (): Session => ({ user: { username: 'test-user', role: 'a
 const PASSED = { Passed: 15, Failed: 0, Warning: 0, 'Not Assessed': 0 };
 export const honeypot = (over: Partial<Honeypot> = {}): Honeypot => ({ instanceId: 'cowrie-lab', name: 'Cowrie laboratory', honeypotType: 'cowrie', status: 'available', statusReason: 'assessed', statusAsOf: '2026-01-14T09:00:30.000Z',
   latestAssessment: { assessmentId: 'a1', startedAt: '2026-01-14T09:00:00.000Z', completedAt: '2026-01-14T09:00:30.000Z', state: 'completed', overallResult: 'Passed', counts: PASSED },
-  managementMode: 'managed', sourceId: 'cowrie-lab', connection: { host: 'cowrie', network: 'cowrie_lab' }, expectedServices: [{ name: 'SSH', protocol: 'tcp', port: 2222 }], ...over });
+  managementMode: 'managed', sourceId: 'cowrie-lab', connection: { host: 'cowrie', network: 'cowrie_lab' }, expectedServices: [{ name: 'SSH', protocol: 'tcp', port: 2222 }], template: null, operation: null, ...over });
+export const operation = (state: HoneypotOperation['state'], over: Partial<HoneypotOperation> = {}): HoneypotOperation => ({ operationId: 'o1', instanceId: 'cowrie-lab', action: 'stop', template: null, name: null, requestedAt: '2026-01-14T10:00:00.000Z',
+  startedAt: state === 'pending' || state === 'expired' ? null : '2026-01-14T10:00:03.000Z', finishedAt: state === 'succeeded' || state === 'failed' ? '2026-01-14T10:00:20.000Z' : null, state, reason: state === 'failed' ? 'failed' : null, ...over });
+export const templates = (used = 0): HoneypotTemplates => ({ limit: 2, used, items: [{ key: 'ssh-server', title: 'SSH server', description: 'Pretends to be a Linux server.', honeypotType: 'cowrie', services: [{ name: 'ssh', protocol: 'tcp', port: 2222 }] },
+  { key: 'file-server', title: 'File server', description: 'Pretends to share files.', honeypotType: 'opencanary', services: [{ name: 'ftp', protocol: 'tcp', port: 2121 }] }] });
+export const retention = (over: Partial<Retention> = {}): Retention => ({ current: { revisionId: 'k1', keepDays: null, createdAt: '2026-01-01T00:00:00.000Z' }, stored: 1200, protected: 40, options: [{ keepDays: 30, events: 700 }, { keepDays: 90, events: 1 }, { keepDays: 180, events: 0 }, { keepDays: 365, events: 0 }], lastRun: null, ...over });
 export const unassessed = (over: Partial<Honeypot> = {}): Honeypot => honeypot({ instanceId: 'opencanary-lab', name: 'OpenCanary laboratory', honeypotType: 'opencanary', status: 'unknown', statusReason: 'never_assessed', statusAsOf: null, latestAssessment: null, ...over });
 export const event = (over: Partial<EventSummary> = {}): EventSummary => ({ eventId: E1, time: '2026-01-14T08:15:00.123000Z', receivedAt: '2026-01-14T08:15:01.000Z', instanceId: 'cowrie-lab', honeypotType: 'cowrie', eventType: 'cowrie.login.failed', category: 'authentication', service: 'ssh', sourceIp: '192.0.2.10', sourcePort: 40000, destinationPort: 2222, sessionId: 's1', message: 'login failed', testActivity: false, ...over });
 export const details = (over: Partial<EventDetails> = {}): EventDetails => ({ ...event(), occurredAt: '2026-01-14T08:15:00.123Z', originalTimestamp: null, destinationIp: null, attributes: {}, alerts: [], ...over });
@@ -52,7 +57,7 @@ export function serve(routes: Record<string, Handler>) {
   }));
   return { routes, calls };
 }
-export const signedIn = (routes: Record<string, Handler> = {}) => serve({ 'GET /auth/session': () => ({ body: session() }), 'GET /honeypots': { body: { items: [honeypot(), unassessed()] } }, 'GET /overview': { body: overview([honeypot(), unassessed()]) }, 'GET /event-filters': { body: { instances: ['cowrie-lab'], eventTypes: ['3000', 'cowrie.login.failed'], services: ['http', 'ssh'] } },
+export const signedIn = (routes: Record<string, Handler> = {}) => serve({ 'GET /auth/session': () => ({ body: session() }), 'GET /honeypots': { body: { items: [honeypot(), unassessed()], removed: [] } }, 'GET /honeypot-operations': { body: { items: [] } }, 'GET /honeypot-templates': { body: templates() }, 'GET /retention': { body: retention() }, 'GET /overview': { body: overview([honeypot(), unassessed()]) }, 'GET /event-filters': { body: { instances: ['cowrie-lab'], eventTypes: ['3000', 'cowrie.login.failed'], services: ['http', 'ssh'] } },
   'GET /overview/week': { body: week() }, 'GET /events': { body: events([]) }, 'GET /events/activity': { body: activity() }, 'GET /alerts': { body: { items: [], nextCursor: null, includesTestActivity: false, total: 0 } }, 'GET /alerts/b1/source': { body: source() },
   'GET /honeypots/cowrie-lab/assessments': { body: { items: [], nextBefore: null } }, 'GET /honeypots/cowrie-lab/assessments/latest': { body: { report: null } }, 'GET /honeypots/opencanary-lab/assessments/latest': { body: { report: null } }, 'GET /honeypots/cowrie-lab/assessment-requests/latest': { body: { request: null } }, 'GET /honeypots/opencanary-lab/assessment-requests/latest': { body: { request: null } }, ...routes });
 export const EXPIRED: Reply = { status: 401, body: { error: 'unauthenticated' } };

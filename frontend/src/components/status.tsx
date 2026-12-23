@@ -47,18 +47,20 @@ export function verdict(assessment: Pick<AssessmentSummary, 'state' | 'overallRe
   if (!status) return { tone: 'unknown', label: 'Not assessed' };
   return { ...status, label: { Passed: 'All passed', Warning: 'Has a warning', Failed: 'Needs fixing', 'Not assessed': 'Partly assessed' }[status.label] ?? status.label };
 }
-/** Whether the honeypot was running when it was last assessed. This says nothing about the other checks. */
+/** Whether the honeypot was running when it was last assessed or started. This says nothing about the other checks. */
 export function operationalStatus({ status, statusReason }: Pick<HoneypotStatus, 'status' | 'statusReason'>): Status {
-  if (status === 'available') return { tone: 'success', label: 'Running', detail: 'The honeypot and its services answered when it was last assessed.' };
+  if (status === 'stopped') return { tone: 'unknown', label: 'Stopped', detail: 'It was stopped on this website and records nothing until it is started again.' };
+  if (status === 'available') return { tone: 'success', label: 'Running', detail: `The honeypot and its services answered when it was last ${statusReason === 'operation' ? 'started' : 'assessed'}.` };
   if (status === 'unavailable') return { tone: 'danger', label: 'Unavailable', detail: 'The latest assessment found that the honeypot or an expected service was not available.' };
-  if (statusReason === 'outdated') return { tone: 'unknown', label: 'Unknown', detail: 'The latest assessment is more than 24 hours old, so the current status is unknown.' };
+  if (statusReason === 'outdated') return { tone: 'unknown', label: 'Unknown', detail: 'The latest assessment or start is more than 24 hours old, so the current status is unknown.' };
   return { tone: 'unknown', label: 'Unknown', detail: statusReason === 'never_assessed' ? 'This honeypot has no completed assessment.' : 'The latest assessment could not check whether the honeypot is available.' };
 }
 /** Healthy means: assessed in the last 24 hours, available, and every check passed. */
 export function honeypotHealth(honeypot: HoneypotStatus): Status {
   const { status, statusReason, latestAssessment } = honeypot;
-  if (status === 'unavailable') return operationalStatus(honeypot);
+  if (status === 'unavailable' || status === 'stopped') return operationalStatus(honeypot);
   if (status === 'available') {
+    if (statusReason === 'operation') return { tone: 'unknown', label: 'Not assessed since it started', detail: 'It answered when it was started, but its checks have not run since then.' };
     if (latestAssessment?.state === 'completed') switch (latestAssessment.overallResult) {
       case 'Passed': return { tone: 'success', label: 'Healthy', detail: 'Every check in the latest assessment passed.' };
       case 'Warning': return { tone: 'warning', label: 'Warnings', detail: 'The honeypot is available, but some checks gave warnings.' };

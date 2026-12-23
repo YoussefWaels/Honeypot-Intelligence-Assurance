@@ -11,11 +11,14 @@ for (const [size, viewport] of [['laptop', LAPTOP], ['phone', PHONE]] as const) 
   if (LOOK === 'busy') await shot('sign-in');
   await signIn(page);
   await shot('overview');
-  for (const [name, path] of Object.entries({ events: '/events', timeline: '/events?view=timeline', alerts: '/alerts', rules: '/alerts/settings', rule: '/alerts/settings/repeated_failed_authentication', assurance: '/assurance', history: '/assurance/history', compare: '/assurance/compare', honeypots: '/honeypots', honeypot: '/honeypots/cowrie-lab', report: '/report' })) {
+  for (const [name, path] of Object.entries({ events: '/events', timeline: '/events?view=timeline', alerts: '/alerts', rules: '/alerts/settings', rule: '/alerts/settings/repeated_failed_authentication', assurance: '/assurance', history: '/assurance/history', compare: '/assurance/compare', honeypots: '/honeypots', honeypot: '/honeypots/cowrie-lab', report: '/report', settings: '/settings' })) {
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     await shot(name);
   }
+  await page.goto('/honeypots');
+  await page.getByRole('button', { name: 'New honeypot' }).click();
+  await shot('new-honeypot');
   await page.goto('/events');
   await page.getByRole('button', { name: 'Export CSV' }).click();
   await shot('export');

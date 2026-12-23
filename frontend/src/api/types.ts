@@ -19,12 +19,32 @@ export interface AssessmentRequest {
 }
 export interface HoneypotStatus {
   instanceId: string; name: string; honeypotType: string;
-  status: 'available' | 'unavailable' | 'unknown'; statusReason: 'assessed' | 'not_assessed' | 'outdated' | 'never_assessed';
+  status: 'available' | 'unavailable' | 'unknown' | 'stopped';
+  /** `operation` means that it follows from a start or stop after the latest assessment. */
+  statusReason: 'assessed' | 'not_assessed' | 'outdated' | 'never_assessed' | 'operation';
   statusAsOf: string | null; latestAssessment: AssessmentSummary | null;
 }
 export interface Honeypot extends HoneypotStatus {
   managementMode: 'managed' | 'external'; sourceId: string; connection: { host: string; network: string | null };
   expectedServices: Array<{ name: string; protocol: string; port: number }>;
+  /** Null for the laboratory honeypots, which were not created here. */
+  template: string | null; /** The last one requested, in any state. */ operation: HoneypotOperation | null;
+}
+/** Its events stay, so its name is still needed. */
+export interface RemovedHoneypot { instanceId: string; name: string; honeypotType: string; removedAt: string }
+export interface HoneypotList { items: Honeypot[]; removed: RemovedHoneypot[] }
+export type HoneypotAction = 'start' | 'stop' | 'restart' | 'remove';
+/** Pending until the runner takes it. The reason is a fixed code, and null unless it failed. */
+export interface HoneypotOperation {
+  operationId: string; instanceId: string; action: 'create' | HoneypotAction; template: string | null; name: string | null;
+  requestedAt: string; startedAt: string | null; finishedAt: string | null; state: 'pending' | 'running' | 'succeeded' | 'failed' | 'expired'; reason: string | null;
+}
+export interface HoneypotTemplates { items: Array<{ key: string; title: string; description: string; honeypotType: string; services: Honeypot['expectedServices'] }>; /** How many can be added, and how many are. */ limit: number; used: number }
+export interface RetentionSetting { revisionId: string; /** Null keeps events forever. */ keepDays: number | null; createdAt: string }
+/** `options` has how many events each setting would delete now. */
+export interface Retention {
+  current: RetentionSetting; stored: number; /** Those that support an alert. */ protected: number; options: Array<{ keepDays: number; events: number }>;
+  lastRun: { keepDays: number; startedAt: string; finishedAt: string; deleted: number } | null;
 }
 export interface Check {
   checkId: string; category: string; status: CheckStatus; title: string; explanation: string; startedAt: string; endedAt: string;

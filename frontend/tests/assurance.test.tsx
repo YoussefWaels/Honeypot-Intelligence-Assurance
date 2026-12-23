@@ -5,7 +5,7 @@ import type { AssessmentRequest, CheckComparison, Report } from '@/api/types';
 import { assessment, check, EXPIRED, honeypot, open, past, report, requested, shown, signedIn, type Handler } from './server';
 
 const COMMAND = 'python infrastructure/assurance/assess.py --watch', LATEST = 'GET /honeypots/cowrie-lab/assessments/latest', HISTORY = 'GET /honeypots/cowrie-lab/assessments', REQUEST = 'GET /honeypots/cowrie-lab/assessment-requests/latest', START = 'POST /honeypots/cowrie-lab/assessment-requests';
-const page = (request: AssessmentRequest | null, latest: Report | null = report([check('one', 'Passed')]), more: Record<string, Handler> = {}) => signedIn({ 'GET /honeypots': { body: { items: [honeypot({ latestAssessment: latest })] } }, [LATEST]: { body: { report: latest } }, [HISTORY]: { body: { items: [], nextBefore: null } }, [REQUEST]: { body: { request } }, ...more });
+const page = (request: AssessmentRequest | null, latest: Report | null = report([check('one', 'Passed')]), more: Record<string, Handler> = {}) => signedIn({ 'GET /honeypots': { body: { items: [honeypot({ latestAssessment: latest })], removed: [] } }, [LATEST]: { body: { report: latest } }, [HISTORY]: { body: { items: [], nextBefore: null } }, [REQUEST]: { body: { request } }, ...more });
 const start = () => screen.findByRole('button', { name: 'Request assessment of Cowrie laboratory' });
 
 test('checks that were not assessed stay visible whatever the overall result', async () => {
@@ -27,7 +27,7 @@ test('checks that were not assessed stay visible whatever the overall result', a
 });
 test('the honeypot filter is kept in the address', async () => {
   const { routes } = page(null);
-  routes['GET /honeypots'] = { body: { items: [honeypot(), honeypot({ instanceId: 'other', name: 'Other' })] } };
+  routes['GET /honeypots'] = { body: { items: [honeypot(), honeypot({ instanceId: 'other', name: 'Other' })], removed: [] } };
   open('/assurance');
   await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Honeypot' }), await screen.findByRole('option', { name: 'Cowrie laboratory' }));
   expect(shown.search).toBe('?honeypot=cowrie-lab');

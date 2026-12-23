@@ -1,14 +1,25 @@
 import { keepPreviousData, useQueries, useQuery, type QueryClient } from '@tanstack/react-query';
 import { api, type Query } from './client';
-import type { EventActivity, Overview, Week } from './types';
+import type { EventActivity, HoneypotOperation, Overview, Week } from './types';
 
 export const useHoneypots = () => useQuery({ queryKey: ['honeypots'], queryFn: () => api.honeypots() });
-/** An instance's registered name, or its ID. */
+/** An instance's registered name, also after it was removed, or its ID. */
 export function useHoneypotName(): (instanceId: string) => string {
   const { data } = useHoneypots();
-  return (instanceId) => data?.items.find((honeypot) => honeypot.instanceId === instanceId)?.name ?? instanceId;
+  return (instanceId) => [...data?.items ?? [], ...data?.removed ?? []].find((honeypot) => honeypot.instanceId === instanceId)?.name ?? instanceId;
 }
 export const useHoneypot = (id: string) => useQuery({ queryKey: ['honeypots', id], queryFn: () => api.honeypot(id) });
+export const useHoneypotTemplates = () => useQuery({ queryKey: ['honeypot-templates'], queryFn: () => api.honeypotTemplates(), staleTime: 0 });
+export const OPERATIONS_KEY = ['honeypot-operations'];
+const OPERATIONS_POLL_MS = 3000;
+export const unfinished = ({ state }: HoneypotOperation): boolean => state === 'pending' || state === 'running';
+/** The server ends every operation after a limit, so this does not go on forever. */
+export const useHoneypotOperations = () => useQuery({ queryKey: OPERATIONS_KEY, queryFn: () => api.honeypotOperations(), refetchInterval: ({ state }) => state.data?.items.some(unfinished) ? OPERATIONS_POLL_MS : false });
+/** Loads the honeypots after an operation that ended while the page was only waiting, so this does not count as activity either. */
+export async function refreshHoneypots(queries: QueryClient, ids: string[]): Promise<void> {
+  await Promise.allSettled([queries.fetchQuery({ queryKey: ['honeypots'], queryFn: () => api.honeypots(true), staleTime: 0 }),
+    ...ids.filter((id) => queries.getQueryData(['honeypots', id])).map((id) => queries.fetchQuery({ queryKey: ['honeypots', id], queryFn: () => api.honeypot(id, true), staleTime: 0 }))]);
+}
 export const useLatestReport = (id: string) => useQuery({ queryKey: ['honeypots', id, 'latest-report'], queryFn: () => api.latestReport(id) });
 /** The same for several honeypots, in their order. */
 export const useLatestReports = (ids: string[]) => useQueries({ queries: ids.map((id) => ({ queryKey: ['honeypots', id, 'latest-report'], queryFn: () => api.latestReport(id) })) });
@@ -38,4 +49,6 @@ export const useEvent = (id: string) => useQuery({ queryKey: ['event', id], quer
 export const useAlerts = (query: Query) => useQuery({ queryKey: ['alerts', query], queryFn: () => api.alerts(query), placeholderData: keepPreviousData });
 export const useCorrelations = (id: string, includeTestActivity: boolean) => useQuery({ queryKey: ['correlations', id, includeTestActivity], queryFn: () => api.correlations(id, { includeTestActivity }) });
 export const useDetectionRules = () => useQuery({ queryKey: ['detection-rules'], queryFn: () => api.detectionRules() });
+export const RETENTION_KEY = ['retention'];
+export const useRetention = () => useQuery({ queryKey: RETENTION_KEY, queryFn: () => api.retention() });
 export const useRuleHistory = (key: string) => useQuery({ queryKey: ['detection-rules', key, 'revisions'], queryFn: () => api.ruleHistory(key) });
