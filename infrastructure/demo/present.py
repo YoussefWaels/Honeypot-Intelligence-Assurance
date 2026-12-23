@@ -36,15 +36,19 @@ AREAS = {"health": "Does the honeypot work?", "network": "Is it isolated?", "con
 # One assessment at a time, whether it was requested on the website or here.
 ASSESSING = threading.Lock()
 MENU = """
-  1  Send the demo attack
+  1  Send the password attack
      Sends 6 failed SSH logins to Cowrie, like an attacker guessing passwords.
      Then open Alerts on the website: a new alert appears. It is stored for good.
-  2  Run the live tests, about 1 minute
+  2  Send the break-in attack
+     Guesses passwords, gets in and sends commands, like an attacker who succeeds.
+     Different rules raise 7 alerts, 4 of them with high severity.
+     Cowrie only simulates a system, so nothing is really downloaded or run.
+  3  Run the live tests, about 1 minute
      Lists the parts of the system, then tests both honeypots with 15 checks each.
      Follows a real test event from the honeypot to the database and times it.
-  3  Open the website
+  4  Open the website
      Opens it in the browser again, for example after closing the tab.
-  4  Finish
+  5  Finish
      Stops carrying out assessments, then asks whether to stop the laboratory.
 """
 
@@ -158,35 +162,44 @@ def live_tests():
     print("\nThe full reports are on the website under Assurance. The test events are labelled, so they do not count as attacks.")
 
 
-def attack():
+def attack(script, expected):
     """Returns when the attack ended, or None if it failed."""
     # An assessment that started now could label the attack as a test.
     with ASSESSING:
-        result = subprocess.run([sys.executable, str(ROOT / "infrastructure" / "demo" / "failed_logins.py")], cwd=ROOT)
+        result = subprocess.run([sys.executable, str(ROOT / "infrastructure" / "demo" / script)], cwd=ROOT)
     if result.returncode:
         print("The attack did not finish. Finish and start this program again.")
         return None
-    print("\nNow open Alerts on the website and select Refresh. A new alert appears within seconds.")
+    print(f"\nNow open Alerts on the website and select Refresh. {expected} within seconds.")
     return time.monotonic()
 
 
+def waiting(last, seconds):
+    """Activity that continues within the time window of a rule belongs to the alert from before."""
+    wait = 0 if last is None else round(seconds - (time.monotonic() - last))
+    if wait > 0:
+        print(f"Wait {wait} more seconds. Otherwise the attack belongs to the previous alerts.")
+    return wait > 0
+
+
 def menu():
-    last = None
+    # The rule for failed logins has a window of 1 minute, those for a break-in 10 minutes.
+    last = broken_in = None
     while True:
         print(MENU)
-        choice = input("Choose 1, 2, 3 or 4: ").strip()
+        choice = input("Choose 1, 2, 3, 4 or 5: ").strip()
         if choice == "1":
-            # The rule counts logins that continue within its window as the same attack.
-            wait = 0 if last is None else round(65 - (time.monotonic() - last))
-            if wait > 0:
-                print(f"Wait {wait} more seconds. Otherwise the logins belong to the previous alert.")
-            else:
-                last = attack() or last
+            if not waiting(last, 65):
+                last = attack("failed_logins.py", "A new alert appears") or last
         elif choice == "2":
-            live_tests()
+            if not waiting(last, 65) and not waiting(broken_in, 605):
+                ended = attack("break_in.py", "7 new alerts appear")
+                last, broken_in = ended or last, ended or broken_in
         elif choice == "3":
-            webbrowser.open(SITE)
+            live_tests()
         elif choice == "4":
+            webbrowser.open(SITE)
+        elif choice == "5":
             return
 
 

@@ -16,6 +16,7 @@ import { honeypotHealth, SeverityIcon, severityName, StatusIcon, StatusText, ver
 import { Time, useZone } from '@/components/time';
 import { Card, CardTitle } from '@/components/ui/card';
 import { eventTypeName, serviceName } from '@/lib/event-types';
+import { capital, counted, countsLogins } from '@/lib/rules';
 import { alertsLink, eventsLink, type EventSearch } from '@/lib/search';
 import { formatClock, formatShort, periodStart, units, zoneName } from '@/lib/time';
 
@@ -75,7 +76,7 @@ function WorthALook({ alerts, honeypots, failed }: { alerts: Alert[] | undefined
   const about = (instanceId: string, checkId?: string): LinkProps => ({ to: { pathname: '/assurance', search: new URLSearchParams({ honeypot: instanceId, ...checkId && { check: checkId } }).toString() } });
   const group = (statuses: string[], tone: Tone, text: (count: number, name: string) => string): ReactNode[] => all.flatMap(({ instanceId, name, checks }) => { const found = checks?.filter(({ status }) => statuses.includes(status)) ?? []; return found.length ? [<LookRow key={`${tone} ${instanceId}`} icon={<StatusIcon tone={tone} className="size-4.5" />} title={text(found.length, name)} note={found.map(({ title }) => title).join(', ')} link={about(instanceId, found[0]!.checkId)} />] : []; });
   const rows = [...group(['Failed'], 'danger', (count, name) => `${name} failed ${count === 1 ? 'a check' : `${count} checks`}`),
-    ...alerts.map((alert) => <LookRow key={alert.alertId} icon={<SeverityIcon value={alert.severity} className="size-4.5" />} title={`${alert.failedLogins.countIsMinimum ? 'At least ' : ''}${alert.failedLogins.count} failed logins on ${TYPES[alert.honeypotType]?.name ?? alert.honeypotType}`} link={{ to: `/alerts/${encodeURIComponent(alert.alertId)}` }}
+    ...alerts.map((alert) => <LookRow key={alert.alertId} icon={<SeverityIcon value={alert.severity} className="size-4.5" />} title={`${countsLogins(alert.rule) ? capital(counted(alert)) : alert.rule.title} on ${TYPES[alert.honeypotType]?.name ?? alert.honeypotType}`} link={{ to: `/alerts/${encodeURIComponent(alert.alertId)}` }}
       note={<>{severityName(alert.severity)} severity, <Time value={alert.detectedAt} short />{', '}<Captured value={alert.sourceIp} />{alert.includesTestActivity && <> <TestLabel /></>}</>} />),
     ...group(['Warning'], 'warning', (count, name) => `${name} has ${count === 1 ? 'a warning' : `${count} warnings`}`),
     ...unassessed.length < all.length ? unassessed.map(({ instanceId, name }) => <LookRow key={`none ${instanceId}`} icon={<StatusIcon tone="unknown" className="size-4.5" />} title={`${name} has not been assessed`} note="It is not known whether it works." link={about(instanceId)} />) : [],

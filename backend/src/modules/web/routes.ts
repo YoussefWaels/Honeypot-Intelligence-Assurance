@@ -3,22 +3,23 @@ import { MAX_REPORT_ALERTS, type ReportRepository } from '../intelligence/report
 import type { InsightsRepository } from '../intelligence/insights.js';
 import { exportName, writeCsv } from './csv.js';
 import type { AssuranceManagement } from '../assurance/management.js';
-import { burstOf, RULE, type AlertRepository, type Burst } from '../intelligence/alerts.js';
+import { burstOf, type AlertRepository, type Burst } from '../intelligence/alerts.js';
 import type { CorrelationRepository } from '../intelligence/correlation.js';
-import type { DetectionSettingsRepository } from '../intelligence/detection.js';
+import type { CurrentRule, DetectionSettingsRepository } from '../intelligence/detection.js';
+import { RULES, ruleByKey, settingsSchemaFor, type Rule } from '../intelligence/rules.js';
 import { MAX_COUNT, type EventRepository, type EventSearch } from '../intelligence/events.js';
 import type { AnalysisFilter } from '../intelligence/filters.js';
 import type { IntelligenceRepository } from '../intelligence/repository.js';
 import { listHoneypots } from './honeypots.js';
 import { alertCorrelationsQuery, alertsQuery, ApiError, comparisonQuery, correlationsQuery, emptyQuery, encodeCursor, eventActivityQuery, eventsQuery, exportBody, historyQuery, idSchema, MAX_REPORT_MS,
-  overviewQuery, parse, reportQuery, settingsBody, toFilter, weekQuery } from './validation.js';
+  overviewQuery, parse, reportQuery, ruleSettingsBody, toFilter, weekQuery } from './validation.js';
 
 export interface WebServices {
   statistics: Pick<IntelligenceRepository, 'statistics' | 'activity'>;
   events: Pick<EventRepository, 'list' | 'count' | 'activity' | 'ids' | 'exported' | 'relation' | 'filterValues' | 'find' | 'findRaw'>;
   insights: Pick<InsightsRepository, 'highlights' | 'source' | 'week' | 'checkResults'>;
   reports: Pick<ReportRepository, 'create'>;
-  alerts: Pick<AlertRepository, 'list' | 'count' | 'find' | 'forEvent' | 'bursts'>;
+  alerts: Pick<AlertRepository, 'list' | 'count' | 'find' | 'forEvent' | 'bursts' | 'byRule'>;
   correlation: Pick<CorrelationRepository, 'correlate'>;
   settings: Pick<DetectionSettingsRepository, 'current' | 'history' | 'update'>;
   assurance: Pick<AssuranceManagement, 'listInstances' | 'requestAssessment' | 'getRequest' | 'getLatestRequest' | 'getReport' | 'getLatestReport' | 'listHistory' | 'compare'>;
@@ -37,9 +38,9 @@ export function createRoutes({ statistics, events, insights, reports, alerts, co
   /** The shared address or session is looked up here, so that a caller never has to put it in an address. */
   const toSearch = async ({ eventType, relatedTo, relation, ...query }: Parameters<typeof toFilter>[0] & { eventType?: string[]; relatedTo?: string; relation?: 'source' | 'session' }): Promise<EventSearch> =>
     ({ filters: toFilter(query), eventTypes: eventType, related: relatedTo && relation ? found(await events.relation(relatedTo, relation)) : undefined });
-  const withBursts = async <T extends Parameters<typeof burstOf>[0]>(items: T[]): Promise<Array<T & { failedLogins: Burst }>> => {
+  const withBursts = async <T extends Parameters<typeof burstOf>[0]>(items: T[]): Promise<Array<T & { matches: Burst }>> => {
     const bursts = await alerts.bursts(items.map(({ alertId }) => alertId));
-    return items.map((alert) => ({ ...alert, failedLogins: burstOf(alert, bursts) }));
+    return items.map((alert) => ({ ...alert, matches: burstOf(alert, bursts) }));
   };
 
   /** Always today and the six days before it, whatever period the page shows. */
@@ -111,7 +112,7 @@ export function createRoutes({ statistics, events, insights, reports, alerts, co
 
   router.get('/alerts', async (request, response) => {
     const query = parse(alertsQuery, request.query);
-    const filter = { from: query.from, to: query.to, sourceIps: query.sourceIp, instanceIds: query.instanceId, severities: query.severity, includeTestActivity: query.includeTestActivity };
+    const filter = { from: query.from, to: query.to, sourceIps: query.sourceIp, instanceIds: query.instanceId, severities: query.severity, ruleKeys: query.rule, includeTestActivity: query.includeTestActivity };
     const page = await alerts.list(filter, query.limit, query.cursor);
     response.json({ items: await withBursts(page.items), nextCursor: encodeCursor(page.next), total: await alerts.count(filter), includesTestActivity: query.includeTestActivity });
   });
@@ -154,23 +155,30 @@ export function createRoutes({ statistics, events, insights, reports, alerts, co
     response.json(await correlate(toFilter(query), query));
   });
 
-  router.get('/detection-settings', async (request, response) => {
+  const named = (key: string): Rule => found(ruleByKey(key) ?? null);
+  const described = ({ key, title, category, severity, kind, unit, units, threshold, windowSeconds, acrossHoneypots, explanation, meaning }: Rule, { revisionId, enabled, createdAt, ...used }: CurrentRule): object =>
+    ({ key, title, category, severity, kind, unit, units, acrossHoneypots: acrossHoneypots ?? false, explanation, meaning, limits: { threshold: [threshold.min, threshold.max], windowSeconds: [1, 86_400] },
+      defaults: { threshold: threshold.value, windowSeconds }, revisionId, enabled, threshold: used.threshold, windowSeconds: used.windowSeconds, createdAt });
+  /** Every rule with the settings in use, and how many operational alerts it has raised so far. */
+  router.get('/detection-rules', async (request, response) => {
     parse(emptyQuery, request.query);
-    response.json({ rule: RULE, ...await settings.current() });
+    const current = await settings.current(), raised = new Map<string, number>();
+    for (const { key, count } of await alerts.byRule({ includeTestActivity: false })) raised.set(key, (raised.get(key) ?? 0) + count);
+    response.json({ items: RULES.map((rule, index) => ({ ...described(rule, current[index]!), alerts: raised.get(rule.key) ?? 0 })) });
   });
-  router.get('/detection-settings/revisions', async (request, response) => {
+  router.get('/detection-rules/:key/revisions', async (request, response) => {
     parse(emptyQuery, request.query);
     // One more than is shown, to learn whether the list is cut.
-    const revisions = await settings.history(MAX_REVISIONS + 1);
+    const revisions = await settings.history(named(request.params.key).key, MAX_REVISIONS + 1);
     response.json({ items: revisions.slice(0, MAX_REVISIONS), truncated: revisions.length > MAX_REVISIONS });
   });
-  router.put('/detection-settings', async (request, response) => {
+  router.put('/detection-rules/:key', async (request, response) => {
     parse(emptyQuery, request.query);
-    const { baseRevisionId, ...values } = parse(settingsBody, request.body);
-    const updated = await settings.update(baseRevisionId, values);
+    const rule = named(request.params.key), { baseRevisionId, ...body } = parse(ruleSettingsBody, request.body), values = parse(settingsSchemaFor(rule), body);
+    const updated = await settings.update(rule.key, baseRevisionId, values);
     if (!updated) throw new ApiError(409, 'settings_changed');
-    if (updated.revisionId !== baseRevisionId) audit(response, 'detection settings changed', { revisionId: updated.revisionId });
-    response.json({ rule: RULE, ...updated });
+    if (updated.revisionId !== baseRevisionId) audit(response, 'detection rule changed', { rule: rule.key, revisionId: updated.revisionId, enabled: String(updated.enabled) });
+    response.json(described(rule, updated));
   });
 
   router.get('/honeypots', async (request, response) => {

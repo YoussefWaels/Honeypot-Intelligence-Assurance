@@ -133,14 +133,14 @@ Operational data is the default. `includeTestActivity=true` adds [known test act
 | `GET /event-filters` | Instances, event types and services of stored events, at most 100 of each |
 | `GET /events/{id}` | One event with masked attributes, and the `alerts` that use it as evidence |
 | `GET /events/{id}/raw` | The exact captured text, unmasked. Each view is logged |
-| `GET /alerts` | Alerts, latest detection first. Optional `from`, `to`, `severity` (only `medium` exists), `sourceIp`, `instanceId`, `limit`, `cursor`. `total` counts all that match |
+| `GET /alerts` | Alerts, latest detection first. Optional `from`, `to`, `severity` (`low`, `medium` or `high`), `rule` (the key of a [rule](intelligence.md#the-rules)), `sourceIp`, `instanceId`, `limit`, `cursor`. `total` counts all that match |
 | `GET /alerts/{id}` | One alert with its rule, explanation and evidence events |
 | `GET /alerts/{id}/source` | Everything recorded from the alert's source IP, counted by honeypot and event type |
 | `GET /alerts/{id}/correlations` | Related events from the same source IP across honeypots, within an hour of the alert. Optional `windowSeconds`, `limit`, `offset` |
 | `GET /correlations` | The same for any range up to 31 days. Requires `from` and `to`; optional `sourceIp`, `instanceId`, `service`, `windowSeconds`, `limit`, `offset` |
-| `GET /detection-settings` | Current rule settings |
-| `GET /detection-settings/revisions` | The latest 50 revisions, newest first. The first one is in use. `truncated` shows when there are more |
-| `PUT /detection-settings` | Change them. See below |
+| `GET /detection-rules` | All rules with their texts, limits, current settings and number of alerts |
+| `GET /detection-rules/{key}/revisions` | The latest 50 revisions of one rule, newest first. The first one is in use. `truncated` shows when there are more |
+| `PUT /detection-rules/{key}` | Switch a rule on or off or change its numbers. See below |
 | `GET /honeypots`, `GET /honeypots/{id}` | Registered honeypots and their status |
 | `POST /honeypots/{id}/assessment-requests` | Request an assessment (202), with no body |
 | `GET /honeypots/{id}/assessment-requests/latest` | `{ "request": … }`: the most recent request in any state, or `null` |
@@ -158,8 +158,8 @@ Operational data is the default. `includeTestActivity=true` adds [known test act
 ### Rules to know
 
 - **Time zone:** `timeZone` is an IANA name such as `Africa/Cairo`, default `UTC`. It decides where an hour or a day starts, also for zones with a half-hour offset. Results are still UTC times.
-- **Failed logins:** Cowrie's `cowrie.login.failed`, and OpenCanary's FTP (`2000`) and HTTP (`3001`) login attempts, because OpenCanary never accepts one. The detection rule still counts Cowrie logins only.
-- **Failed logins of an alert:** `failedLogins` counts the logins that raised the alert and those after them, until none came for a full time window. It looks at most one day ahead and counts at most 5,000; `countIsMinimum` is then true. `offsetsMs` gives the first 200 times in milliseconds after the first login. If those logins were labelled as test activity after the alert was raised, only the evidence is known: `count` is then the threshold and `countIsMinimum` is true. This is calculated for display and does not change the alert.
+- **Failed logins:** Cowrie's `cowrie.login.failed`, and OpenCanary's FTP (`2000`) and HTTP (`3001`) login attempts, because OpenCanary never accepts one. The rules for failed logins count Cowrie logins only; OpenCanary has its own.
+- **Events of an alert:** `matches` counts them. For the two rules that count failed logins, these are the logins that raised the alert and those after them, until none came for a full time window. It looks at most one day ahead and counts at most 5,000; `countIsMinimum` is then true. `offsetsMs` gives the first 200 times in milliseconds after the first login. If those logins were labelled as test activity after the alert was raised, only the evidence is known: `count` is then the threshold and `countIsMinimum` is true. For all other rules only the evidence is counted, and `countIsMinimum` is always true. This is calculated for display and does not change the alert.
 - **Week:** `available` is false for a day on which nothing was delivered, so its zeros mean "not known". `previous` is `null` unless something was delivered on every day of both weeks. It covers the week before up to the same time of day.
 - **Activity:** points are per hour if `from` is given and the period is 3 days or less (8 days for `GET /events/activity`), otherwise per day. In the overview, `instances` splits each point by honeypot. In the overview, a count of 0 means that a registered honeypot delivered something in that period, such as test activity, so collection was working at some time in it. A period without such a record is omitted: it may have been quiet or not collected. At most the latest 1,000 points are returned.
 - **Event totals:** `total` counts all matching events, not only the page. Counting stops at 100,000; `totalIsMinimum` is then true.
@@ -168,7 +168,7 @@ Operational data is the default. `includeTestActivity=true` adds [known test act
 - **Honeypot status:** taken from the availability checks of the latest completed assessment. `available` or `unavailable` applies as of `statusAsOf`, not now. It is `unknown` if the honeypot was never assessed (`never_assessed`), the assessment is more than 24 hours old (`outdated`), or those checks could not run (`not_assessed`). Show `latestAssessment.overallResult` separately: an available honeypot can still have failed other checks.
 - **Repeated requests:** a page that repeats a `GET` by itself must send `X-Background: 1`. The session is checked as usual, but its idle time is not extended.
 - **Assessment requests:** a request stays `pending` until [`assess.py`](assurance.md#requested-assessments) runs on the Docker host. The API cannot start it.
-- **Detection settings:** send the `revisionId` you loaded as `baseRevisionId`. A change adds a revision and applies to later events; counting starts again. Earlier alerts keep their settings. Sending equal values changes nothing.
+- **Detection rules:** send the `revisionId` you loaded as `baseRevisionId`. A change adds a revision and applies to later events; counting starts again. Earlier alerts keep their settings. Sending equal values changes nothing.
 - **Correlation:** a shared source IP suggests a relation but does not prove one actor. At most 100 evidence events are returned per group, and `evidenceTruncated` shows when there are more.
 
 ### CSV export
@@ -304,7 +304,7 @@ All values are invented.
 }
 ```
 
-`GET /alerts/{id}`. `GET /alerts` returns `items` and `total`, without `evidence` and `rule.explanation`.
+`GET /alerts/{id}`. `GET /alerts` returns `items` and `total`, without `evidence`, `rule.explanation` and `rule.meaning`.
 
 ```json
 {
@@ -313,10 +313,11 @@ All values are invented.
   "instanceId": "cowrie-lab", "honeypotType": "cowrie", "sourceIp": "192.0.2.10", "includesTestActivity": false,
   "description": "5 failed authentication events were observed from one source IP on one honeypot within 60 seconds; this pattern may warrant investigation.",
   "rule": {
-    "key": "repeated_failed_authentication", "title": "Repeated failed authentication", "explanation": "Counts failed Cowrie logins …",
+    "key": "repeated_failed_authentication", "title": "Repeated failed authentication", "category": "Password attacks", "kind": "count", "unit": "failed login", "units": "failed logins",
+    "explanation": "Counts failed Cowrie logins …", "meaning": "Many failed logins in a short time …",
     "revisionId": "00000000-0000-4000-8000-000000000001", "threshold": 5, "windowSeconds": 60
   },
-  "failedLogins": { "count": 6, "countIsMinimum": false, "lastAt": "2026-01-14T08:15:20.000000Z", "offsetsMs": [0, 1000, 2000, 3000, 4000, 20000] },
+  "matches": { "count": 6, "countIsMinimum": false, "lastAt": "2026-01-14T08:15:20.000000Z", "offsetsMs": [0, 1000, 2000, 3000, 4000, 20000] },
   "evidence": []
 }
 ```
@@ -341,11 +342,14 @@ All values are invented.
 
 `publicationId` is the event ID.
 
-`PUT /detection-settings` with `{ "baseRevisionId": "…", "enabled": true, "threshold": 6, "windowSeconds": 60 }`. The threshold is 2 to 100 and the window 1 to 86,400 seconds. `GET` returns the same form.
+`PUT /detection-rules/repeated_failed_authentication` with `{ "baseRevisionId": "…", "enabled": true, "threshold": 6, "windowSeconds": 60 }`. All four are required. `limits` gives the allowed numbers of the rule; where both are 1, the threshold is fixed. An unknown rule returns 404. `GET /detection-rules` returns `items` of the same form, with `alerts` in addition: how many the rule raised so far, without test activity.
 
 ```json
 {
-  "rule": { "key": "repeated_failed_authentication", "title": "Repeated failed authentication", "explanation": "Counts failed Cowrie logins …" },
+  "key": "repeated_failed_authentication", "title": "Repeated failed authentication", "category": "Password attacks", "severity": "medium",
+  "kind": "count", "unit": "failed login", "units": "failed logins", "acrossHoneypots": false,
+  "explanation": "Counts failed Cowrie logins …", "meaning": "Many failed logins in a short time …",
+  "limits": { "threshold": [2, 100], "windowSeconds": [1, 86400] }, "defaults": { "enabled": true, "threshold": 5, "windowSeconds": 60 },
   "revisionId": "00000000-0000-4000-8000-0000000000c2", "enabled": true, "threshold": 6, "windowSeconds": 60, "createdAt": "2026-01-14T10:00:00.000Z"
 }
 ```

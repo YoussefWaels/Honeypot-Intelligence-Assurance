@@ -33,14 +33,14 @@ services:
       timeout: 5s
       retries: 30
   migrate:
-    image: hia-backend:phase-4
+    image: ${HIA_TEST_BACKEND_IMAGE:-hia-backend:phase-4}
     user: '0:0'
     networks: [lab]
     entrypoint: [/bin/sh, -c]
     command:
       - 'mkdir -p /run/postgres; printf phase75-synthetic-admin > /run/postgres/password; printf phase75-synthetic-app > /run/postgres/app-password; printf phase75-synthetic-web > /run/postgres/web-password; exec node /app/dist/modules/database/migrate.js'
   verify:
-    image: hia-backend:phase-4
+    image: ${HIA_TEST_BACKEND_IMAGE:-hia-backend:phase-4}
     networks: [lab]
     mem_limit: 128m
     cpus: 0.5
@@ -50,7 +50,7 @@ services:
   # Started explicitly by verify_worker.py; the unmodified worker entry point on synthetic credentials.
   worker:
     profiles: [worker]
-    image: hia-backend:phase-4
+    image: ${HIA_TEST_BACKEND_IMAGE:-hia-backend:phase-4}
     networks: [lab]
     restart: 'no'
     cap_drop: [ALL]

@@ -29,7 +29,7 @@ for (const [size, viewport] of [['laptop', LAPTOP], ['phone', PHONE]] as const) 
   await signIn(page);
   await loaded(page);
   // Two of three were assessed, so the page must not say that all is well.
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('3 alerts this week');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('4 alerts this week');
   await expect(page.getByText(/OpenCanary laboratory has not been assessed\./)).toBeVisible();
   await expect(page.getByText(/passed every check/)).toHaveCount(0);
   await inspect(page, `overview-${size}`);

@@ -185,7 +185,7 @@ See the [Phase 4 operating and verification guide](infrastructure/README.md#stag
 
 ## Phase 7 - attack intelligence and detection
 
-Internal modules provide event statistics, cross-honeypot correlation and a repeated failed-authentication rule. The worker analyzes newly normalized events automatically and stores evidence-linked alerts; by default, five Cowrie login failures from one source IP within 60 seconds create one alert. The [web API](docs/web-api.md) provides them to signed-in administrators. See the [intelligence guide](docs/intelligence.md) for behavior, verification and limitations.
+Internal modules provide event statistics, cross-honeypot correlation and a [rule engine](docs/intelligence.md#rule-engine) with 30 detection rules for password attacks, access, scanning, web and FTP attacks, and commands. The worker compares every new event with the rules and stores alerts with their evidence. Each rule can be switched on or off and adjusted on the website. The [web API](docs/web-api.md) provides them to signed-in administrators. See the [intelligence guide](docs/intelligence.md) for behavior, verification and limitations.
 
 ## Phase 8 - honeypot assurance
 

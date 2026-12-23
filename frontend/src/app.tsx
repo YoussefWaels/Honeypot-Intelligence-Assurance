@@ -10,7 +10,7 @@ import { AlertsPage } from '@/pages/alerts';
 import { ComparisonPage, HistoryPage, ReportPage } from '@/pages/assessments';
 import { ActivityReportPage } from '@/pages/activity-report';
 import { AssurancePage } from '@/pages/assurance';
-import { DetectionSettingsPage } from '@/pages/detection-settings';
+import { DetectionRulePage, DetectionRulesPage } from '@/pages/detection-rules';
 import { EventsPage } from '@/pages/events';
 import { HoneypotPage, HoneypotsPage } from '@/pages/honeypots';
 import { OverviewPage } from '@/pages/overview';
@@ -36,7 +36,7 @@ function Pages(): ReactNode {
   if (state.status === 'unavailable') return <Notice title="The server did not answer"><p className="text-text-muted">Check that the web API is running, then try again.</p><Button onClick={() => { void check(); }}>Try again</Button></Notice>;
   if (state.status === 'signed-out') return <SignInPage ended={state.ended} />;
   return <Routes><Route element={<Layout />}><Route index element={<OverviewPage />} /><Route path="honeypots" element={<HoneypotsPage />} /><Route path="honeypots/:instanceId" element={<HoneypotPage key={pathname} />} />
-    <Route path="events" element={<EventsPage />} /><Route path="alerts" element={<AlertsPage />} /><Route path="alerts/settings" element={<DetectionSettingsPage />} /><Route path="alerts/:alertId" element={<AlertPage key={pathname} />} />
+    <Route path="events" element={<EventsPage />} /><Route path="alerts" element={<AlertsPage />} /><Route path="alerts/settings" element={<DetectionRulesPage />} /><Route path="alerts/settings/:key" element={<DetectionRulePage key={pathname} />} /><Route path="alerts/:alertId" element={<AlertPage key={pathname} />} />
     <Route path="assurance" element={<AssurancePage />} /><Route path="assurance/history" element={<HistoryPage />} /><Route path="assurance/history/:instanceId" element={<HistoryPage key={pathname} />} /><Route path="assurance/reports/:assessmentId" element={<ReportPage key={pathname} />} /><Route path="assurance/compare" element={<ComparisonPage />} /><Route path="report" element={<ActivityReportPage />} /><Route path="*" element={<NotFound />} /></Route></Routes>;
 }
 export function App(): ReactNode { return <ErrorBoundary><SessionProvider><ZoneProvider><Pages /></ZoneProvider></SessionProvider></ErrorBoundary>; }

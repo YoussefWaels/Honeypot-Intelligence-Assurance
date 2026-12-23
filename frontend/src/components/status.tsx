@@ -1,4 +1,4 @@
-import { Check, Minus, OctagonAlert, TriangleAlert, X, type LucideIcon } from 'lucide-react';
+import { Check, Info, Minus, OctagonAlert, TriangleAlert, X, type LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { AssessmentSummary, CheckStatus, HoneypotStatus } from '@/api/types';
 import { cn } from '@/lib/utils';
@@ -29,9 +29,10 @@ const CHECK_TONES: Readonly<Record<CheckStatus, Tone>> = { Passed: 'success', Wa
 /** Anything unexpected is shown as unknown, never as a success. */
 export const checkStatus = (status: CheckStatus): Status => ({ tone: CHECK_TONES[status] ?? 'unknown', label: status === 'Not Assessed' ? 'Not assessed' : String(status) });
 
-/** High needs its own shape and colour. The detection rule gives only medium at present. */
+/** Each severity has its own shape and colour. */
 export const severityName = (value: string): string => value.charAt(0).toUpperCase() + value.slice(1);
 export function SeverityIcon({ value, className }: { value: string; className?: string }): ReactNode {
+  if (value === 'low') return <Info aria-hidden strokeWidth={1.8} className={cn('size-5 shrink-0 text-unknown', className)} />;
   return value === 'high' ? <OctagonAlert aria-hidden strokeWidth={1.8} className={cn('size-5 shrink-0 text-failed', className)} /> : <TriangleAlert aria-hidden strokeWidth={1.8} className={cn('size-5 shrink-0 text-warning', className)} />;
 }
 export function SeverityBadge({ value }: { value: string }): ReactNode { return <span className={cn(chip, 'border-transparent')}><SeverityIcon value={value} className="size-4.5" />{severityName(value)}</span>; }

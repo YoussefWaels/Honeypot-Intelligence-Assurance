@@ -15,6 +15,9 @@ import time
 import uuid
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "demo"))
+import break_in  # noqa: E402
+
 PROJECT = "hia-phase75-isolated"
 COMPOSE = ["compose", "-f", str(HERE / "compose.yaml"), "--project-name", PROJECT, "--profile", "worker"]
 PG, MQ, WORKER, COWRIE = (f"{PROJECT}-{name}-1" for name in ("postgres", "rabbitmq", "worker", "cowrie"))
@@ -22,7 +25,7 @@ CLIENT = f"{PROJECT}-client"
 PYTHON = "/cowrie/cowrie-env/bin/python3"
 LOG = "/cowrie/cowrie-git/var/log/cowrie/cowrie.json"
 RUN = uuid.uuid4().hex[:12]
-SOURCE, CANARY, HISTORY, SKEWED = (f"phase75-{name}-{RUN}" for name in ("worker-cowrie", "worker-canary", "history", "skewed"))
+SOURCE, CANARY, HISTORY, SKEWED, BREAK_IN = (f"phase75-{name}-{RUN}" for name in ("worker-cowrie", "worker-canary", "history", "skewed", "break-in"))
 QUEUE, EXCHANGE = "hia.raw.events", "hia.raw.exchange"
 
 
@@ -127,6 +130,23 @@ def real_failures(count):
     rows = read()[before:]
     require(len(rows) == count, "Unexpected number of Cowrie failures")
     return rows
+
+
+def verify_break_in():
+    """The demo attack of infrastructure/demo/break_in.py, as Cowrie really logs it."""
+    read = lambda: [row for row in cowrie_python(f"print(open({LOG!r}).read())").splitlines() if row.strip()]
+    before = len(read())
+    docker(*break_in.command(f"{PROJECT}_cowrie_lab")[1:], data=json.dumps({**break_in.account(), "guesses": break_in.GUESSES, "commands": break_in.COMMANDS}).encode())
+    wait("Cowrie log of the break-in", lambda: any(break_in.COMMANDS[-1] in row for row in read()[before:]), 10)
+    events = [envelope(BREAK_IN, "cowrie", row) for row in read()[before:]]
+    publish(events)
+    wait("break-in", lambda: analyzed(events))
+    found = sql(f"SELECT rule_key || ' ' || severity FROM hia.detection_alerts WHERE source_id='{BREAK_IN}' AND rule_key <> 'several_honeypots' ORDER BY rule_key").splitlines()
+    require(found == ["download_command high", "login_accepted medium", "login_after_failures high", "program_execution high",
+                      "repeated_failed_authentication medium", "system_discovery medium", "trace_removal high"], f"Break-in alerts differ: {found}")
+    texts = sql(f"SELECT string_agg(description, ' ') FROM hia.detection_alerts WHERE source_id='{BREAK_IN}'")
+    require(not any(text in texts for text in ("wget", "tool.sh", break_in.account()["password"], "synthetic-")), "An alert repeats captured text")
+    print(f"Genuine break-in, {len(events)} Cowrie events: 7 alerts from 7 rules", flush=True)
 
 
 def setup():
@@ -356,8 +376,9 @@ def main():
     require(analyzed(everything), "An event was skipped")
     print("Killed with 2 pending + 3 queued: all analyzed after start, second burst -> 2 alerts total", flush=True)
 
+    verify_break_in()
     logs = docker("logs", WORKER)
-    require(not any(text in logs for text in ("synthetic-invalid", row["ip"], "not json", first[0]["eventId"])), "Worker logs contain event content")
+    require(not any(text in logs for text in ("synthetic-invalid", "tool.sh", row["ip"], "not json", first[0]["eventId"])), "Worker logs contain event content")
     print("Isolated worker verification passed")
 
 

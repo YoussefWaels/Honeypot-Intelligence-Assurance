@@ -37,5 +37,5 @@ export const useAlert = (id: string) => useQuery({ queryKey: ['alert', id], quer
 export const useEvent = (id: string) => useQuery({ queryKey: ['event', id], queryFn: () => api.event(id) });
 export const useAlerts = (query: Query) => useQuery({ queryKey: ['alerts', query], queryFn: () => api.alerts(query), placeholderData: keepPreviousData });
 export const useCorrelations = (id: string, includeTestActivity: boolean) => useQuery({ queryKey: ['correlations', id, includeTestActivity], queryFn: () => api.correlations(id, { includeTestActivity }) });
-export const useDetectionSettings = () => useQuery({ queryKey: ['detection-settings'], queryFn: () => api.detectionSettings() });
-export const useSettingsHistory = () => useQuery({ queryKey: ['detection-settings', 'revisions'], queryFn: () => api.settingsHistory() });
+export const useDetectionRules = () => useQuery({ queryKey: ['detection-rules'], queryFn: () => api.detectionRules() });
+export const useRuleHistory = (key: string) => useQuery({ queryKey: ['detection-rules', key, 'revisions'], queryFn: () => api.ruleHistory(key) });

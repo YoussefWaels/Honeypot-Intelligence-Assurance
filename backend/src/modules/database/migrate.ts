@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
+import { addMissingRules } from '../intelligence/detection.js';
 
 // Explicit operator command: this credential is never mounted into the application service.
 async function migrate(): Promise<void> {
@@ -261,6 +262,25 @@ async function migrate(): Promise<void> {
       CREATE INDEX web_sessions_user_idx ON hia.web_sessions (user_id);
       INSERT INTO hia.schema_migrations(version) VALUES (10);`);
     }
+    const engine = await client.query('SELECT 1 FROM hia.schema_migrations WHERE version = 11');
+    if (!engine.rowCount) {
+      // Rules live in the code, so the database checks the form of a key but not its name. One event can now count for several rules.
+      // An alert can have one event as evidence, and one more than the threshold if a sequence raised it.
+      await client.query(`ALTER TABLE hia.detection_rule_settings DROP CONSTRAINT detection_rule_settings_rule_key_check, DROP CONSTRAINT detection_rule_settings_threshold_check,
+        ADD CONSTRAINT detection_rule_settings_rule_key_check CHECK (rule_key ~ '^[a-z][a-z0-9_]{2,63}$'),
+        ADD CONSTRAINT detection_rule_settings_threshold_check CHECK (threshold BETWEEN 1 AND 100);
+      ALTER TABLE hia.detection_alerts DROP CONSTRAINT detection_alerts_rule_key_check, DROP CONSTRAINT detection_alerts_threshold_check, DROP CONSTRAINT detection_alerts_severity_check,
+        DROP CONSTRAINT detection_alerts_honeypot_type_check, DROP CONSTRAINT detection_alerts_check1,
+        ADD CONSTRAINT detection_alerts_rule_key_check CHECK (rule_key ~ '^[a-z][a-z0-9_]{2,63}$'),
+        ADD CONSTRAINT detection_alerts_threshold_check CHECK (threshold BETWEEN 1 AND 100),
+        ADD CONSTRAINT detection_alerts_severity_check CHECK (severity IN ('low', 'medium', 'high')),
+        ADD CONSTRAINT detection_alerts_honeypot_type_check CHECK (honeypot_type IN ('cowrie', 'opencanary')),
+        ADD CONSTRAINT detection_alerts_evidence_check CHECK (cardinality(evidence_ids) BETWEEN threshold AND threshold + 1 AND array_position(evidence_ids, NULL) IS NULL);
+      ALTER TABLE hia.analysis_events DROP CONSTRAINT analysis_events_pkey, ADD PRIMARY KEY (raw_event_id, rule_revision_id),
+        ADD COLUMN step smallint NOT NULL DEFAULT 2 CHECK (step IN (1, 2)), ADD COLUMN value_sha256 bytea CHECK (length(value_sha256) = 32);
+      INSERT INTO hia.schema_migrations(version) VALUES (11);`);
+    }
+    await addMissingRules(client);
     // The web role reads results, records requests and rule revisions, and manages sessions. It cannot add or change users,
     // events, alerts or assessments, and the ingestion and worker role cannot read users or sessions.
     await client.query(`ALTER ROLE hia_web CONNECTION LIMIT 6;

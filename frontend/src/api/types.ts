@@ -47,15 +47,19 @@ export interface EventPage extends Page<EventSummary> { total: number; /** The r
 /** Event types and services are captured. */
 export interface EventFilters { instances: string[]; eventTypes: string[]; services: string[] }
 export interface Count { value: string | null; count: number }
-/** Every failed login of an alert, also those after the ones that raised it. The offsets are milliseconds after the first; not all are given for a long burst. */
+/** The events of an alert. For rules that count failed logins also those after the ones that raised it. The offsets are milliseconds after the first; not all are given for a long burst. */
 export interface Burst { count: number; countIsMinimum: boolean; lastAt: string; offsetsMs: number[] }
 /** The password is always masked. Both are captured. */
 export interface Evidence extends EventSummary { username: string | null; password: string | null }
+export type RuleKind = 'count' | 'distinct' | 'sequence';
+/** `unit` names one thing that the rule counts, `units` several. */
+export interface RuleText { kind: RuleKind; unit: string; units: string }
 export interface Alert {
   alertId: string; severity: string; detectedAt: string; observedFrom: string; observedTo: string; instanceId: string; honeypotType: string; sourceIp: string;
-  description: string; includesTestActivity: boolean; failedLogins: Burst; rule: { key: string; title: string; revisionId: string; threshold: number; windowSeconds: number };
+  description: string; includesTestActivity: boolean; matches: Burst;
+  rule: { key: string; title: string; category: string; revisionId: string; threshold: number; windowSeconds: number } & RuleText;
 }
-export interface AlertDetails extends Omit<Alert, 'rule'> { rule: Alert['rule'] & { explanation: string }; evidence: Evidence[] }
+export interface AlertDetails extends Omit<Alert, 'rule'> { rule: Alert['rule'] & { explanation: string; meaning: string }; evidence: Evidence[] }
 export interface AlertPage extends Page<Alert> { total: number }
 /** Events from one source IP on at least two honeypots, close together in time. */
 export interface Correlation {
@@ -64,7 +68,11 @@ export interface Correlation {
 }
 export interface Correlations { from: string; to: string; total: number; items: Correlation[] }
 export interface RuleRevision { revisionId: string; enabled: boolean; threshold: number; windowSeconds: number; createdAt: string }
-export interface DetectionSettings extends RuleRevision { rule: { key: string; title: string; explanation: string } }
+/** `alerts` is how many it raised so far, without test activity. */
+export interface DetectionRule extends RuleRevision, RuleText {
+  key: string; title: string; category: string; severity: string; acrossHoneypots: boolean; explanation: string; meaning: string; alerts: number;
+  limits: Record<'threshold' | 'windowSeconds', [number, number]>; defaults: Pick<RuleRevision, 'enabled' | 'threshold' | 'windowSeconds'>;
+}
 export interface Page<T> { items: T[]; nextCursor: string | null; includesTestActivity: boolean }
 export interface Totals { events: number; uniqueSourceIps: number; failedLogins: number; alerts: number }
 /** Today and the six days before it. A day is available if anything was delivered on it. */
@@ -76,7 +84,8 @@ export interface EventActivity { from: string | null; to: string | null; bucket:
 export interface SourceActivity { events: number; instances: Array<{ value: string; honeypotType: string; count: number }>; eventTypes: Count[] }
 export interface ActivityReport {
   generatedAt: string; from: string; to: string; includesTestActivity: boolean; totals: Totals; eventTypes: Count[]; eventTypesTruncated: boolean; servicesTruncated: boolean; services: Array<{ instanceId: string; service: string | null; count: number }>;
-  alertLimit: number; alerts: Array<Pick<Alert, 'alertId' | 'severity' | 'detectedAt' | 'instanceId' | 'honeypotType' | 'sourceIp' | 'includesTestActivity' | 'rule' | 'failedLogins'>>; rule: RuleRevision;
+  alertLimit: number; alerts: Array<Pick<Alert, 'alertId' | 'severity' | 'detectedAt' | 'instanceId' | 'honeypotType' | 'sourceIp' | 'includesTestActivity' | 'rule' | 'matches'>>;
+  alertsByRule: Array<{ key: string; title: string; severity: string; count: number }>; /** When the report was created. */ rules: Array<RuleRevision & { key: string; title: string }>;
   assurance: Array<{ instanceId: string; name: string; honeypotType: string; assessment: Pick<Report, 'assessmentId' | 'completedAt' | 'overallResult' | 'counts'> & { findings: Array<Pick<Check, 'checkId' | 'title' | 'status' | 'findings' | 'recommendation'>> } | null }>;
 }
 export interface Overview {

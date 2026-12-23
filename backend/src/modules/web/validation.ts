@@ -2,6 +2,7 @@ import { isIP } from 'node:net';
 import { z } from 'zod';
 import type { AnalysisFilter } from '../intelligence/filters.js';
 import { SEVERITIES } from '../intelligence/alerts.js';
+import { ruleByKey } from '../intelligence/rules.js';
 import type { Position } from '../intelligence/events.js';
 import { eventCategories } from '../normalization/model.js';
 
@@ -55,7 +56,7 @@ export const eventsQuery = z.strictObject({ ...eventFilters, includeTestActivity
 export const eventActivityQuery = z.strictObject({ ...eventFilters, includeTestActivity: flag, timeZone }).refine(ordered, RANGE).refine(paired, PAIR);
 /** A body, so that captured values stay out of addresses. */
 export const exportBody = z.strictObject({ ...eventFilters, includeTestActivity: z.boolean().default(false), order }).refine(ordered, RANGE).refine(paired, PAIR);
-export const alertsQuery = z.strictObject({ ...range, sourceIp: many(ip), instanceId: many(text), severity: many(z.enum(SEVERITIES)), includeTestActivity: flag, limit, cursor }).refine(ordered, RANGE);
+export const alertsQuery = z.strictObject({ ...range, sourceIp: many(ip), instanceId: many(text), severity: many(z.enum(SEVERITIES)), rule: many(text.refine((value) => ruleByKey(value) !== undefined)), includeTestActivity: flag, limit, cursor }).refine(ordered, RANGE);
 const MAX_CORRELATION_MS = 31 * 86_400_000;
 const windowSeconds = whole(1, 86_400, 3600);
 export const correlationsQuery = z.strictObject({ from: timestamp, to: timestamp, sourceIp: many(ip), instanceId: many(text), service: many(text), windowSeconds,
@@ -65,7 +66,8 @@ export const historyQuery = z.strictObject({ limit: whole(1, 100, 20), before: z
 export const comparisonQuery = z.strictObject({ first: z.uuid(), second: z.uuid() });
 // The size limit only bounds the work; it does not reveal the password rules.
 export const signInBody = z.strictObject({ username: z.string().min(1).max(128), password: z.string().min(1).max(1024) });
-export const settingsBody = z.strictObject({ baseRevisionId: z.uuid(), enabled: z.boolean(), threshold: z.number().int().min(2).max(100), windowSeconds: z.number().int().min(1).max(86_400) });
+/** The limits of the values depend on the rule, which checks them. */
+export const ruleSettingsBody = z.strictObject({ baseRevisionId: z.uuid(), enabled: z.boolean(), threshold: z.number(), windowSeconds: z.number() });
 
 type FilterQuery = { from?: string; to?: string; sourceIp?: string[]; instanceId?: string[]; service?: string[]; category?: AnalysisFilter['categories']; includeTestActivity: boolean };
 /** Operational data unless test activity is requested. */

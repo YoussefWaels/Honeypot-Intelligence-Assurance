@@ -61,7 +61,7 @@ async function main(): Promise<void> {
     assert.equal((await evaluateInTransaction(client, { revisionId: id, filters: { ...filters, scope: 'exclude-known-test' } })).candidateCount, 1);
     assert.equal((await evaluateInTransaction(client, { revisionId: id, filters })).candidateCount, 2);
     await client.query('SAVEPOINT settings_test');
-    await assert.rejects(client.query("INSERT INTO hia.detection_rule_settings(revision_id,rule_key,enabled,threshold,window_seconds) VALUES ($1,'repeated_failed_authentication',true,1,60)", [randomUUID()]));
+    await assert.rejects(client.query("INSERT INTO hia.detection_rule_settings(revision_id,rule_key,enabled,threshold,window_seconds) VALUES ($1,'repeated_failed_authentication',true,0,60)", [randomUUID()]));
     await client.query('ROLLBACK TO SAVEPOINT settings_test');
     await client.query('SAVEPOINT integrity_test');
     await assert.rejects(client.query('INSERT INTO hia.detection_alert_evidence(alert_id, raw_event_id, position) VALUES ($1,$2,999)', [alertId, randomUUID()]));
