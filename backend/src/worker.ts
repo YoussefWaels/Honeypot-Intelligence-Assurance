@@ -5,6 +5,7 @@ import { createDatabasePool } from './modules/database/pool.js';
 import { NormalizingEventStore } from './modules/normalization/processor.js';
 import { createWorkerHealth } from './modules/messaging/health.js';
 import { AnalysisProcessor, AnalysisStore } from './modules/intelligence/automatic.js';
+import { RetentionProcessor, RetentionStore } from './modules/retention/worker.js';
 import { QuarantineRepository } from './modules/messaging/quarantine.js';
 import { RawEventConsumer } from './modules/messaging/consumer.js';
 
@@ -28,17 +29,19 @@ else {
     const consumer = new RawEventConsumer({ hostname: c.RABBITMQ_HOST, port: c.RABBITMQ_PORT,
       username: c.RABBITMQ_USER, password, vhost: c.RABBITMQ_VHOST }, new NormalizingEventStore(pool), logger);
     const analysis = new AnalysisProcessor(new AnalysisStore(pool), logger);
+    const retention = new RetentionProcessor(new RetentionStore(pool), logger);
     const health = createWorkerHealth(() => consumer.getStatus(), async () => { await pool.query(`SELECT 1 FROM hia.raw_events r LEFT JOIN hia.normalized_events n ON n.raw_event_id = r.publication_id
       LEFT JOIN hia.normalization_failures f ON f.raw_event_id = r.publication_id LIMIT 0`); return true; }, () => analysis.getStatus(), () => new QuarantineRepository(pool).count());
     health.listen(3001, '127.0.0.1');
     consumer.start();
     analysis.start();
+    retention.start();
     let stopping = false;
     const shutdown = (): void => {
       if (stopping) return;
       stopping = true;
       health.close();
-      void Promise.all([consumer.close(), analysis.close()]).then(() => pool.end()).catch(() => { logger.error('Worker shutdown failed'); process.exitCode = 1; });
+      void Promise.all([consumer.close(), analysis.close(), retention.close()]).then(() => pool.end()).catch(() => { logger.error('Worker shutdown failed'); process.exitCode = 1; });
     };
     process.once('SIGTERM', shutdown); process.once('SIGINT', shutdown);
   } catch { logger.error('Worker initialization failed'); process.exitCode = 1; }

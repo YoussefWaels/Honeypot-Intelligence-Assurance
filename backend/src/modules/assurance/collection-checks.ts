@@ -59,14 +59,17 @@ const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8
 
 /** What the fixed interaction must produce, stated here rather than taken from the adapters under test. */
 const EXPECTED = {
-  cowrie: { originalEventType: 'cowrie.login.failed', category: 'authentication', protocol: 'ssh' },
-  opencanary: { originalEventType: '3000', category: 'service interaction', protocol: 'http' },
+  ssh: { originalEventType: 'cowrie.login.failed', category: 'authentication', protocol: 'ssh' },
+  http: { originalEventType: '3000', category: 'service interaction', protocol: 'http' },
+  ftp: { originalEventType: '2000', category: 'authentication', protocol: 'ftp' },
 } as const;
+/** The first of these that the honeypot offers, as in interact() of infrastructure/assurance/assess.py. */
+const contacted = ({ expectedServices }: HoneypotInstance): keyof typeof EXPECTED => (['ssh', 'http', 'ftp'] as const).find((name) => expectedServices.some((service) => service.name === name)) ?? 'http';
 const REQUIRED = { cowrie: ['originalTimestamp', 'sessionId', 'message'], opencanary: ['originalTimestamp'] } as const;
 
 type Sent = NonNullable<CollectionEvidence['interaction']>;
 function inspectNormalized(event: TracedEvent, instance: HoneypotInstance, sent: Sent): { missing: string[]; incorrect: string[] } {
-  const expected: Record<string, unknown> = { ...EXPECTED[instance.honeypotType], sourceIp: sent.clientAddress, sourcePort: sent.clientPort,
+  const expected: Record<string, unknown> = { ...EXPECTED[contacted(instance)], sourceIp: sent.clientAddress, sourcePort: sent.clientPort,
     destinationIp: sent.serverAddress, destinationPort: sent.serverPort };
   const actual = event as unknown as Record<string, unknown>;
   const missing = [...Object.keys(expected), ...REQUIRED[instance.honeypotType], 'occurredAt'].filter((field) => actual[field] == null);

@@ -6,6 +6,7 @@ import { labInstances } from '../src/modules/assurance/lab.js';
 import { AssessmentRequestRepository, AssuranceManagement, compareReports, createReport, formatReport, REPORT_NOTE, type AssessmentRequest } from '../src/modules/assurance/management.js';
 import { AssuranceError, overallResult, type Assessment, type CheckResult, type CheckStatus } from '../src/modules/assurance/model.js';
 import { createPlatformChecks } from '../src/modules/assurance/platform-checks.js';
+import { AssuranceService } from '../src/modules/assurance/service.js';
 import { AssuranceRepository } from '../src/modules/assurance/repository.js';
 import { honeypotStatus } from '../src/modules/web/honeypots.js';
 
@@ -19,7 +20,7 @@ const assessment = (assessmentId: string, checks: CheckResult[], change: Partial
 function management(stored: Assessment[] = []) {
   const pending: AssessmentRequest = { requestId: ids[2], instanceId: lab.instanceId, requestedAt: 'now', expiresAt: 'later', state: 'pending', assessmentId: null, startedAt: null, completedAt: null, overallResult: null };
   const requests = { create: vi.fn(async () => pending), get: vi.fn(async (id: string) => id === pending.requestId ? pending : null), latest: vi.fn(async () => pending) };
-  const repository = { list: async () => [...labInstances], find: async (id: string) => labInstances.find((i) => i.instanceId === id) ?? null,
+  const repository = { list: async () => [...labInstances], find: async (id: string) => labInstances.find((i) => i.instanceId === id) ?? null, isRemoved: vi.fn(async (_id: string) => false),
     get: async (id: string) => stored.find((a) => a.assessmentId === id) ?? null, history: vi.fn(async () => []), latestCompleted: vi.fn(async (): Promise<string | null> => stored[0]?.assessmentId ?? null) };
   return { requests, repository, service: new AssuranceManagement(repository, requests) };
 }
@@ -36,6 +37,16 @@ describe('assessment requests', () => {
     expect(requests.latest).toHaveBeenCalledExactlyOnceWith('cowrie-lab');
     expect(await service.getRequest(request.requestId)).toMatchObject({ state: 'pending', assessmentId: null });
     for (const id of ['not-a-uuid', ids[3]]) await expect(service.getRequest(id)).rejects.toBeInstanceOf(AssuranceError);
+  });
+  it('refuses a removed honeypot, but its history stays readable', async () => {
+    const { service, repository, requests } = management([assessment(ids[0], [])]);
+    repository.isRemoved.mockResolvedValue(true);
+    await expect(service.requestAssessment('cowrie-lab')).rejects.toMatchObject({ kind: 'not_found' });
+    expect(requests.create).not.toHaveBeenCalled();
+    expect(await service.getReport(ids[0])).toMatchObject({ assessmentId: ids[0], instance: { name: lab.name } });
+    const start = vi.fn();
+    await expect(new AssuranceService({ ...repository, start } as never, []).begin('cowrie-lab')).rejects.toThrow('removed');
+    expect(start).not.toHaveBeenCalled();
   });
   it('returns the existing pending request, and retries if it is claimed in between', async () => {
     const existing = { requestId: ids[2] };

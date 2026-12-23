@@ -2,6 +2,9 @@ import { isIP } from 'node:net';
 import { z } from 'zod';
 import type { AnalysisFilter } from '../intelligence/filters.js';
 import { SEVERITIES } from '../intelligence/alerts.js';
+import { HONEYPOT_ACTIONS } from '../honeypots/operations.js';
+import { TEMPLATES } from '../honeypots/templates.js';
+import { KEEP_DAYS } from '../retention/repository.js';
 import { ruleByKey } from '../intelligence/rules.js';
 import type { Position } from '../intelligence/events.js';
 import { eventCategories } from '../normalization/model.js';
@@ -68,6 +71,11 @@ export const comparisonQuery = z.strictObject({ first: z.uuid(), second: z.uuid(
 export const signInBody = z.strictObject({ username: z.string().min(1).max(128), password: z.string().min(1).max(1024) });
 /** The limits of the values depend on the rule, which checks them. */
 export const ruleSettingsBody = z.strictObject({ baseRevisionId: z.uuid(), enabled: z.boolean(), threshold: z.number(), windowSeconds: z.number() });
+
+/** The template decides everything else about the honeypot. */
+export const newHoneypotBody = z.strictObject({ template: z.enum(TEMPLATES.map(({ key }) => key)), name: z.string().trim().regex(/^[a-zA-Z0-9][a-zA-Z0-9 ._()-]{0,59}$/) });
+export const honeypotActionBody = z.strictObject({ action: z.enum(HONEYPOT_ACTIONS) });
+export const retentionBody = z.strictObject({ baseRevisionId: z.uuid(), keepDays: z.literal(KEEP_DAYS).nullable() });
 
 type FilterQuery = { from?: string; to?: string; sourceIp?: string[]; instanceId?: string[]; service?: string[]; category?: AnalysisFilter['categories']; includeTestActivity: boolean };
 /** Operational data unless test activity is requested. */

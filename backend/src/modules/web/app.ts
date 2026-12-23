@@ -4,6 +4,7 @@ import { AssuranceError } from '../assurance/model.js';
 import { verifyPassword } from '../auth/password.js';
 import { ADMINISTRATOR, csrfToken, SESSION_LIMITS, type Session, type SessionRepository, type UserRepository } from '../auth/repository.js';
 import type { SignInLimiter } from '../auth/sign-in-limiter.js';
+import { HoneypotError } from '../honeypots/operations.js';
 import { SelectionTooLargeError } from '../intelligence/correlation.js';
 import { servePages, type Pages } from './pages.js';
 import { createRoutes, type WebServices } from './routes.js';
@@ -142,6 +143,7 @@ export function createWebApp({ services, users, sessions, limiter, origins, read
 function toApiError(error: unknown): ApiError {
   if (error instanceof ApiError) return error;
   if (error instanceof AssuranceError) return error.kind === 'not_found' ? new ApiError(404, 'not_found') : error.kind === 'conflict' ? new ApiError(409, 'assessment_conflict') : new ApiError(400, 'invalid_request');
+  if (error instanceof HoneypotError) return new ApiError(error.code === 'not_found' ? 404 : 409, error.code);
   if (error instanceof SelectionTooLargeError) return new ApiError(422, 'selection_too_large');
   const { status, code } = (error ?? {}) as { status?: unknown; code?: unknown };
   // Errors from Express itself, such as an unreadable body or path.

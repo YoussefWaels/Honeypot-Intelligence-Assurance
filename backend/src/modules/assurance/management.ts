@@ -82,6 +82,7 @@ export class AssessmentRequestRepository {
         SELECT request_id, instance_id FROM hia.assessment_requests r
         WHERE state = 'pending' AND clock_timestamp() < expires_at AND instance_id = ANY($2::text[])
           AND NOT EXISTS (SELECT 1 FROM hia.assessments a WHERE a.instance_id = r.instance_id AND a.state = 'running')
+          AND NOT EXISTS (SELECT 1 FROM hia.honeypot_operations o WHERE o.instance_id = r.instance_id AND o.state = 'running')
         ORDER BY requested_at, request_id LIMIT 1 FOR UPDATE SKIP LOCKED
       ), created AS (
         INSERT INTO hia.assessments (assessment_id, instance_id, expires_at)
@@ -143,7 +144,7 @@ const pageSchema = z.strictObject({ limit: z.number().int().min(1).max(MAX_HISTO
 
 /** Operations for the API and CLI. They read results and record requests; none of them runs an assessment. */
 export class AssuranceManagement {
-  constructor(private readonly assessments: Pick<AssuranceRepository, 'list' | 'find' | 'get' | 'history' | 'latestCompleted'>,
+  constructor(private readonly assessments: Pick<AssuranceRepository, 'list' | 'find' | 'isRemoved' | 'get' | 'history' | 'latestCompleted'>,
     private readonly requests: Pick<AssessmentRequestRepository, 'create' | 'get' | 'latest'>) {}
 
   listInstances(): Promise<HoneypotInstance[]> { return this.assessments.list(); }
@@ -154,7 +155,9 @@ export class AssuranceManagement {
   }
   /** Records that an assessment is wanted. Only the registered instance ID is taken from the caller. */
   async requestAssessment(instanceId: string): Promise<AssessmentRequest> {
-    return this.requests.create((await this.instance(instanceId)).instanceId);
+    const instance = await this.instance(instanceId);
+    if (await this.assessments.isRemoved(instance.instanceId)) throw new AssuranceError('This honeypot was removed', 'not_found');
+    return this.requests.create(instance.instanceId);
   }
   async getRequest(requestId: string): Promise<AssessmentRequest> {
     const request = z.uuid().safeParse(requestId).success ? await this.requests.get(requestId) : null;
