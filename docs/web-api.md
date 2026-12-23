@@ -9,7 +9,7 @@ The MVP covers attack intelligence and honeypot assurance. The following SRS fun
 - controlled experiments, planned as Phase 9;
 - registering, editing and removing honeypots through the interface.
 
-The honeypot list is therefore view only. The two laboratory honeypots are registered with the `register-lab` command in the [assurance guide](assurance.md#registry-and-stored-results).
+They are listed as [future work](srs-checklist.md#future-work). The honeypot list is therefore view only. The two laboratory honeypots are registered with the `register-lab` command in the [assurance guide](assurance.md#registry-and-stored-results).
 
 | Phase 10 stage | Content | State |
 | --- | --- | --- |

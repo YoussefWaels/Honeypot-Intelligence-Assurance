@@ -159,7 +159,7 @@ Another client on the same honeypot at the same time therefore stays operational
 
 Each assessment stores two labels: the service probe by address for 90 seconds, and the interaction by marker for 60 seconds. The probe container reports its address and waits for the label before connecting. Migration 8 also labels earlier probes from their stored evidence.
 
-To label other tests, such as the postponed Phase 9 experiments, call `TestActivityRepository.record` with the purpose `experiment` and wait for it before sending anything. An assessment ID is optional there. The database sets the start time and the application role cannot change or delete labels, so existing events cannot be labelled later.
+To label other tests, such as experiments ([future work](srs-checklist.md#future-work)), call `TestActivityRepository.record` with the purpose `experiment` and wait for it before sending anything. An assessment ID is optional there. The database sets the start time and the application role cannot change or delete labels, so existing events cannot be labelled later.
 
 An excluded event is matched when it is read, so a test session's connection event counts as operational until its login event is stored, usually within seconds. If the login event is lost, the rest of that session stays operational.
 
