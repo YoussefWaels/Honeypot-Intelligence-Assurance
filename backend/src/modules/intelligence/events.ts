@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import type { AnalysisFilter } from './filters.js';
 import { analysisFilterSchema } from './filters.js';
-import { maskEvent } from './masking.js';
+import { maskEvent, maskMessage } from './masking.js';
 import { knownTestParameters, knownTestSql, selectedEventsSql, selectionParameters } from './selection.js';
 
 /** Position after the last item of a page: its exact time and ID. */
@@ -26,19 +26,16 @@ export interface EventDetails extends EventSummary { occurredAt: string | null; 
 export interface ExportedEvent extends Pick<EventSummary, 'eventId' | 'time' | 'instanceId' | 'service' | 'eventType' | 'sourceIp' | 'sourcePort' | 'sessionId' | 'testActivity'> { username: string | null; password: string | null; commandOrPath: string | null }
 export interface RawEvent { eventId: string; receivedAt: string; instanceId: string; honeypotType: string; rawEvent: string }
 
-const MESSAGE_READ = 2000, MESSAGE_SHOWN = 300;
+const MESSAGE_SHOWN = 300;
 /** Counting stops here, so a very large selection stays affordable. */
 export const MAX_COUNT = 100_000;
-const MAX_BUCKETS = 1000, EXPORT_BATCH = 50;
+const MAX_BUCKETS = 1000, EXPORT_BATCH = 50, MESSAGE_BATCH = 20;
 const MAX_VALUES = 100, MAX_VALUE_LENGTH = 200;
 export const micros = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const millis = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 const shared = `n.raw_event_id::text AS "eventId", ${micros('COALESCE(n.occurred_at, r.received_at)')} AS time, ${millis('r.received_at')} AS "receivedAt",
   r.source_id AS "instanceId", r.honeypot_type AS "honeypotType", n.original_event_type AS "eventType", n.category, n.protocol AS service,
   host(n.source_ip) AS "sourceIp", n.source_port AS "sourcePort", n.destination_port AS "destinationPort", n.session_id AS "sessionId"`;
-// Only what masking a summary needs: attributes can be large, and a page holds many events.
-const summary = `${shared}, left(n.message, ${MESSAGE_READ}) AS message, jsonb_strip_nulls(jsonb_build_object('password', left(n.attributes->>'password', 500),
-  'logdataPassword', left(n.attributes#>>'{logdata,PASSWORD}', 500), 'realm', left(n.attributes->>'realm', 100))) AS attributes`;
 const stored = 'hia.normalized_events n JOIN hia.raw_events r ON r.publication_id = n.raw_event_id';
 
 /** Selected events that also match an event type or relation. Parameters 1 to 11 belong to the selection. */
@@ -48,10 +45,8 @@ const matchingSql = `SELECT s.raw_event_id, s.analysis_time FROM (${selectedEven
 const matchingParameters = ({ filters, eventTypes, related }: EventSearch): unknown[] => [...selectionParameters(analysisFilterSchema.parse(filters)), eventTypes ?? null,
   related?.sourceIp ?? null, related?.session?.id ?? null, related?.session?.instanceId ?? null];
 
-function toSummary({ attributes, message, ...event }: EventSummary & { attributes: unknown }): EventSummary {
-  const masked = maskEvent(message, attributes).message;
-  return { ...event, message: masked !== null && masked.length > MESSAGE_SHOWN ? `${masked.slice(0, MESSAGE_SHOWN).toWellFormed()}…` : masked };
-}
+type WithoutMessage = Omit<EventSummary, 'message'>;
+const shorten = (masked: string | null): string | null => masked !== null && masked.length > MESSAGE_SHOWN ? `${masked.slice(0, MESSAGE_SHOWN).toWellFormed()}…` : masked;
 
 /** Text that a honeypot recorded under one of these names, already masked. */
 const recorded = (attributes: Record<string, unknown>, ...names: string[]): string | null => names.map((name) => attributes[name]).find((value): value is string => typeof value === 'string') ?? null;
@@ -71,11 +66,25 @@ export class EventRepository {
     const { rows } = await this.db.query(`WITH matching AS (${matchingSql}), page AS (
         SELECT raw_event_id, analysis_time FROM matching WHERE $16::timestamptz IS NULL OR (analysis_time, raw_event_id) ${beyond} ($16::timestamptz, $17::uuid)
         ORDER BY analysis_time ${direction}, raw_event_id ${direction} LIMIT $18)
-      SELECT ${summary}, ${knownTestSql('$9', '$10', '$11')} AS "testActivity"
+      SELECT ${shared}, ${knownTestSql('$9', '$10', '$11')} AS "testActivity"
       FROM page p JOIN hia.normalized_events n ON n.raw_event_id = p.raw_event_id JOIN hia.raw_events r ON r.publication_id = n.raw_event_id
       ORDER BY p.analysis_time ${direction}, p.raw_event_id ${direction}`,
     [...matchingParameters(search), after?.time ?? null, after?.id ?? null, limit + 1]);
-    return toPage((rows as Array<EventSummary & { attributes: unknown }>).map(toSummary), limit, (e) => ({ time: e.time, id: e.eventId }));
+    const page = toPage(rows as WithoutMessage[], limit, (e) => ({ time: e.time, id: e.eventId }));
+    return { ...page, items: await this.withMessages(page.items) };
+  }
+  /**
+   * Adds the messages, masked as in the details of an event. That needs the whole message and all attributes, because a secret can be
+   * recognizable only by a part that a list does not show. They can be large, so only a few are read at a time.
+   */
+  private async withMessages(events: WithoutMessage[]): Promise<EventSummary[]> {
+    const messages = new Map<string, string | null>();
+    for (let start = 0; start < events.length; start += MESSAGE_BATCH) {
+      const { rows } = await this.db.query('SELECT n.raw_event_id::text AS id, n.message, n.attributes FROM hia.normalized_events n WHERE n.raw_event_id = ANY($1::uuid[]) AND n.message IS NOT NULL',
+        [events.slice(start, start + MESSAGE_BATCH).map(({ eventId }) => eventId)]);
+      for (const { id, message, attributes } of rows as Array<{ id: string; message: string; attributes: unknown }>) messages.set(id, shorten(maskMessage(message, attributes)));
+    }
+    return events.map((event) => ({ ...event, message: messages.get(event.eventId) ?? null }));
   }
   /** At most MAX_COUNT. */
   async count(search: EventSearch): Promise<number> {
@@ -116,9 +125,9 @@ export class EventRepository {
   }
   /** In the order of the given IDs. */
   async byIds(ids: readonly string[]): Promise<EventSummary[]> {
-    const { rows } = await this.db.query(`SELECT ${summary}, ${knownTestSql('$2', '$3', '$4')} AS "testActivity"
+    const { rows } = await this.db.query(`SELECT ${shared}, ${knownTestSql('$2', '$3', '$4')} AS "testActivity"
       FROM ${stored} WHERE n.raw_event_id = ANY($1::uuid[]) ORDER BY array_position($1::uuid[], n.raw_event_id)`, [ids, ...knownTestParameters]);
-    return (rows as Array<EventSummary & { attributes: unknown }>).map(toSummary);
+    return this.withMessages(rows as WithoutMessage[]);
   }
   async find(id: string): Promise<EventDetails | null> {
     const { rows } = await this.db.query(`SELECT ${shared}, n.message, n.attributes, ${millis('n.occurred_at')} AS "occurredAt",

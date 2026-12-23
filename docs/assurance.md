@@ -220,6 +220,8 @@ The overall result is the first of these that applies:
 3. `Not Assessed` if any check was not assessed, or there were no checks.
 4. `Passed` only if every check passed.
 
+An assessment that lacks any of the 15 expected checks, such as one by an earlier version, is shown as `Not Assessed` instead of `Passed` wherever it is read, and its report names the missing checks. The stored result is not changed.
+
 `Failed` and `Warning` can hide the fact that other checks were not assessed, so reports list those separately.
 
 Only a completed assessment has a completion time and overall result, which the database enforces. Completion also requires every expected check result. Stopping the command marks the assessment `interrupted`. If the process is killed, the assessment stays `running` until its time limit, which is the sum of its check timeouts plus 60 seconds, and 5 minutes for `assess.py` to collect data, and is then reported as `interrupted`. The stored state remains `running` until the next assessment of that instance starts, so read assessments through this module rather than directly from the table.

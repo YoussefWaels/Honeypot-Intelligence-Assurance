@@ -3,7 +3,7 @@ import { MAX_REPORT_ALERTS, type ReportRepository } from '../intelligence/report
 import type { InsightsRepository } from '../intelligence/insights.js';
 import { exportName, writeCsv } from './csv.js';
 import type { AssuranceManagement } from '../assurance/management.js';
-import { RULE, type AlertRepository, type Burst } from '../intelligence/alerts.js';
+import { burstOf, RULE, type AlertRepository, type Burst } from '../intelligence/alerts.js';
 import type { CorrelationRepository } from '../intelligence/correlation.js';
 import type { DetectionSettingsRepository } from '../intelligence/detection.js';
 import { MAX_COUNT, type EventRepository, type EventSearch } from '../intelligence/events.js';
@@ -37,9 +37,9 @@ export function createRoutes({ statistics, events, insights, reports, alerts, co
   /** The shared address or session is looked up here, so that a caller never has to put it in an address. */
   const toSearch = async ({ eventType, relatedTo, relation, ...query }: Parameters<typeof toFilter>[0] & { eventType?: string[]; relatedTo?: string; relation?: 'source' | 'session' }): Promise<EventSearch> =>
     ({ filters: toFilter(query), eventTypes: eventType, related: relatedTo && relation ? found(await events.relation(relatedTo, relation)) : undefined });
-  const withBursts = async <T extends { alertId: string; observedFrom: string; observedTo: string; rule: { threshold: number } }>(items: T[]): Promise<Array<T & { failedLogins: Burst }>> => {
+  const withBursts = async <T extends Parameters<typeof burstOf>[0]>(items: T[]): Promise<Array<T & { failedLogins: Burst }>> => {
     const bursts = await alerts.bursts(items.map(({ alertId }) => alertId));
-    return items.map((alert) => ({ ...alert, failedLogins: bursts[alert.alertId] ?? { count: alert.rule.threshold, countIsMinimum: true, lastAt: alert.observedTo, offsetsMs: [] } }));
+    return items.map((alert) => ({ ...alert, failedLogins: burstOf(alert, bursts) }));
   };
 
   /** Always today and the six days before it, whatever period the page shows. */
@@ -160,7 +160,9 @@ export function createRoutes({ statistics, events, insights, reports, alerts, co
   });
   router.get('/detection-settings/revisions', async (request, response) => {
     parse(emptyQuery, request.query);
-    response.json({ items: await settings.history(MAX_REVISIONS) });
+    // One more than is shown, to learn whether the list is cut.
+    const revisions = await settings.history(MAX_REVISIONS + 1);
+    response.json({ items: revisions.slice(0, MAX_REVISIONS), truncated: revisions.length > MAX_REVISIONS });
   });
   router.put('/detection-settings', async (request, response) => {
     parse(emptyQuery, request.query);

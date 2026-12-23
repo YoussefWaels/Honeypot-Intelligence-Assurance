@@ -89,7 +89,7 @@ export class ApiClient {
   correlations(alertId: string, query: Query): Promise<Correlations> { return this.get(`/alerts/${id(alertId)}/correlations`, query); }
   alerts(query: Query): Promise<AlertPage> { return this.get('/alerts', query); }
   detectionSettings(): Promise<DetectionSettings> { return this.get('/detection-settings'); }
-  settingsHistory(): Promise<{ items: RuleRevision[] }> { return this.get('/detection-settings/revisions'); }
+  settingsHistory(): Promise<{ items: RuleRevision[]; truncated: boolean }> { return this.get('/detection-settings/revisions'); }
   /** Refused with `settings_changed` if `baseRevisionId` is no longer in use. */
   saveSettings(settings: Pick<RuleRevision, 'enabled' | 'threshold' | 'windowSeconds'> & { baseRevisionId: string }): Promise<DetectionSettings> { return this.request('PUT', '/detection-settings', settings); }
 

@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import pg from 'pg';
 import { labInstances } from '../assurance/lab.js';
+import { EXPECTED_CHECKS } from '../assurance/check-catalog.js';
+import { AssessmentRequestRepository } from '../assurance/management.js';
 import { AssuranceRepository } from '../assurance/repository.js';
 import { hashPassword } from '../auth/password.js';
 import { SessionRepository, UserRepository } from '../auth/repository.js';
@@ -208,9 +210,28 @@ async function main(): Promise<void> {
     assert.deepEqual((await call('GET', `/honeypots/${ssh.instanceId}/assessments?limit=1`, 200)).nextBefore, second);
     assert.equal((await call('GET', `/honeypots/${ssh.instanceId}/assessments?before=${second}`, 200)).items[0].assessmentId, first);
     assert.deepEqual((await call('GET', `/assessments/comparison?first=${second}&second=${first}`, 200)).checks.map((c: Json) => c.change), ['worsened', 'worsened']);
-    assert.equal((await call('GET', `/assessments/${first}`, 200)).overallResult, 'Passed');
+    // Stored as passed, but with two of the fifteen expected checks.
+    assert.equal((await call('GET', `/assessments/${first}`, 200)).overallResult, 'Not Assessed');
+    assert.deepEqual((await call('GET', `/honeypots/${ssh.instanceId}/assessments`, 200)).items.map((item: Json) => item.overallResult), ['Failed', 'Not Assessed']);
+    const claimed = async (checks: readonly string[]): Promise<Json> => {
+      const request = await call('POST', `/honeypots/${http.instanceId}/assessment-requests`, 202), at = new Date().toISOString();
+      const { assessmentId } = (await new AssessmentRequestRepository(app).claim([http.instanceId], 60_000))!;
+      for (const checkId of checks) await assurance.record(assessmentId, { checkId, category: 'health', status: 'Passed', startedAt: at, endedAt: at, evidence: { a: 1 }, recommendation: null });
+      assert.equal(await assurance.complete(assessmentId, 'Passed', checks.length), true);
+      const results = [(await call('GET', `/assessment-requests/${request.requestId}`, 200)).overallResult, (await latestRequest(http.instanceId))?.overallResult, (await call('GET', `/honeypots/${http.instanceId}/assessments`, 200)).items[0].overallResult,
+        (await call('GET', `/honeypots/${http.instanceId}`, 200)).latestAssessment.overallResult, (await reportFor()).assurance[1].assessment.overallResult];
+      assert.equal(new Set(results).size, 1, `Results differ: ${results.join(', ')}`);
+      return results[0];
+    };
+    assert.equal(await claimed(EXPECTED_CHECKS.slice(0, 13)), 'Not Assessed');
+    assert.equal(await claimed(EXPECTED_CHECKS), 'Passed');
     await admin.query("UPDATE hia.assessments SET started_at = started_at - interval '3 days', completed_at = completed_at - interval '2 days'");
     assert.deepEqual(await call('GET', `/honeypots/${ssh.instanceId}`, 200).then((h) => [h.status, h.statusReason]), ['unknown', 'outdated']);
+
+    // The logins of an alert can later be labelled as test activity. The alert stays, so the report must still open.
+    await admin.query(`INSERT INTO hia.test_activities(activity_id, purpose, instance_id, source_ip, starts_at, ends_at) VALUES (gen_random_uuid(), 'experiment', $1, '192.0.2.50', $2::timestamptz, $2::timestamptz + interval '1 minute')`, [ssh.instanceId, new Date(base - 1000).toISOString()]);
+    const relabelled = (await reportFor()).alerts as Json[];
+    assert.deepEqual(relabelled.map((a) => [a.alertId, a.failedLogins]), [[alert.alertId, { count: 5, countIsMinimum: true, lastAt: alert.observedTo, offsetsMs: [] }]]);
 
     // One source that keeps coming back raises many alerts. Their failed logins must still be counted well within the query limit. The dates are after the test labels, as in real use.
     await admin.query(`CREATE TEMP TABLE persistent AS SELECT gen_random_uuid() AS id, n, timestamptz '2030-01-10T00:00:00Z' + (n / 50) * interval '10 minutes' + (n % 50) * interval '1 second' AS at FROM generate_series(0, 4999) n;
@@ -225,6 +246,20 @@ async function main(): Promise<void> {
     console.log(`Alerts of a persistent source: ${took} ms`);
     assert.ok(took < 5000, `Alerts of a persistent source took ${took} ms`);
     assert.deepEqual([many.items.length, new Set(many.items.map((item: Json) => item.failedLogins.count))], [100, new Set([50])]);
+
+    // A list masks a message like the details do, also when only the whole event shows what is secret.
+    const nested = await save(ssh, { eventid: 'cowrie.command.input', timestamp: new Date(base + 2000).toISOString(), src_ip: '192.0.2.80', session: 'm1', input: 'x', message: `CMD: use ${CAPTURED} now`, details: { api_token: CAPTURED } });
+    const long = await save(ssh, { eventid: 'cowrie.command.input', timestamp: new Date(base + 2100).toISOString(), src_ip: '192.0.2.80', session: 'm2', input: 'x', message: `CMD: echo root:${CAPTURED} ${'#'.repeat(3000)} | chpasswd` });
+    const listed = (await call('GET', '/events?sourceIp=192.0.2.80&order=oldest', 200)).items as Json[];
+    assert.deepEqual(listed.map((e) => [e.eventId, e.message]), [[nested, 'CMD: use [masked] now'], [long, '[masked]']]);
+    for (const e of listed) assert.equal(e.message, (await call('GET', `/events/${e.eventId as string}`, 200)).message);
+
+    // Lists that end at 50 say so.
+    await admin.query(`CREATE TEMP TABLE kinds AS SELECT gen_random_uuid() AS id, n FROM generate_series(1, 51) n;
+      INSERT INTO hia.raw_events(publication_id, source_id, honeypot_type, received_at, envelope_version, raw_event) SELECT id, '${ssh.sourceId}', 'cowrie', '${new Date(base).toISOString()}', 1, '"x"' FROM kinds;
+      INSERT INTO hia.normalized_events(raw_event_id, original_event_type, category, protocol, source_ip, attributes, analysis_pending) SELECT id, 'kind-' || n, 'other', 'p' || n, '192.0.2.81', '{}', false FROM kinds`);
+    const cut = await reportFor();
+    assert.deepEqual([cut.eventTypes.length, cut.eventTypesTruncated, cut.services.length, cut.servicesTruncated, empty.eventTypesTruncated, empty.servicesTruncated], [50, true, 50, true, false, false]);
 
     // Sessions end by signing out, idling, reaching the absolute limit, or a password change.
     await call('POST', '/auth/sign-out', 204); cookie = `hia_session=${token}`; await call('GET', '/auth/session', 401);

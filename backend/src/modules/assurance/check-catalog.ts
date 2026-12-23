@@ -16,6 +16,9 @@ const CATALOG: Readonly<Record<string, readonly [title: string, explanation: str
   'pipeline.event-collection': ['Test event collection', 'Does a labelled test event travel from the honeypot to a correct normalized record?'],
   'pipeline.collection-gaps': ['Collection gaps', 'Is every event in the honeypot\'s recent log stored exactly once?'],
 };
+/** The checks of a full assessment. One that lacks any of them, such as one by an earlier version, is never shown as passed. */
+export const EXPECTED_CHECKS: readonly string[] = Object.keys(CATALOG);
+export const missingChecks = (checkIds: readonly string[]): string[] => EXPECTED_CHECKS.filter((id) => !checkIds.includes(id));
 export function describeCheck(checkId: string): { title: string; explanation: string } {
   const [title, explanation] = Object.hasOwn(CATALOG, checkId) ? CATALOG[checkId]! : [checkId, 'No description is available for this check.'];
   return { title, explanation };
