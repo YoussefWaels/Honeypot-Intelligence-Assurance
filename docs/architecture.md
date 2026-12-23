@@ -110,4 +110,4 @@ The web API is a third process from the same codebase, beside ingestion and the 
 
 The same process serves the built React application from memory, so the browser uses one origin and no CORS. The build adds it to a separate image target; the images of ingestion and the worker do not contain it. The interface has no access of its own: all data comes through the signed-in API. See the [web interface guide](frontend.md).
 
-Controlled experiments and honeypot registration, editing and removal through the interface are outside the MVP and postponed.
+Controlled experiments and honeypot registration, editing and removal through the interface are outside the MVP and postponed; see [future work](srs-checklist.md#future-work).

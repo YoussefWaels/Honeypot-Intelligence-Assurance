@@ -203,4 +203,4 @@ An assessment started in the interface waits for the assessment runner. Start it
 python infrastructure/assurance/assess.py --watch
 ```
 
-**MVP scope.** The MVP covers attack intelligence and honeypot assurance. Controlled experiments (Phase 9) and registering, editing and removing honeypots through the interface are postponed SRS functions and are not implemented.
+**MVP scope.** The MVP covers attack intelligence and honeypot assurance. Controlled experiments (Phase 9) and registering, editing and removing honeypots through the interface are postponed SRS functions and are not implemented. They are listed as [future work](docs/srs-checklist.md#future-work).

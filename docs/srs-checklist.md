@@ -4,7 +4,7 @@ The state of all 67 requirements of the Software Requirements Specification on 2
 
 - **Done:** the acceptance criteria are met and were tested.
 - **Partly:** some of the criteria are met. The note says what is missing.
-- **Postponed:** left out of this version by a scope decision before Phase 10. Not implemented.
+- **Postponed:** left out of this version by a scope decision before Phase 10, confirmed on 23 December 2026. Not implemented. See [future work](#future-work).
 - **Not done:** not implemented.
 
 | Priority | Total | Done | Partly | Postponed | Not done |
@@ -122,3 +122,21 @@ The state of all 67 requirements of the Software Requirements Specification on 2
 | NFR-MAINT-01 | Independent adapters | Must | Done | [Common interface](event-normalization.md) with separate tests |
 | NFR-MAINT-02 | Documentation | Should | Done | [Setup](setup.md), [architecture](architecture.md), [event model and adapters](event-normalization.md) |
 | NFR-PORT-01 | Docker deployment on Linux | Must | Partly | The [setup guide](setup.md) was tested with Docker Desktop on Windows. A native Linux host was not tested |
+
+## Future work
+
+The postponed requirements. Phase 9 was skipped, so none of this exists in the code beyond what the last column says.
+
+| Priority | Requirement | What exists already |
+| --- | --- | --- |
+| Must | HM-FR-01 Register existing honeypots | A setup command for the two laboratory honeypots only |
+| Must | HM-FR-09 Remove a registration and keep its events | Nothing |
+| Must | EM-FR-01 Create and update experiments | Nothing |
+| Must | EM-FR-02 Select registered honeypots for an experiment | Nothing |
+| Must | EM-FR-03 Record an experiment's status and time period | Nothing |
+| Must | EM-FR-04 Link collected events to an experiment | [Test activity labels](assurance.md#test-activity-labels) accept the purpose `experiment` |
+| Should | HM-FR-06 Update integration settings | Nothing |
+| Should | EM-FR-05 Experiment notes and manual links | Nothing |
+| Should | EM-FR-06 Compare experiments | Nothing |
+
+All of them need a database migration and new permissions for the website's database role. Registering a honeypot also needs a safe way to issue its collector's credentials, which are now created on the host and are out of the website's reach.
