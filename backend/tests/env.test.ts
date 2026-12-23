@@ -7,7 +7,12 @@ const sourceRegistry = JSON.stringify([source]);
 describe('environment validation', () => {
   it('requires complete bounded non-admin database configuration', () => {
     expect(validateEnvironment({ DATABASE_HOST: 'postgres' }).success).toBe(false);
-    const db = { DATABASE_HOST: 'postgres', DATABASE_NAME: 'hia', DATABASE_USER: 'hia_app', DATABASE_PASSWORD_FILE: '/secret' };
+    const db = {
+      DATABASE_HOST: 'postgres',
+      DATABASE_NAME: 'hia',
+      DATABASE_USER: 'hia_app',
+      DATABASE_PASSWORD_FILE: '/secret',
+    };
     expect(validateEnvironment(db).success).toBe(true);
     expect(validateEnvironment({ ...db, DATABASE_USER: 'hia_admin' }).success).toBe(false);
     expect(validateEnvironment({ ...db, DATABASE_POOL_MAX: '6' }).success).toBe(false);
@@ -43,11 +48,19 @@ describe('environment validation', () => {
   });
 
   it('enables RabbitMQ with a source registry and a loopback listener', () => {
-    expect(validateEnvironment({
-      INGESTION_SINK: 'rabbitmq', INGESTION_SOURCES: sourceRegistry, HOST: '127.0.0.1',
-      RABBITMQ_HOST: 'rabbitmq', RABBITMQ_USER: 'hia-app', RABBITMQ_VHOST: 'hia', RABBITMQ_PASSWORD_FILE: '/run/password',
-    })).toMatchObject({
-      success: true, data: { INGESTION_SINK: 'rabbitmq', INGESTION_SOURCES: [source] },
+    expect(
+      validateEnvironment({
+        INGESTION_SINK: 'rabbitmq',
+        INGESTION_SOURCES: sourceRegistry,
+        HOST: '127.0.0.1',
+        RABBITMQ_HOST: 'rabbitmq',
+        RABBITMQ_USER: 'hia-app',
+        RABBITMQ_VHOST: 'hia',
+        RABBITMQ_PASSWORD_FILE: '/run/password',
+      }),
+    ).toMatchObject({
+      success: true,
+      data: { INGESTION_SINK: 'rabbitmq', INGESTION_SOURCES: [source] },
     });
   });
 
@@ -58,16 +71,32 @@ describe('environment validation', () => {
   it('requires a complete RabbitMQ configuration and accepts a file-based password', () => {
     expect(validateEnvironment({ RABBITMQ_HOST: 'rabbitmq' }).success).toBe(false);
     expect(validateEnvironment({ RABBITMQ_PORT: '5672' }).success).toBe(false);
-    expect(validateEnvironment({ RABBITMQ_HOST: 'rabbitmq', RABBITMQ_USER: 'hia-app',
-      RABBITMQ_VHOST: 'hia', RABBITMQ_PASSWORD_FILE: '/run/password', RABBITMQ_PORT: '5672' }).success).toBe(true);
+    expect(
+      validateEnvironment({
+        RABBITMQ_HOST: 'rabbitmq',
+        RABBITMQ_USER: 'hia-app',
+        RABBITMQ_VHOST: 'hia',
+        RABBITMQ_PASSWORD_FILE: '/run/password',
+        RABBITMQ_PORT: '5672',
+      }).success,
+    ).toBe(true);
   });
 
   it('allows TLS RabbitMQ ingestion with a file-based source registry', () => {
-    expect(validateEnvironment({ NODE_ENV: 'production', HOST: '0.0.0.0', INGESTION_SINK: 'rabbitmq',
-      INGESTION_SOURCES_FILE: '/run/sources.json', TLS_CERT_FILE: '/run/server.pem',
-      TLS_KEY_FILE: '/run/server-key.pem', RABBITMQ_HOST: 'rabbitmq', RABBITMQ_USER: 'hia-app',
-      RABBITMQ_VHOST: 'hia', RABBITMQ_PASSWORD_FILE: '/run/password',
-    }).success).toBe(true);
+    expect(
+      validateEnvironment({
+        NODE_ENV: 'production',
+        HOST: '0.0.0.0',
+        INGESTION_SINK: 'rabbitmq',
+        INGESTION_SOURCES_FILE: '/run/sources.json',
+        TLS_CERT_FILE: '/run/server.pem',
+        TLS_KEY_FILE: '/run/server-key.pem',
+        RABBITMQ_HOST: 'rabbitmq',
+        RABBITMQ_USER: 'hia-app',
+        RABBITMQ_VHOST: 'hia',
+        RABBITMQ_PASSWORD_FILE: '/run/password',
+      }).success,
+    ).toBe(true);
   });
 
   it.each([

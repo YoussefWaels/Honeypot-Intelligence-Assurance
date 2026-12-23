@@ -19,7 +19,11 @@ interface IngestionLocals {
 
 type IngestionHandler = RequestHandler<ParamsDictionary, unknown, unknown, Query, IngestionLocals>;
 
-export function createIngestionRouter({ sources, sink, deadlineMs = INGESTION_LIMITS.requestDeadlineMs }: IngestionOptions): Router {
+export function createIngestionRouter({
+  sources,
+  sink,
+  deadlineMs = INGESTION_LIMITS.requestDeadlineMs,
+}: IngestionOptions): Router {
   const router = Router();
   const authenticateSource = createSourceAuthenticator(sources);
   let activeRequests = 0;
@@ -100,21 +104,29 @@ export function createIngestionRouter({ sources, sink, deadlineMs = INGESTION_LI
         const result = recordSchema.safeParse(record);
         if (!result.success) {
           const issue = result.error.issues[0];
-          const code = issue?.message === 'event_too_large' || issue?.message === 'invalid_json'
-            ? issue.message
-            : 'invalid_record';
+          const code =
+            issue?.message === 'event_too_large' || issue?.message === 'invalid_json'
+              ? issue.message
+              : 'invalid_record';
           rejected.push({ index, code });
           continue;
         }
 
-        valid.push({ index, rawEvent: result.data.raw_event, ...result.data.log_offset !== undefined && { logOffset: result.data.log_offset } });
+        valid.push({
+          index,
+          rawEvent: result.data.raw_event,
+          ...(result.data.log_offset !== undefined && { logOffset: result.data.log_offset }),
+        });
       }
 
       let cursor = 0;
       if (performance.now() >= deadlineAt) controller.abort();
       const worker = async (): Promise<void> => {
         while (!controller.signal.aborted && cursor < valid.length) {
-          if (performance.now() >= deadlineAt) { controller.abort(); break; }
+          if (performance.now() >= deadlineAt) {
+            controller.abort();
+            break;
+          }
           const record = valid[cursor++]!;
           try {
             const { index, ...event } = record;
@@ -125,7 +137,9 @@ export function createIngestionRouter({ sources, sink, deadlineMs = INGESTION_LI
           }
         }
       };
-      const workers = Promise.all(Array.from({ length: Math.min(INGESTION_LIMITS.concurrentPublishes, valid.length) }, worker));
+      const workers = Promise.all(
+        Array.from({ length: Math.min(INGESTION_LIMITS.concurrentPublishes, valid.length) }, worker),
+      );
       const aborted = new Promise<void>((resolve) => {
         if (controller.signal.aborted) resolve();
         else controller.signal.addEventListener('abort', () => resolve(), { once: true });
@@ -133,25 +147,34 @@ export function createIngestionRouter({ sources, sink, deadlineMs = INGESTION_LI
       await Promise.race([workers, aborted]);
       if (performance.now() >= deadlineAt) controller.abort();
       if (response.destroyed || response.writableEnded) return;
-      const failed = valid.filter((record) => !confirmed.has(record.index))
+      const failed = valid
+        .filter((record) => !confirmed.has(record.index))
         .map((record) => ({ index: record.index, code: 'sink_unavailable' as const }));
-      response.status(failed.length > 0 || controller.signal.aborted ? 503 : 200)
+      response
+        .status(failed.length > 0 || controller.signal.aborted ? 503 : 200)
         .json({ accepted: confirmed.size, rejected, failed });
     };
 
-    router.post('/events', authenticate, requireJson, admit, express.json({
-      limit: INGESTION_LIMITS.requestBytes,
-      inflate: false,
-      strict: true,
-      verify(_request, _response, buffer, encoding) {
-        if (encoding !== 'utf-8') {
-          throw Object.assign(new Error('Unsupported JSON charset'), { type: 'charset.unsupported' });
-        }
-        if (!isUtf8(buffer)) {
-          throw new Error('Invalid UTF-8 JSON body');
-        }
-      },
-    }), ingest);
+    router.post(
+      '/events',
+      authenticate,
+      requireJson,
+      admit,
+      express.json({
+        limit: INGESTION_LIMITS.requestBytes,
+        inflate: false,
+        strict: true,
+        verify(_request, _response, buffer, encoding) {
+          if (encoding !== 'utf-8') {
+            throw Object.assign(new Error('Unsupported JSON charset'), { type: 'charset.unsupported' });
+          }
+          if (!isUtf8(buffer)) {
+            throw new Error('Invalid UTF-8 JSON body');
+          }
+        },
+      }),
+      ingest,
+    );
   }
 
   // Body parser errors may contain the original request. Only return fixed error codes.

@@ -3,7 +3,11 @@ import type pg from 'pg';
 import { PublicationConflictError } from '../database/repository.js';
 
 export type QuarantineReason = 'invalid_envelope' | 'publication_conflict' | 'unpersistable_envelope';
-export interface RejectedMessage { content: Buffer; messageId: unknown; reason: QuarantineReason }
+export interface RejectedMessage {
+  content: Buffer;
+  messageId: unknown;
+  reason: QuarantineReason;
+}
 
 // Data PostgreSQL can never store: bad text, encoding, NUL, or out-of-range dates. All other errors are retried.
 const PERMANENT_CODES = new Set(['22P02', '22P05', '22021', '22007', '22008']);
@@ -26,13 +30,28 @@ export class QuarantineRepository {
     try {
       const parsed: unknown = JSON.parse(message.content.toString('utf8'));
       if (parsed && typeof parsed === 'object') fields = parsed as Record<string, unknown>;
-    } catch { /* Not JSON: the bytes are still preserved. */ }
-    const hash = createHash('sha256').update(JSON.stringify(message.messageId ?? null)).update('\n').update(message.content).digest();
-    await this.db.query(`INSERT INTO hia.quarantined_messages
+    } catch {
+      /* Not JSON: the bytes are still preserved. */
+    }
+    const hash = createHash('sha256')
+      .update(JSON.stringify(message.messageId ?? null))
+      .update('\n')
+      .update(message.content)
+      .digest();
+    await this.db.query(
+      `INSERT INTO hia.quarantined_messages
       (delivery_sha256, reason, message_id, event_id, source_id, source_type, content)
       VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
-    [hash, message.reason, identifier(message.messageId), identifier(fields.eventId), identifier(fields.sourceId),
-      identifier(fields.sourceType), message.content]);
+      [
+        hash,
+        message.reason,
+        identifier(message.messageId),
+        identifier(fields.eventId),
+        identifier(fields.sourceId),
+        identifier(fields.sourceType),
+        message.content,
+      ],
+    );
   }
   async count(): Promise<number> {
     return Number((await this.db.query('SELECT count(*) AS n FROM hia.quarantined_messages')).rows[0].n);

@@ -9,5 +9,11 @@ export default defineConfig({
   // The content security policy allows no inline or data: resources.
   build: { assetsInlineLimit: 0, chunkSizeWarningLimit: 800 },
   server: { host: '127.0.0.1', port: 5173, strictPort: true, proxy: { '/api': 'http://127.0.0.1:3100' } },
-  test: { environment: 'jsdom', include: ['tests/**/*.test.tsx'], setupFiles: ['tests/setup.ts'], env: { TZ: 'UTC' }, testTimeout: 20_000 },
+  test: {
+    environment: 'jsdom',
+    include: ['tests/**/*.test.tsx'],
+    setupFiles: ['tests/setup.ts'],
+    env: { TZ: 'UTC' },
+    testTimeout: 20_000,
+  },
 });

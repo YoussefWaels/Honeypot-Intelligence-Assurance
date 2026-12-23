@@ -1,9 +1,14 @@
 """Extend existing laboratory credentials without replacing Cowrie or TLS files."""
+
 from generate_secrets import DIRECTORY, OUTPUT_TEMPLATE
 from offline import run_offline
 
 
-SOURCE = 'template = ' + repr(OUTPUT_TEMPLATE.read_text(encoding='utf-8')) + '\n' + r'''
+SOURCE = (
+    "template = "
+    + repr(OUTPUT_TEMPLATE.read_text(encoding="utf-8"))
+    + "\n"
+    + r"""
 import hashlib, json, os, secrets
 from pathlib import Path
 os.umask(0o027)
@@ -43,11 +48,12 @@ else:
     with temporary.open('x') as file:
         json.dump(expected, file)
     os.replace(temporary, registry)
-'''
+"""
+)
 
 
-if __name__ == '__main__':
-    if not (DIRECTORY / 'sources.json').is_file():
-        raise SystemExit('Generate the existing Cowrie laboratory credentials first.')
+if __name__ == "__main__":
+    if not (DIRECTORY / "sources.json").is_file():
+        raise SystemExit("Generate the existing Cowrie laboratory credentials first.")
     run_offline(SOURCE, DIRECTORY)
-    print('Separate OpenCanary collector credentials and dual-source registry are ready.')
+    print("Separate OpenCanary collector credentials and dual-source registry are ready.")

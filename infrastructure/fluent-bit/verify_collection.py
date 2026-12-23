@@ -15,8 +15,16 @@ import uuid
 LAB = Path(__file__).resolve().parent
 sys.path.insert(0, str(LAB.parent / "cowrie"))
 from verify_runtime import (  # noqa: E402
-    COMPOSE, LOG_DIRECTORY, PYTHON, check_isolation, container_details, docker,
-    require, run_in_cowrie, volume_names, wait_for_ssh,
+    COMPOSE,
+    LOG_DIRECTORY,
+    PYTHON,
+    check_isolation,
+    container_details,
+    docker,
+    require,
+    run_in_cowrie,
+    volume_names,
+    wait_for_ssh,
 )
 
 VERIFICATION = [*COMPOSE, "--profile", "verification"]
@@ -27,7 +35,7 @@ COLLECTOR_PATH = "/cowrie-logs/cowrie.json"
 def source_rows(cowrie_id):
     source = f"""from pathlib import Path
 import sys
-sys.stdout.buffer.write(Path({(LOG_DIRECTORY + '/cowrie.json')!r}).read_bytes())
+sys.stdout.buffer.write(Path({(LOG_DIRECTORY + "/cowrie.json")!r}).read_bytes())
 """
     data = run_in_cowrie(cowrie_id, source)
     # Only completed LF-delimited records have been emitted by Cowrie.
@@ -42,8 +50,10 @@ def collected_rows(collector_id):
     for line in docker("logs", collector_id).split(b"\n"):
         if line.startswith(b"{"):
             record = json.loads(line)
-            require(set(record) == {"raw_event"} and isinstance(record["raw_event"], str),
-                    "Unexpected Fluent Bit output record")
+            require(
+                set(record) == {"raw_event"} and isinstance(record["raw_event"], str),
+                "Unexpected Fluent Bit output record",
+            )
             rows.append(record["raw_event"].encode("utf-8"))
     return rows
 
@@ -54,11 +64,16 @@ def wait_for_collection(collector_id, expected, unordered=False):
         actual = collected_rows(collector_id)
         if len(actual) >= len(expected):
             matches = Counter(actual) == Counter(expected) if unordered else actual == expected
-            require(matches, f"Raw-event mismatch: {sum((Counter(expected) - Counter(actual)).values())} missing, "
-                    f"{sum((Counter(actual) - Counter(expected)).values())} extra, or incorrect order")
+            require(
+                matches,
+                f"Raw-event mismatch: {sum((Counter(expected) - Counter(actual)).values())} missing, "
+                f"{sum((Counter(actual) - Counter(expected)).values())} extra, or incorrect order",
+            )
             return actual
-        require(time.monotonic() < deadline,
-                f"Collection timed out: received {len(actual)} of {len(expected)} expected records")
+        require(
+            time.monotonic() < deadline,
+            f"Collection timed out: received {len(actual)} of {len(expected)} expected records",
+        )
         time.sleep(0.5)
 
 
@@ -67,8 +82,10 @@ def remove_temporary_container(name):
     if name in remaining:
         # The UUID-based name identifies only the temporary test container.
         docker("rm", "-f", "-v", name)
-    require(name not in docker("ps", "-a", "--filter", f"name={name}", "--format", "{{.Names}}").decode().splitlines(),
-            "A temporary verification container remains")
+    require(
+        name not in docker("ps", "-a", "--filter", f"name={name}", "--format", "{{.Names}}").decode().splitlines(),
+        "A temporary verification container remains",
+    )
 
 
 def write_fixture(cowrie_image, volume, source, data=None):
@@ -76,13 +93,40 @@ def write_fixture(cowrie_image, volume, source, data=None):
     name = "hia-fluent-bit-writer-" + uuid.uuid4().hex[:12]
     try:
         docker(
-            "run", "--rm", "-i", "--pull", "never", "--name", name, "--network", "none",
-            "--user", "999:999", "--read-only", "--cap-drop", "ALL",
-            "--security-opt", "no-new-privileges:true", "--memory", "64m", "--memory-swap", "64m",
-            "--cpus", "0.1", "--pids-limit", "32",
-            "--tmpfs", "/cowrie/cowrie-git/var:ro,size=1m,noexec,nosuid,nodev",
-            "--mount", f"type=volume,source={volume},target=/cowrie/cowrie-git/etc",
-            "--entrypoint", PYTHON, cowrie_image, "-c", source, input_data=data,
+            "run",
+            "--rm",
+            "-i",
+            "--pull",
+            "never",
+            "--name",
+            name,
+            "--network",
+            "none",
+            "--user",
+            "999:999",
+            "--read-only",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges:true",
+            "--memory",
+            "64m",
+            "--memory-swap",
+            "64m",
+            "--cpus",
+            "0.1",
+            "--pids-limit",
+            "32",
+            "--tmpfs",
+            "/cowrie/cowrie-git/var:ro,size=1m,noexec,nosuid,nodev",
+            "--mount",
+            f"type=volume,source={volume},target=/cowrie/cowrie-git/etc",
+            "--entrypoint",
+            PYTHON,
+            cowrie_image,
+            "-c",
+            source,
+            input_data=data,
         )
     finally:
         remove_temporary_container(name)
@@ -106,21 +150,60 @@ def verify_fixture(image, cowrie_image):
 import sys
 Path('/cowrie/cowrie-git/etc/cowrie.json').write_bytes(sys.stdin.buffer.read())
 """
-        write_fixture(cowrie_image, volume, initial_write,
-                      b"\n".join([first, second, oversized, following]) + b"\n")
-        collector_id = docker(
-            "run", "-d", "--rm", "--pull", "never", "--name", name,
-            "--network", "none", "--user", "65532:65532", "--group-add", "999", "--read-only", "--cap-drop", "ALL",
-            "--security-opt", "no-new-privileges:true", "--memory", "128m", "--memory-swap", "128m",
-            "--cpus", "0.25", "--pids-limit", "64", "--volume", "/home/nonroot",
-            "--log-driver", "local", "--log-opt", "max-size=1m", "--log-opt", "max-file=2",
-            "--mount", f"type=volume,source={volume},target=/cowrie-logs,readonly",
-            "--mount", f"type=bind,source={LAB / 'verification.conf'},target={COLLECTOR_CONFIG},readonly",
-            image, "-c", COLLECTOR_CONFIG,
-        ).decode().strip()
+        write_fixture(cowrie_image, volume, initial_write, b"\n".join([first, second, oversized, following]) + b"\n")
+        collector_id = (
+            docker(
+                "run",
+                "-d",
+                "--rm",
+                "--pull",
+                "never",
+                "--name",
+                name,
+                "--network",
+                "none",
+                "--user",
+                "65532:65532",
+                "--group-add",
+                "999",
+                "--read-only",
+                "--cap-drop",
+                "ALL",
+                "--security-opt",
+                "no-new-privileges:true",
+                "--memory",
+                "128m",
+                "--memory-swap",
+                "128m",
+                "--cpus",
+                "0.25",
+                "--pids-limit",
+                "64",
+                "--volume",
+                "/home/nonroot",
+                "--log-driver",
+                "local",
+                "--log-opt",
+                "max-size=1m",
+                "--log-opt",
+                "max-file=2",
+                "--mount",
+                f"type=volume,source={volume},target=/cowrie-logs,readonly",
+                "--mount",
+                f"type=bind,source={LAB / 'verification.conf'},target={COLLECTOR_CONFIG},readonly",
+                image,
+                "-c",
+                COLLECTOR_CONFIG,
+            )
+            .decode()
+            .strip()
+        )
         expected = [first, second, following]
         wait_for_collection(collector_id, expected)
-        print("Fixture: exact whitespace, field order, Unicode and timestamp preservation; oversized line skipped", flush=True)
+        print(
+            "Fixture: exact whitespace, field order, Unicode and timestamp preservation; oversized line skipped",
+            flush=True,
+        )
 
         new_file_line = new_file + b"\n"
         late_line = late + b"\n"
@@ -149,13 +232,41 @@ with socket.create_connection((sys.argv[1], 2222), timeout=5) as connection:
 """
     try:
         docker(
-            "run", "--rm", "--pull", "never", "--name", name, "--network", network,
-            "--dns", "127.0.0.1", "--user", "999:999", "--read-only", "--cap-drop", "ALL",
-            "--security-opt", "no-new-privileges:true", "--memory", "64m", "--memory-swap", "64m",
-            "--cpus", "0.1", "--pids-limit", "32",
-            "--tmpfs", "/cowrie/cowrie-git/etc:ro,size=1m,noexec,nosuid,nodev",
-            "--tmpfs", "/cowrie/cowrie-git/var:ro,size=1m,noexec,nosuid,nodev",
-            "--entrypoint", PYTHON, image, "-c", client, address,
+            "run",
+            "--rm",
+            "--pull",
+            "never",
+            "--name",
+            name,
+            "--network",
+            network,
+            "--dns",
+            "127.0.0.1",
+            "--user",
+            "999:999",
+            "--read-only",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges:true",
+            "--memory",
+            "64m",
+            "--memory-swap",
+            "64m",
+            "--cpus",
+            "0.1",
+            "--pids-limit",
+            "32",
+            "--tmpfs",
+            "/cowrie/cowrie-git/etc:ro,size=1m,noexec,nosuid,nodev",
+            "--tmpfs",
+            "/cowrie/cowrie-git/var:ro,size=1m,noexec,nosuid,nodev",
+            "--entrypoint",
+            PYTHON,
+            image,
+            "-c",
+            client,
+            address,
         )
     finally:
         remove_temporary_container(name)
@@ -165,12 +276,14 @@ def wait_for_connection(cowrie_id, previous):
     deadline = time.monotonic() + 10
     while True:
         current = source_rows(cowrie_id)
-        require(current[:len(previous)] == previous, "Source log changed or rotated during the controlled test")
-        events = [json.loads(row) for row in current[len(previous):]]
+        require(current[: len(previous)] == previous, "Source log changed or rotated during the controlled test")
+        events = [json.loads(row) for row in current[len(previous) :]]
         ids = [event["eventid"] for event in events]
         if "cowrie.session.closed" in ids:
-            require(ids == ["cowrie.session.connect", "cowrie.session.closed"],
-                    "Expected only one harmless connection and closure")
+            require(
+                ids == ["cowrie.session.connect", "cowrie.session.closed"],
+                "Expected only one harmless connection and closure",
+            )
             require(events[0]["session"] == events[1]["session"], "Connection events have different sessions")
             return current, events[0]["session"]
         require(time.monotonic() < deadline, "Cowrie did not record the connection and closure")
@@ -183,17 +296,32 @@ def collector_details(configuration):
     collector = json.loads(docker("inspect", collector_id))[0]
     image_id = json.loads(docker("image", "inspect", configuration["services"]["fluent-bit"]["image"]))[0]["Id"]
     host = collector["HostConfig"]
-    require(collector["State"]["Running"] and collector["Image"] == image_id, "Collector is not running the pinned image")
-    require(host["NetworkMode"] == "none" and set(collector["NetworkSettings"]["Networks"]) <= {"none"},
-            "Collector has network connectivity")
-    require(not host["PortBindings"] and not host["PublishAllPorts"] and not host["Privileged"],
-            "Collector has host port bindings or privileges")
-    require(collector["Config"]["User"] == "65532:65532" and host["GroupAdd"] == ["999"] and host["ReadonlyRootfs"],
-            "Collector's non-root or filesystem configuration differs")
-    require(host["CapDrop"] == ["ALL"] and not host["CapAdd"] and not host["Devices"]
-            and "no-new-privileges:true" in host["SecurityOpt"], "Collector privilege controls differ")
-    require(host["Memory"] == host["MemorySwap"] == 128 * 1024**2 and host["NanoCpus"] == 250_000_000,
-            "Collector resource limits differ")
+    require(
+        collector["State"]["Running"] and collector["Image"] == image_id, "Collector is not running the pinned image"
+    )
+    require(
+        host["NetworkMode"] == "none" and set(collector["NetworkSettings"]["Networks"]) <= {"none"},
+        "Collector has network connectivity",
+    )
+    require(
+        not host["PortBindings"] and not host["PublishAllPorts"] and not host["Privileged"],
+        "Collector has host port bindings or privileges",
+    )
+    require(
+        collector["Config"]["User"] == "65532:65532" and host["GroupAdd"] == ["999"] and host["ReadonlyRootfs"],
+        "Collector's non-root or filesystem configuration differs",
+    )
+    require(
+        host["CapDrop"] == ["ALL"]
+        and not host["CapAdd"]
+        and not host["Devices"]
+        and "no-new-privileges:true" in host["SecurityOpt"],
+        "Collector privilege controls differ",
+    )
+    require(
+        host["Memory"] == host["MemorySwap"] == 128 * 1024**2 and host["NanoCpus"] == 250_000_000,
+        "Collector resource limits differ",
+    )
     expected_mounts = {
         ("volume", configuration["volumes"]["cowrie_logs"]["name"], "/cowrie-logs", False),
         ("volume", configuration["volumes"]["fluent_bit_verify_state"]["name"], "/home/nonroot", True),
@@ -224,8 +352,10 @@ def main():
     address = check_isolation(cowrie, network, cowrie_image_id)
     collector = collector_details(configuration)
     collector_id = collector["Id"]
-    require(volume_names(cowrie)[LOG_DIRECTORY] == configuration["volumes"]["cowrie_logs"]["name"],
-            "Collector's source is not the running Cowrie log volume")
+    require(
+        volume_names(cowrie)[LOG_DIRECTORY] == configuration["volumes"]["cowrie_logs"]["name"],
+        "Collector's source is not the running Cowrie log volume",
+    )
 
     verify_fixture(configuration["services"]["fluent-bit"]["image"], cowrie_image)
     original = source_rows(cowrie["Id"])
@@ -259,18 +389,28 @@ def main():
     time.sleep(3)  # Allow additional flush/refresh cycles with the source idle.
     require(collected_rows(collector_id) == after_stop, "Duplicate or missing records after clean restart")
     require(source_rows(cowrie["Id"]) == after_stop, "Unexpected source activity during restart verification")
-    print(f"Restart: {len(after_stop) - len(before_stop)} offline records from session {offline_session} collected", flush=True)
-    print(f"Final equality: {len(after_stop)}/{len(after_stop)} exact raw_event matches; zero extra records", flush=True)
+    print(
+        f"Restart: {len(after_stop) - len(before_stop)} offline records from session {offline_session} collected",
+        flush=True,
+    )
+    print(
+        f"Final equality: {len(after_stop)}/{len(after_stop)} exact raw_event matches; zero extra records", flush=True
+    )
 
     cowrie_after = container_details()
-    require(cowrie_after["Id"] == cowrie["Id"] and volume_names(cowrie_after) == volume_names(cowrie),
-            "Cowrie container or volumes changed")
+    require(
+        cowrie_after["Id"] == cowrie["Id"] and volume_names(cowrie_after) == volume_names(cowrie),
+        "Cowrie container or volumes changed",
+    )
     check_isolation(cowrie_after, network, cowrie_image_id)
     wait_for_ssh(cowrie_after["Id"])
     require(not after["State"]["OOMKilled"] and not cowrie_after["State"]["OOMKilled"], "A service was OOM-killed")
     print("Cowrie SSH listener, container ID, volume mounts and original isolation controls retained")
-    print(docker("stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}} {{.CPUPerc}}",
-                 collector_id, cowrie["Id"]).decode().strip())
+    print(
+        docker("stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}} {{.CPUPerc}}", collector_id, cowrie["Id"])
+        .decode()
+        .strip()
+    )
     print("Stage 2.3 verification passed")
 
 

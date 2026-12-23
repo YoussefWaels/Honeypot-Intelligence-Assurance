@@ -8,7 +8,8 @@ import { millis } from '../database/sql.js';
 export const MAX_ACTIVITY_SECONDS = 600;
 
 const time = (event: string, raw: string): string => `COALESCE(${event}.occurred_at, ${raw}.received_at)`;
-const during = (event: string, raw: string): string => `${time(event, raw)} >= t.starts_at AND ${time(event, raw)} < t.ends_at`;
+const during = (event: string, raw: string): string =>
+  `${time(event, raw)} >= t.starts_at AND ${time(event, raw)} < t.ends_at`;
 /** The whole value of a client-supplied field must be the marker; text that merely contains it does not match. */
 const carriesMarker = (event: string): string => `t.marker IN (${event}.attributes->>'username',
         ${event}.attributes#>>'{logdata,USERNAME}', ${event}.attributes#>>'{logdata,USERAGENT}')`;
@@ -25,19 +26,27 @@ export const testActivitySql = `EXISTS (SELECT 1 FROM hia.test_activities t JOIN
         WHERE m.session_id = n.session_id AND m.source_ip = n.source_ip AND mr.source_id = r.source_id
           AND mr.honeypot_type = r.honeypot_type AND ${during('m', 'mr')} AND ${carriesMarker('m')}))))`;
 
-const activitySchema = z.strictObject({
-  purpose: z.enum(['service-probe', 'controlled-interaction', 'experiment']),
-  instanceId: z.string().min(1),
-  /** Required unless the activity is an experiment. */
-  assessmentId: z.uuid().nullable(),
-  /** Match one client address, or generate a one-time marker for the client to send. */
-  match: z.union([z.strictObject({ address: z.string().refine((s) => isIP(s) !== 0) }), z.literal('marker')]),
-  seconds: z.number().int().min(1).max(MAX_ACTIVITY_SECONDS),
-}).refine((a) => a.purpose === 'experiment' || a.assessmentId !== null, 'An assessment is required');
+const activitySchema = z
+  .strictObject({
+    purpose: z.enum(['service-probe', 'controlled-interaction', 'experiment']),
+    instanceId: z.string().min(1),
+    /** Required unless the activity is an experiment. */
+    assessmentId: z.uuid().nullable(),
+    /** Match one client address, or generate a one-time marker for the client to send. */
+    match: z.union([z.strictObject({ address: z.string().refine((s) => isIP(s) !== 0) }), z.literal('marker')]),
+    seconds: z.number().int().min(1).max(MAX_ACTIVITY_SECONDS),
+  })
+  .refine((a) => a.purpose === 'experiment' || a.assessmentId !== null, 'An assessment is required');
 export type TestActivityInput = z.infer<typeof activitySchema>;
 export interface TestActivity {
-  activityId: string; purpose: TestActivityInput['purpose']; instanceId: string; assessmentId: string | null;
-  marker: string | null; address: string | null; startsAt: string; endsAt: string;
+  activityId: string;
+  purpose: TestActivityInput['purpose'];
+  instanceId: string;
+  assessmentId: string | null;
+  marker: string | null;
+  address: string | null;
+  startsAt: string;
+  endsAt: string;
 }
 
 const columns = `activity_id::text AS "activityId", purpose, instance_id AS "instanceId", assessment_id::text AS "assessmentId",
@@ -51,19 +60,30 @@ export class TestActivityRepository {
    */
   async record(input: TestActivityInput): Promise<TestActivity> {
     const a = activitySchema.parse(input);
-    const result = await this.db.query(`INSERT INTO hia.test_activities
+    const result = await this.db.query(
+      `INSERT INTO hia.test_activities
       (activity_id, purpose, instance_id, assessment_id, marker, source_ip, ends_at)
       SELECT $1::uuid, $2::text, $3::text, $4::uuid, $5::text, $6::inet, clock_timestamp() + $7::integer * interval '1 second'
       WHERE $4::uuid IS NULL OR EXISTS (SELECT 1 FROM hia.assessments
         WHERE assessment_id = $4 AND instance_id = $3 AND state = 'running' AND clock_timestamp() < expires_at)
       RETURNING ${columns}`,
-    [randomUUID(), a.purpose, a.instanceId, a.assessmentId, a.match === 'marker' ? `hia-test-${randomBytes(16).toString('hex')}` : null,
-      a.match === 'marker' ? null : a.match.address, a.seconds]);
+      [
+        randomUUID(),
+        a.purpose,
+        a.instanceId,
+        a.assessmentId,
+        a.match === 'marker' ? `hia-test-${randomBytes(16).toString('hex')}` : null,
+        a.match === 'marker' ? null : a.match.address,
+        a.seconds,
+      ],
+    );
     if (!result.rowCount) throw new Error('Assessment is not running for this instance');
     return result.rows[0] as TestActivity;
   }
   async find(activityId: string): Promise<TestActivity | null> {
-    const result = await this.db.query(`SELECT ${columns} FROM hia.test_activities WHERE activity_id = $1`, [activityId]);
+    const result = await this.db.query(`SELECT ${columns} FROM hia.test_activities WHERE activity_id = $1`, [
+      activityId,
+    ]);
     return (result.rows[0] as TestActivity | undefined) ?? null;
   }
 }

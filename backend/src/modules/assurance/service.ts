@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import { checkTimeout, runCheck, validateChecks, type AssuranceCheck } from './checks.js';
-import { AssuranceError, identifierSchema, overallResult, type Assessment, type CheckStatus, type HoneypotInstance } from './model.js';
+import {
+  AssuranceError,
+  identifierSchema,
+  overallResult,
+  type Assessment,
+  type CheckStatus,
+  type HoneypotInstance,
+} from './model.js';
 import type { AssuranceRepository } from './repository.js';
 
 // Allowance for recording results on top of the checks' own time limits.
@@ -9,8 +16,15 @@ const RECORDING_MARGIN_MS = 60_000;
 export const COLLECTION_MS = 300_000;
 
 export class AssuranceService {
-  constructor(private readonly repository: Pick<AssuranceRepository, 'find' | 'isRemoved' | 'start' | 'record' | 'complete' | 'interrupt' | 'get'>,
-    private readonly checks: readonly AssuranceCheck[]) { validateChecks(checks); }
+  constructor(
+    private readonly repository: Pick<
+      AssuranceRepository,
+      'find' | 'isRemoved' | 'start' | 'record' | 'complete' | 'interrupt' | 'get'
+    >,
+    private readonly checks: readonly AssuranceCheck[],
+  ) {
+    validateChecks(checks);
+  }
 
   async getAssessment(assessmentId: string): Promise<Assessment> {
     const assessment = z.uuid().safeParse(assessmentId).success ? await this.repository.get(assessmentId) : null;
@@ -34,7 +48,8 @@ export class AssuranceService {
   async run(assessmentId: string, stop?: AbortSignal): Promise<Assessment> {
     const assessment = await this.getAssessment(assessmentId);
     const instance = await this.repository.find(assessment.instanceId);
-    if (!instance || assessment.state !== 'running' || assessment.checks.length) throw new AssuranceError('Assessment is not waiting to run');
+    if (!instance || assessment.state !== 'running' || assessment.checks.length)
+      throw new AssuranceError('Assessment is not waiting to run');
     return this.execute(assessment.assessmentId, instance, stop);
   }
 

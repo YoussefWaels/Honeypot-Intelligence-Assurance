@@ -1,4 +1,5 @@
 """Add a dedicated consumer identity without replacing existing credentials."""
+
 from generate_secrets import DIRECTORY
 from offline import run_offline
 
@@ -22,6 +23,6 @@ temporary = d / '.definitions-consumer.tmp'
 with temporary.open('x') as f: json.dump(x, f)
 os.replace(temporary, p)
 """
-if __name__ == '__main__':
+if __name__ == "__main__":
     run_offline(SOURCE, DIRECTORY)
-    print('Consumer credential prepared. Import definitions into the running broker as documented.')
+    print("Consumer credential prepared. Import definitions into the running broker as documented.")

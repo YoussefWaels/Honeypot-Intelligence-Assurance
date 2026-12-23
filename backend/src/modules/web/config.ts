@@ -3,11 +3,25 @@ import { databaseEnvironment } from '../database/pool.js';
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
 /** Exact origins of pages that may use the API. Plain HTTP is accepted only for this computer. */
-const originsSchema = z.string().max(1000).transform((value) => value.split(',').map((origin) => origin.trim())).pipe(z.array(z.string().refine((origin) => {
-  if (!URL.canParse(origin)) return false;
-  const url = new URL(origin);
-  return url.origin === origin && (url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK.has(url.hostname)));
-}, 'Invalid origin')).min(1).max(5));
+const originsSchema = z
+  .string()
+  .max(1000)
+  .transform((value) => value.split(',').map((origin) => origin.trim()))
+  .pipe(
+    z
+      .array(
+        z.string().refine((origin) => {
+          if (!URL.canParse(origin)) return false;
+          const url = new URL(origin);
+          return (
+            url.origin === origin &&
+            (url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK.has(url.hostname)))
+          );
+        }, 'Invalid origin'),
+      )
+      .min(1)
+      .max(5),
+  );
 
 export const webConfigSchema = z.object({
   HOST: z.string().trim().min(1).default('127.0.0.1'),

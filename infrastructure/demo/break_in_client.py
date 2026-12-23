@@ -1,4 +1,5 @@
 """The SSH client of break_in.py. Runs in a short-lived container on Cowrie's isolated network; settings arrive on standard input."""
+
 import json
 import socket
 import sys
@@ -44,7 +45,12 @@ class Session(connection.SSHConnection):
 
 class Client(transport.SSHClientTransport):
     def __init__(self, user, password):
-        self.user, self.password, self.accepted, self.closed = user.encode(), password.encode(), defer.Deferred(), defer.Deferred()
+        self.user, self.password, self.accepted, self.closed = (
+            user.encode(),
+            password.encode(),
+            defer.Deferred(),
+            defer.Deferred(),
+        )
 
     def verifyHostKey(self, key, fingerprint):
         # Nothing confidential is sent, and the network holds only the honeypot.

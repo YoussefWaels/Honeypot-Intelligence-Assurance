@@ -9,20 +9,44 @@ class FakeChannel extends EventEmitter {
   callbacks: Array<(error: Error | null) => void> = [];
   messages: Array<{ body: Buffer; options: { messageId: string; mandatory: boolean; persistent: boolean } }> = [];
   writable = true;
-  async assertExchange() { return {}; }
-  async assertQueue() { return {}; }
-  async bindQueue() { return {}; }
-  publish(_exchange: string, _key: string, body: Buffer,
-    options: { messageId: string; mandatory: boolean; persistent: boolean }, callback: (error: Error | null) => void) {
-    this.messages.push({ body, options }); this.callbacks.push(callback); return this.writable;
+  async assertExchange() {
+    return {};
+  }
+  async assertQueue() {
+    return {};
+  }
+  async bindQueue() {
+    return {};
+  }
+  publish(
+    _exchange: string,
+    _key: string,
+    body: Buffer,
+    options: { messageId: string; mandatory: boolean; persistent: boolean },
+    callback: (error: Error | null) => void,
+  ) {
+    this.messages.push({ body, options });
+    this.callbacks.push(callback);
+    return this.writable;
   }
 }
 class FakeConnection extends EventEmitter {
-  constructor(readonly channel: FakeChannel) { super(); }
-  async createConfirmChannel() { return this.channel; }
-  async close() { return; }
+  constructor(readonly channel: FakeChannel) {
+    super();
+  }
+  async createConfirmChannel() {
+    return this.channel;
+  }
+  async close() {
+    return;
+  }
 }
-const event = { sourceId: 'cowrie-lab', sourceType: 'cowrie', receivedAt: '2026-01-01T00:00:00.000Z', rawEvent: '{"raw":true}' };
+const event = {
+  sourceId: 'cowrie-lab',
+  sourceType: 'cowrie',
+  receivedAt: '2026-01-01T00:00:00.000Z',
+  rawEvent: '{"raw":true}',
+};
 const options = { hostname: 'rabbitmq', port: 5672, username: 'test', password: 'synthetic', vhost: 'hia' };
 let channel: FakeChannel;
 let publisher: RabbitPublisher;
@@ -34,13 +58,20 @@ beforeEach(async () => {
   publisher.start();
   await vi.waitFor(() => expect(publisher.isReady()).toBe(true));
 });
-afterEach(async () => { await publisher.close(); vi.useRealTimers(); vi.clearAllMocks(); });
+afterEach(async () => {
+  await publisher.close();
+  vi.useRealTimers();
+  vi.clearAllMocks();
+});
 
 describe('RabbitPublisher', () => {
   it('preserves the raw envelope and waits for a persistent, routable confirmation', async () => {
     let settled = false;
-    const result = publisher.accept(event).then(() => { settled = true; });
-    await Promise.resolve(); expect(settled).toBe(false);
+    const result = publisher.accept(event).then(() => {
+      settled = true;
+    });
+    await Promise.resolve();
+    expect(settled).toBe(false);
     const message = channel.messages[0]!;
     expect(message.options).toMatchObject({ mandatory: true, persistent: true });
     expect(JSON.parse(message.body.toString())).toEqual({ version: 1, eventId: message.options.messageId, ...event });
@@ -50,7 +81,8 @@ describe('RabbitPublisher', () => {
   it('sends the position in the log along', async () => {
     const result = publisher.accept({ ...event, logOffset: 0 });
     expect(JSON.parse(channel.messages[0]!.body.toString())).toMatchObject({ logOffset: 0 });
-    channel.callbacks[0]!(null); await result;
+    channel.callbacks[0]!(null);
+    await result;
   });
   it('rejects a negative confirmation and an unroutable return', async () => {
     const first = publisher.accept(event);
@@ -73,9 +105,12 @@ describe('RabbitPublisher', () => {
     channel.writable = false;
     const first = publisher.accept(event);
     await expect(publisher.accept(event)).rejects.toThrow();
-    channel.callbacks[0]!(null); await first;
-    channel.emit('drain'); channel.writable = true;
-    const next = publisher.accept(event); channel.callbacks[1]!(null);
+    channel.callbacks[0]!(null);
+    await first;
+    channel.emit('drain');
+    channel.writable = true;
+    const next = publisher.accept(event);
+    channel.callbacks[1]!(null);
     await expect(next).resolves.toBeUndefined();
   });
   it('bounds pending messages and rejects all on channel loss', async () => {

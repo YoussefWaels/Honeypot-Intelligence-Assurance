@@ -37,11 +37,30 @@ MAX_GAP_HOURS = 168
 WATCH_SECONDS = 3
 MAX_PROBE_BYTES = 64 * 1024
 # Environment variables, commands and labels are never requested from Docker.
-INSPECT = ('{"name":{{json .Name}},"state":{{json .State}},"restarts":{{.RestartCount}},"user":{{json .Config.User}},'
-           '"host":{{json .HostConfig}},"mounts":{{json .Mounts}},"networks":{{json .NetworkSettings.Networks}},'
-           '"ports":{{json .NetworkSettings.Ports}}}')
-SYSTEM_PATHS = ("/etc", "/proc", "/sys", "/dev", "/boot", "/root", "/home", "/var", "/run", "/usr", "/lib", "/bin", "/sbin",
-                "c:/windows", "c:/users", "c:/program files", "c:/programdata")
+INSPECT = (
+    '{"name":{{json .Name}},"state":{{json .State}},"restarts":{{.RestartCount}},"user":{{json .Config.User}},'
+    '"host":{{json .HostConfig}},"mounts":{{json .Mounts}},"networks":{{json .NetworkSettings.Networks}},'
+    '"ports":{{json .NetworkSettings.Ports}}}'
+)
+SYSTEM_PATHS = (
+    "/etc",
+    "/proc",
+    "/sys",
+    "/dev",
+    "/boot",
+    "/root",
+    "/home",
+    "/var",
+    "/run",
+    "/usr",
+    "/lib",
+    "/bin",
+    "/sbin",
+    "c:/windows",
+    "c:/users",
+    "c:/program files",
+    "c:/programdata",
+)
 
 
 def now():
@@ -56,16 +75,30 @@ def classify(source, destination, root=ROOT):
         return "docker-socket", None
     root = root.as_posix()
     if path.lower() == root.lower() or path.lower().startswith(root.lower() + "/"):
-        return "repository", path[len(root) + 1:] or "."
+        return "repository", path[len(root) + 1 :] or "."
     normalized = path.rstrip("/").lower()
-    if re.fullmatch(r"([a-z]:)?", normalized) or any(normalized == p or normalized.startswith(p + "/") for p in SYSTEM_PATHS):
+    if re.fullmatch(r"([a-z]:)?", normalized) or any(
+        normalized == p or normalized.startswith(p + "/") for p in SYSTEM_PATHS
+    ):
         return "system", None
     return "host", None
 
 
 def container(lab, service):
-    ids = docker("ps", "-aq", "--filter", f"label=com.docker.compose.project={lab.project}", "--filter",
-                 f"label=com.docker.compose.service={service}", "--filter", "label=com.docker.compose.oneoff=False").decode().split()
+    ids = (
+        docker(
+            "ps",
+            "-aq",
+            "--filter",
+            f"label=com.docker.compose.project={lab.project}",
+            "--filter",
+            f"label=com.docker.compose.service={service}",
+            "--filter",
+            "label=com.docker.compose.oneoff=False",
+        )
+        .decode()
+        .split()
+    )
     if not ids:
         return None
     if len(ids) > 1:
@@ -80,20 +113,47 @@ def container(lab, service):
             kind, source = classify(mount["Source"], mount["Destination"], lab.infrastructure.parent)
         else:
             kind, source = "other", None
-        mounts.append({"type": mount["Type"], "destination": mount["Destination"], "writable": mount["RW"], "kind": kind, "source": source})
+        mounts.append(
+            {
+                "type": mount["Type"],
+                "destination": mount["Destination"],
+                "writable": mount["RW"],
+                "kind": kind,
+                "source": source,
+            }
+        )
     # Configured bindings are included because they take effect whenever the container starts.
-    published = {(port, b.get("HostIp") or "", b.get("HostPort") or "")
-                 for ports in (host.get("PortBindings"), raw["ports"]) for port, bindings in (ports or {}).items() for b in bindings or []}
+    published = {
+        (port, b.get("HostIp") or "", b.get("HostPort") or "")
+        for ports in (host.get("PortBindings"), raw["ports"])
+        for port, bindings in (ports or {}).items()
+        for b in bindings or []
+    }
     return {
-        "name": raw["name"].lstrip("/"), "status": state["Status"], "health": (state.get("Health") or {}).get("Status"),
-        "restartCount": raw["restarts"], "oomKilled": state["OOMKilled"], "startedAt": state["StartedAt"], "user": raw["user"] or "",
-        "privileged": host["Privileged"], "capAdd": host.get("CapAdd") or [], "capDrop": host.get("CapDrop") or [],
-        "noNewPrivileges": any(o in ("no-new-privileges", "no-new-privileges:true") for o in host.get("SecurityOpt") or []),
-        "readOnlyRootFilesystem": host["ReadonlyRootfs"], "networkMode": host["NetworkMode"], "pidMode": host.get("PidMode") or "",
-        "publishAllPorts": host["PublishAllPorts"], "deviceCount": len(host.get("Devices") or []) + len(host.get("DeviceRequests") or []),
+        "name": raw["name"].lstrip("/"),
+        "status": state["Status"],
+        "health": (state.get("Health") or {}).get("Status"),
+        "restartCount": raw["restarts"],
+        "oomKilled": state["OOMKilled"],
+        "startedAt": state["StartedAt"],
+        "user": raw["user"] or "",
+        "privileged": host["Privileged"],
+        "capAdd": host.get("CapAdd") or [],
+        "capDrop": host.get("CapDrop") or [],
+        "noNewPrivileges": any(
+            o in ("no-new-privileges", "no-new-privileges:true") for o in host.get("SecurityOpt") or []
+        ),
+        "readOnlyRootFilesystem": host["ReadonlyRootfs"],
+        "networkMode": host["NetworkMode"],
+        "pidMode": host.get("PidMode") or "",
+        "publishAllPorts": host["PublishAllPorts"],
+        "deviceCount": len(host.get("Devices") or []) + len(host.get("DeviceRequests") or []),
         "publishedPorts": [{"containerPort": p, "hostIp": ip, "hostPort": hp} for p, ip, hp in sorted(published)],
-        "networks": sorted(raw["networks"] or {}), "mounts": mounts,
-        "memoryBytes": host.get("Memory") or 0, "nanoCpus": host.get("NanoCpus") or 0, "pidsLimit": host.get("PidsLimit") or 0,
+        "networks": sorted(raw["networks"] or {}),
+        "mounts": mounts,
+        "memoryBytes": host.get("Memory") or 0,
+        "nanoCpus": host.get("NanoCpus") or 0,
+        "pidsLimit": host.get("PidsLimit") or 0,
     }
 
 
@@ -110,29 +170,87 @@ def ask(details, source):
 def snapshot(lab, instance_id):
     captured = now()
     honeypot, collector = lab.services(instance_id)
-    found = {role: container(lab, service) for role, service in (
-        ("honeypot", honeypot), ("collector", collector), ("backend", lab.backend), ("worker", lab.worker),
-        ("postgres", "postgres"), ("rabbitmq", "rabbitmq"))}
+    found = {
+        role: container(lab, service)
+        for role, service in (
+            ("honeypot", honeypot),
+            ("collector", collector),
+            ("backend", lab.backend),
+            ("worker", lab.worker),
+            ("postgres", "postgres"),
+            ("rabbitmq", "rabbitmq"),
+        )
+    }
     networks = {}
     for name in found["honeypot"]["networks"] if found["honeypot"] else []:
         if name in ("host", "none"):
             continue
-        raw = json.loads(docker("network", "inspect", name, "--format", '{"internal":{{json .Internal}},"containers":{{json .Containers}}}'))
-        networks[name] = {"internal": raw["internal"], "members": sorted(c["Name"] for c in (raw["containers"] or {}).values())}
-    worker = ask(found["worker"], "Promise.all(['ready','analysis'].map(p=>fetch('http://127.0.0.1:3001/'+p).then(r=>r.json())))"
-                                  ".then(([r,a])=>console.log(JSON.stringify({worker:String(r.worker),database:String(r.database),analysis:String(a.analysis)})))")
+        raw = json.loads(
+            docker(
+                "network",
+                "inspect",
+                name,
+                "--format",
+                '{"internal":{{json .Internal}},"containers":{{json .Containers}}}',
+            )
+        )
+        networks[name] = {
+            "internal": raw["internal"],
+            "members": sorted(c["Name"] for c in (raw["containers"] or {}).values()),
+        }
+    worker = ask(
+        found["worker"],
+        "Promise.all(['ready','analysis'].map(p=>fetch('http://127.0.0.1:3001/'+p).then(r=>r.json())))"
+        ".then(([r,a])=>console.log(JSON.stringify({worker:String(r.worker),database:String(r.database),analysis:String(a.analysis)})))",
+    )
     # Only IDs and types leave the backend container; token digests stay inside it.
-    sources = ask(found["backend"], "console.log(JSON.stringify(JSON.parse(require('fs').readFileSync(process.env.INGESTION_SOURCES_FILE,'utf8'))"
-                                    ".map(({id,type})=>({id,type}))))")
-    return {"version": 1, "capturedAt": captured, "instanceId": instance_id, "containers": found, "networks": networks,
-            "workerStatus": worker, "sources": sources}
+    sources = ask(
+        found["backend"],
+        "console.log(JSON.stringify(JSON.parse(require('fs').readFileSync(process.env.INGESTION_SOURCES_FILE,'utf8'))"
+        ".map(({id,type})=>({id,type}))))",
+    )
+    return {
+        "version": 1,
+        "capturedAt": captured,
+        "instanceId": instance_id,
+        "containers": found,
+        "networks": networks,
+        "workerStatus": worker,
+        "sources": sources,
+    }
 
 
 def isolated(network, image, *arguments, memory="96m", cpus="0.25", user="1000:1000"):
     """Arguments for a short-lived container without credentials, writable storage or privileges."""
-    return ["run", "--rm", "-i", "--pull", "never", "--network", network, "--user", user, "--read-only", "--cap-drop", "ALL",
-            "--security-opt", "no-new-privileges:true", "--memory", memory, "--memory-swap", memory, "--cpus", cpus, "--pids-limit", "32",
-            "--label", "hia.assurance=probe", *arguments[:-1], image, *arguments[-1]]
+    return [
+        "run",
+        "--rm",
+        "-i",
+        "--pull",
+        "never",
+        "--network",
+        network,
+        "--user",
+        user,
+        "--read-only",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges:true",
+        "--memory",
+        memory,
+        "--memory-swap",
+        memory,
+        "--cpus",
+        cpus,
+        "--pids-limit",
+        "32",
+        "--label",
+        "hia.assurance=probe",
+        *arguments[:-1],
+        image,
+        *arguments[-1],
+    ]
 
 
 def command(lab, *arguments):
@@ -145,8 +263,12 @@ def command(lab, *arguments):
 def probe(lab, instance, assessment_id):
     """Check ports from a container on the honeypot's network. It connects only after its address is labelled."""
     network = f"{lab.project}_{instance['connection']['network']}"
-    process = subprocess.Popen(["docker", *isolated(network, lab.image, "--entrypoint", "node", ["dist/modules/assurance/probe.js"])],
-                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    process = subprocess.Popen(
+        ["docker", *isolated(network, lab.image, "--entrypoint", "node", ["dist/modules/assurance/probe.js"])],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
     timer = threading.Timer(90, process.kill)
     timer.start()
     try:
@@ -173,13 +295,35 @@ def interact(lab, instance, activity):
     ports = {service["name"]: service["port"] for service in instance["expectedServices"]}
     name = next(name for name in INTERACTION_SERVICES if name in ports)
     script = Path(__file__).resolve().parent / "interaction.py"
-    settings = {"service": name, "host": instance["connection"]["host"], "port": ports[name], "marker": activity["marker"]}
-    return json.loads(docker(*isolated(
-        f"{lab.project}_{instance['connection']['network']}", CLIENT_IMAGE, "--mount", f"type=bind,source={script},target=/lab/interaction.py,readonly",
-        # The image declares these as volumes; empty read-only mounts avoid leaving anonymous ones behind.
-        "--tmpfs", "/cowrie/cowrie-git/etc:ro,size=1m", "--tmpfs", "/cowrie/cowrie-git/var:ro,size=1m",
-        "--entrypoint", "/cowrie/cowrie-env/bin/python3", ["/lab/interaction.py"], memory="128m", cpus="0.5", user="999:999"),
-        data=json.dumps(settings).encode(), timeout=60))
+    settings = {
+        "service": name,
+        "host": instance["connection"]["host"],
+        "port": ports[name],
+        "marker": activity["marker"],
+    }
+    return json.loads(
+        docker(
+            *isolated(
+                f"{lab.project}_{instance['connection']['network']}",
+                CLIENT_IMAGE,
+                "--mount",
+                f"type=bind,source={script},target=/lab/interaction.py,readonly",
+                # The image declares these as volumes; empty read-only mounts avoid leaving anonymous ones behind.
+                "--tmpfs",
+                "/cowrie/cowrie-git/etc:ro,size=1m",
+                "--tmpfs",
+                "/cowrie/cowrie-git/var:ro,size=1m",
+                "--entrypoint",
+                "/cowrie/cowrie-env/bin/python3",
+                ["/lab/interaction.py"],
+                memory="128m",
+                cpus="0.5",
+                user="999:999",
+            ),
+            data=json.dumps(settings).encode(),
+            timeout=60,
+        )
+    )
 
 
 def honeypot_log(lab, instance, containers, marker, since):
@@ -189,22 +333,55 @@ def honeypot_log(lab, instance, containers, marker, since):
         raise RuntimeError("honeypot or collector container is missing")
     volumes = {m["source"] for m in honeypot["mounts"] if m["kind"] == "volume"}
     logs = next(m["source"] for m in collector["mounts"] if m["kind"] == "volume" and m["source"] in volumes)
-    state = next(m["source"] for m in collector["mounts"] if m["kind"] == "volume" and m["destination"] == "/home/nonroot")
+    state = next(
+        m["source"] for m in collector["mounts"] if m["kind"] == "volume" and m["destination"] == "/home/nonroot"
+    )
     request = {"honeypotType": instance["honeypotType"], "from": since, "marker": marker}
-    return json.loads(docker(*isolated(
-        "none", lab.image, "--group-add", "999", "--group-add", "65534", "--mount", f"type=volume,source={logs},target=/logs,readonly,volume-nocopy",
-        "--mount", f"type=volume,source={state},target=/state,readonly,volume-nocopy", "--entrypoint", "node", ["dist/modules/assurance/log-reader.js"],
-        memory="256m", user="65532:65532"), data=json.dumps(request).encode(), timeout=120))
+    return json.loads(
+        docker(
+            *isolated(
+                "none",
+                lab.image,
+                "--group-add",
+                "999",
+                "--group-add",
+                "65534",
+                "--mount",
+                f"type=volume,source={logs},target=/logs,readonly,volume-nocopy",
+                "--mount",
+                f"type=volume,source={state},target=/state,readonly,volume-nocopy",
+                "--entrypoint",
+                "node",
+                ["dist/modules/assurance/log-reader.js"],
+                memory="256m",
+                user="65532:65532",
+            ),
+            data=json.dumps(request).encode(),
+            timeout=120,
+        )
+    )
 
 
 def deliveries(collector, since):
     """Count the collector's own delivery messages. Other log text is discarded."""
-    result = subprocess.run(["docker", "logs", "--timestamps", "--since", since, collector["name"]], capture_output=True, timeout=30)
+    result = subprocess.run(
+        ["docker", "logs", "--timestamps", "--since", since, collector["name"]], capture_output=True, timeout=30
+    )
     if result.returncode:
         raise RuntimeError("collector log unavailable")
-    found = re.findall(rb"^(\S+?)(?:\.(\d{3})\d*)?Z .*\[output:http:[^\]]*\] .*HTTP status=(\d{3})", result.stdout + b"\n" + result.stderr, re.MULTILINE)
-    accepted = sorted(f"{seconds.decode()}.{(ms or b'000').decode()}Z" for seconds, ms, status in found if status.startswith(b"2"))
-    return {"accepted": len(accepted), "failed": len(found) - len(accepted), "lastAcceptedAt": accepted[-1] if accepted else None}
+    found = re.findall(
+        rb"^(\S+?)(?:\.(\d{3})\d*)?Z .*\[output:http:[^\]]*\] .*HTTP status=(\d{3})",
+        result.stdout + b"\n" + result.stderr,
+        re.MULTILINE,
+    )
+    accepted = sorted(
+        f"{seconds.decode()}.{(ms or b'000').decode()}Z" for seconds, ms, status in found if status.startswith(b"2")
+    )
+    return {
+        "accepted": len(accepted),
+        "failed": len(found) - len(accepted),
+        "lastAcceptedAt": accepted[-1] if accepted else None,
+    }
 
 
 def attempt(name, action):
@@ -212,7 +389,10 @@ def attempt(name, action):
     try:
         return action()
     except (RuntimeError, ValueError, KeyError, TypeError, StopIteration, OSError, subprocess.TimeoutExpired) as error:
-        print(f"Warning: {name} unavailable ({type(error).__name__}); dependent checks will be Not Assessed.", file=sys.stderr)
+        print(
+            f"Warning: {name} unavailable ({type(error).__name__}); dependent checks will be Not Assessed.",
+            file=sys.stderr,
+        )
         return None
 
 
@@ -220,19 +400,34 @@ def collection(lab, instance, assessment_id, containers, hours):
     activity = attempt("test activity label", lambda: command(lab, "label-interaction", assessment_id))
     # Nothing is sent unless its label is stored.
     sent = attempt("controlled interaction", lambda: interact(lab, instance, activity)) if activity else None
-    since = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-    log = attempt("honeypot log", lambda: honeypot_log(lab, instance, containers, activity["marker"] if sent else None, since))
+    since = (
+        (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    )
+    log = attempt(
+        "honeypot log", lambda: honeypot_log(lab, instance, containers, activity["marker"] if sent else None, since)
+    )
     delivered = attempt("collector log", lambda: deliveries(containers["collector"], sent["sentAt"])) if sent else None
-    return {"version": 1, "instanceId": instance["instanceId"], "assessmentId": assessment_id, "endedAt": now(),
-            "activityId": activity["activityId"] if activity else None, "interaction": sent, "log": log, "deliveries": delivered}
+    return {
+        "version": 1,
+        "instanceId": instance["instanceId"],
+        "assessmentId": assessment_id,
+        "endedAt": now(),
+        "activityId": activity["activityId"] if activity else None,
+        "interaction": sent,
+        "log": log,
+        "deliveries": delivered,
+    }
 
 
 def collect(lab, instance, directory, assessment_id, hours):
     """Write whatever can be collected."""
     current = attempt("snapshot", lambda: snapshot(lab, instance["instanceId"]))
     containers = current["containers"] if current else {"honeypot": None, "collector": None}
-    for name, value in (("snapshot", current), ("probe", attempt("probe", lambda: probe(lab, instance, assessment_id))),
-                        ("collection", collection(lab, instance, assessment_id, containers, hours))):
+    for name, value in (
+        ("snapshot", current),
+        ("probe", attempt("probe", lambda: probe(lab, instance, assessment_id))),
+        ("collection", collection(lab, instance, assessment_id, containers, hours)),
+    ):
         if value is not None:
             (directory / f"{name}.json").write_text(json.dumps(value), encoding="utf-8")
 
@@ -266,8 +461,10 @@ def assess(lab, instance_id, hours=6, collected=lambda directory: None):
         raise RuntimeError("Instance is not part of this laboratory deployment")
     started = lab.command("begin", instance_id)
     if started.returncode:
-        raise RuntimeError("Cannot start the assessment. Check that the instance is registered and not already being assessed, "
-                           "PostgreSQL is running and the backend image is current.")
+        raise RuntimeError(
+            "Cannot start the assessment. Check that the instance is registered and not already being assessed, "
+            "PostgreSQL is running and the backend image is current."
+        )
     return perform(lab, json.loads(started.stdout), hours, collected)
 
 
@@ -279,10 +476,17 @@ def process_requests(lab, hours):
         try:
             report = perform(lab, started, hours)
         except (RuntimeError, ValueError, KeyError, OSError, subprocess.TimeoutExpired) as error:
-            print(f"{started['instanceId']}: failed ({error if isinstance(error, RuntimeError) else type(error).__name__})", file=sys.stderr, flush=True)
+            print(
+                f"{started['instanceId']}: failed ({error if isinstance(error, RuntimeError) else type(error).__name__})",
+                file=sys.stderr,
+                flush=True,
+            )
             failed += 1
             continue
-        print(f"{started['instanceId']}: {report['state']}, overall {report['overallResult'] or 'none'}, assessment {report['assessmentId']}", flush=True)
+        print(
+            f"{started['instanceId']}: {report['state']}, overall {report['overallResult'] or 'none'}, assessment {report['assessmentId']}",
+            flush=True,
+        )
         completed += report["state"] == "completed"
         failed += report["state"] != "completed"
     return completed, failed
@@ -306,13 +510,19 @@ def watch(lab, hours):
             available = True
         except (RuntimeError, ValueError, KeyError, OSError, subprocess.TimeoutExpired):
             if available:
-                print("Requests cannot be read; retrying. Check PostgreSQL and the backend image.", file=sys.stderr, flush=True)
+                print(
+                    "Requests cannot be read; retrying. Check PostgreSQL and the backend image.",
+                    file=sys.stderr,
+                    flush=True,
+                )
             available = False
         time.sleep(WATCH_SECONDS)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Assess a registered laboratory honeypot, or process requested assessments.")
+    parser = argparse.ArgumentParser(
+        description="Assess a registered laboratory honeypot, or process requested assessments."
+    )
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("instance_id", nargs="?", help="assess this instance now")
     action.add_argument("--process-requests", action="store_true", help="process pending requests, then exit")
@@ -346,5 +556,7 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         sys.exit(130)
     except (RuntimeError, ValueError, KeyError, OSError, subprocess.TimeoutExpired) as error:
-        print(f"Assessment failed: {error if isinstance(error, RuntimeError) else type(error).__name__}", file=sys.stderr)
+        print(
+            f"Assessment failed: {error if isinstance(error, RuntimeError) else type(error).__name__}", file=sys.stderr
+        )
         sys.exit(1)

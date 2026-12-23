@@ -1,8 +1,9 @@
 """Create separate collector output files with longer timeouts and unlimited retries, retaining existing credentials."""
+
 from generate_secrets import DIRECTORY
 from offline import run_offline
 
-SOURCE = r'''
+SOURCE = r"""
 import os, re
 from pathlib import Path
 os.umask(0o027)
@@ -30,9 +31,11 @@ for source_name, target_name in [('http-output.conf', 'http-output-v4.conf'),
         continue
     with target.open('x', encoding='utf8') as file:
         file.write(updated)
-'''
-if __name__ == '__main__':
+"""
+if __name__ == "__main__":
     if not DIRECTORY.is_dir():
-        raise SystemExit('Generate the existing ingestion credentials first')
+        raise SystemExit("Generate the existing ingestion credentials first")
     run_offline(SOURCE, DIRECTORY)
-    print('Separate collector configurations with a 75-second timeout and unlimited retries are ready; existing credential files were retained.')
+    print(
+        "Separate collector configurations with a 75-second timeout and unlimited retries are ready; existing credential files were retained."
+    )

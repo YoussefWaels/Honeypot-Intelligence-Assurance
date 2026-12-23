@@ -3,8 +3,16 @@ import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, 
 import { api, ApiError } from '@/api/client';
 import type { Session } from '@/api/types';
 
-type State = { status: 'loading' | 'unavailable' } | { status: 'signed-out'; ended: boolean } | { status: 'signed-in'; session: Session };
-interface SessionContext { state: State; signIn(username: string, password: string): Promise<void>; signOut(): Promise<void>; check(): Promise<void> }
+type State =
+  | { status: 'loading' | 'unavailable' }
+  | { status: 'signed-out'; ended: boolean }
+  | { status: 'signed-in'; session: Session };
+interface SessionContext {
+  state: State;
+  signIn(username: string, password: string): Promise<void>;
+  signOut(): Promise<void>;
+  check(): Promise<void>;
+}
 const Context = createContext<SessionContext | null>(null);
 export function useSession(): SessionContext {
   const context = use(Context);
@@ -13,9 +21,16 @@ export function useSession(): SessionContext {
 }
 
 export function createQueryClient(): QueryClient {
-  return new QueryClient({ defaultOptions: { queries: { staleTime: 15_000, gcTime: 60_000,
-    // Only a missing answer is worth repeating; the API's own errors would be the same again.
-    retry: (failures, error) => failures < 1 && error instanceof ApiError && error.code === 'unreachable' } } });
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        staleTime: 15_000,
+        gcTime: 60_000,
+        // Only a missing answer is worth repeating; the API's own errors would be the same again.
+        retry: (failures, error) => failures < 1 && error instanceof ApiError && error.code === 'unreachable',
+      },
+    },
+  });
 }
 /** The server measures idle time itself; this small delay makes sure it has expired there first. */
 const GRACE_MS = 2000;
@@ -27,8 +42,11 @@ export function SessionProvider({ children }: { children: ReactNode }): ReactNod
   const deadline = useRef({ idleMs: 0, idle: Infinity, absolute: Infinity });
 
   const signedOut = useCallback((ended: boolean) => {
-    setState((current) => current.status === 'signed-out' ? current : { status: 'signed-out', ended });
-    setQueries((old) => { old.clear(); return createQueryClient(); });
+    setState((current) => (current.status === 'signed-out' ? current : { status: 'signed-out', ended }));
+    setQueries((old) => {
+      old.clear();
+      return createQueryClient();
+    });
   }, []);
   const signedIn = useCallback((session: Session) => {
     const idleMs = Math.max(0, Date.parse(session.idleExpiresAt) - Date.now());
@@ -39,15 +57,23 @@ export function SessionProvider({ children }: { children: ReactNode }): ReactNod
   const check = useCallback(async () => {
     try {
       const session = await api.session();
-      if (session) signedIn(session); else signedOut(false);
-    } catch { setState((current) => current.status === 'signed-in' ? current : { status: 'unavailable' }); }
+      if (session) signedIn(session);
+      else signedOut(false);
+    } catch {
+      setState((current) => (current.status === 'signed-in' ? current : { status: 'unavailable' }));
+    }
   }, [signedIn, signedOut]);
 
   useEffect(() => {
     api.onSessionEnd = () => signedOut(true);
-    api.onActivity = () => { deadline.current.idle = Date.now() + deadline.current.idleMs; };
+    api.onActivity = () => {
+      deadline.current.idle = Date.now() + deadline.current.idleMs;
+    };
     void check();
-    return () => { api.onSessionEnd = () => {}; api.onActivity = () => {}; };
+    return () => {
+      api.onSessionEnd = () => {};
+      api.onActivity = () => {};
+    };
   }, [check, signedOut]);
 
   // Clears the screen when the session has expired, even if nobody touches the page.
@@ -61,21 +87,45 @@ export function SessionProvider({ children }: { children: ReactNode }): ReactNod
       // Another tab may have kept the session alive, so ask the server.
       const session = await api.session().catch(() => null);
       checking = false;
-      if (session) signedIn(session); else signedOut(true);
+      if (session) signedIn(session);
+      else signedOut(true);
     };
-    const timer = setInterval(() => { void verify(); }, 5000);
-    const onVisible = (): void => { if (!document.hidden) void verify(); };
+    const timer = setInterval(() => {
+      void verify();
+    }, 5000);
+    const onVisible = (): void => {
+      if (!document.hidden) void verify();
+    };
     document.addEventListener('visibilitychange', onVisible);
-    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [active, signedIn, signedOut]);
 
-  const value = useMemo<SessionContext>(() => ({ state, check,
-    signIn: async (username, password) => { signedIn(await api.signIn(username, password)); },
-    signOut: async () => {
-      try { await api.signOut(); } catch (error) { if (!(error instanceof ApiError && error.status === 401)) throw error; }
-      // The session is already gone after a 401; either way the user asked to leave.
-      setState({ status: 'signed-out', ended: false });
-      signedOut(false);
-    } }), [state, check, signedIn, signedOut]);
-  return <Context value={value}><QueryClientProvider client={queries}>{children}</QueryClientProvider></Context>;
+  const value = useMemo<SessionContext>(
+    () => ({
+      state,
+      check,
+      signIn: async (username, password) => {
+        signedIn(await api.signIn(username, password));
+      },
+      signOut: async () => {
+        try {
+          await api.signOut();
+        } catch (error) {
+          if (!(error instanceof ApiError && error.status === 401)) throw error;
+        }
+        // The session is already gone after a 401; either way the user asked to leave.
+        setState({ status: 'signed-out', ended: false });
+        signedOut(false);
+      },
+    }),
+    [state, check, signedIn, signedOut],
+  );
+  return (
+    <Context value={value}>
+      <QueryClientProvider client={queries}>{children}</QueryClientProvider>
+    </Context>
+  );
 }

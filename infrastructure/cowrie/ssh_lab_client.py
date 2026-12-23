@@ -60,12 +60,14 @@ class LabTransport(transport.SSHClientTransport):
         if not self.connection.authenticated or self.authentication.attempts != 2:
             self.finished.errback(RuntimeError("Expected exactly two password attempts and authentication success"))
             return
-        self.finished.callback({
-            "password_attempts": self.authentication.attempts,
-            "authenticated": True,
-            "client_ip": self.client_ip,
-            "peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
-        })
+        self.finished.callback(
+            {
+                "password_attempts": self.authentication.attempts,
+                "authenticated": True,
+                "client_ip": self.client_ip,
+                "peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+            }
+        )
 
 
 def main(reactor, settings):

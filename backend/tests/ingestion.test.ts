@@ -62,7 +62,9 @@ describe('ingestion API', () => {
       headers['Content-Encoding'] = contentEncoding;
     }
     return fetch(`http://127.0.0.1:${address.port}${endpoint}`, {
-      method: 'POST', headers, body: Uint8Array.from(body),
+      method: 'POST',
+      headers,
+      body: Uint8Array.from(body),
     });
   }
 
@@ -103,13 +105,18 @@ describe('ingestion API', () => {
   it('attributes two different instances independently and ignores spoofed outer and inner identity fields', async () => {
     const spoofed = '{"sourceId":"cowrie-alpha","sourceType":"spoofed","receivedAt":"1999-01-01T00:00:00Z"}';
     const alpha = await authenticatedPost().send([{ raw_event: event }]);
-    const beta = await request(server).post(endpoint).auth('lab-beta', betaToken).send([{
-      raw_event: spoofed,
-      sourceId: 'cowrie-alpha',
-      sourceType: 'spoofed',
-      receivedAt: '1999-01-01T00:00:00Z',
-      date: 1234,
-    }]);
+    const beta = await request(server)
+      .post(endpoint)
+      .auth('lab-beta', betaToken)
+      .send([
+        {
+          raw_event: spoofed,
+          sourceId: 'cowrie-alpha',
+          sourceType: 'spoofed',
+          receivedAt: '1999-01-01T00:00:00Z',
+          date: 1234,
+        },
+      ]);
 
     expect(alpha.status).toBe(200);
     expect(beta.status).toBe(200);
@@ -155,7 +162,8 @@ describe('ingestion API', () => {
 
   it('rejects malformed outer JSON without returning or logging its contents', async () => {
     const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const response = await authenticatedPost().set('Content-Type', 'application/json')
+    const response = await authenticatedPost()
+      .set('Content-Type', 'application/json')
       .send('[{"raw_event":"synthetic-sensitive-payload"');
 
     expect(response.status).toBe(400);
@@ -165,13 +173,16 @@ describe('ingestion API', () => {
     expect(sink.snapshot()).toEqual([]);
   });
 
-  it.each([{ body: {} }, { body: { raw_event: event } }, { body: [] }])('rejects non-array or empty batches', async ({ body }) => {
-    const response = await authenticatedPost().send(body);
+  it.each([{ body: {} }, { body: { raw_event: event } }, { body: [] }])(
+    'rejects non-array or empty batches',
+    async ({ body }) => {
+      const response = await authenticatedPost().send(body);
 
-    expect(response.status).toBe(400);
-    expect(response.body).toEqual({ error: 'invalid_batch' });
-    expect(sink.snapshot()).toEqual([]);
-  });
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: 'invalid_batch' });
+      expect(sink.snapshot()).toEqual([]);
+    },
+  );
 
   it('rejects unsupported media types and compressed JSON bodies', async () => {
     const text = await authenticatedPost().set('Content-Type', 'text/plain').send(event);
@@ -186,9 +197,7 @@ describe('ingestion API', () => {
 
   it('rejects unsupported charsets and malformed UTF-8 instead of silently replacing source characters', async () => {
     const utf16 = Buffer.from(JSON.stringify([{ raw_event: event }]), 'utf16le');
-    const invalidUtf8 = Buffer.concat([
-      Buffer.from('[{"raw_event":"'), Buffer.from([0xc3, 0x28]), Buffer.from('"}]'),
-    ]);
+    const invalidUtf8 = Buffer.concat([Buffer.from('[{"raw_event":"'), Buffer.from([0xc3, 0x28]), Buffer.from('"}]')]);
     const unsupported = await postBytes(utf16, 'application/json; charset=utf-16le');
     const malformed = await postBytes(invalidUtf8, 'application/json');
 
@@ -231,7 +240,10 @@ describe('ingestion API', () => {
     expect(response.status).toBe(200);
     expect(response.body).toEqual({
       accepted: 0,
-      rejected: [{ index: 0, code: 'invalid_json' }, { index: 1, code: 'invalid_record' }],
+      rejected: [
+        { index: 0, code: 'invalid_json' },
+        { index: 1, code: 'invalid_record' },
+      ],
       failed: [],
     });
     expect(sink.snapshot()).toEqual([]);
@@ -255,7 +267,11 @@ describe('ingestion API', () => {
 
   it('accepts a collector batch larger than the old 1000-record limit', async () => {
     let accepted = 0;
-    const target = await listen({ async accept() { accepted += 1; } });
+    const target = await listen({
+      async accept() {
+        accepted += 1;
+      },
+    });
     const batch = Array.from({ length: 1500 }, () => ({ raw_event: event }));
     const response = await authenticatedPost(target).send(batch);
     expect(response.status).toBe(200);
@@ -294,11 +310,20 @@ describe('ingestion API', () => {
 
   it('does not return success until every accepted event has completed publication', async () => {
     const releases: Array<() => void> = [];
-    const confirmingSink: IngestionSink = { accept: () => new Promise<void>((resolve) => { releases.push(resolve); }) };
+    const confirmingSink: IngestionSink = {
+      accept: () =>
+        new Promise<void>((resolve) => {
+          releases.push(resolve);
+        }),
+    };
     const target = await listen(confirmingSink);
     let completed = false;
-    const pending = authenticatedPost(target).send([{ raw_event: event }, { raw_event: '{"second":true}' }])
-      .then((response) => { completed = true; return response; });
+    const pending = authenticatedPost(target)
+      .send([{ raw_event: event }, { raw_event: '{"second":true}' }])
+      .then((response) => {
+        completed = true;
+        return response;
+      });
     await vi.waitFor(() => expect(releases).toHaveLength(2));
     expect(completed).toBe(false);
     releases[0]!();
@@ -312,15 +337,19 @@ describe('ingestion API', () => {
     let active = 0;
     let peak = 0;
     const seen: IngestedEvent[] = [];
-    const target = await listen({ async accept(record) {
-      active += 1;
-      peak = Math.max(peak, active);
-      await delay(6);
-      seen.push(record);
-      active -= 1;
-    } });
+    const target = await listen({
+      async accept(record) {
+        active += 1;
+        peak = Math.max(peak, active);
+        await delay(6);
+        seen.push(record);
+        active -= 1;
+      },
+    });
     const started = Date.now();
-    const response = await authenticatedPost(target).send(Array.from({ length: 900 }, (_, index) => ({ raw_event: JSON.stringify({ index }) })));
+    const response = await authenticatedPost(target).send(
+      Array.from({ length: 900 }, (_, index) => ({ raw_event: JSON.stringify({ index }) })),
+    );
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ accepted: 900, rejected: [], failed: [] });
     expect(peak).toBe(INGESTION_LIMITS.concurrentPublishes);
@@ -331,7 +360,15 @@ describe('ingestion API', () => {
 
   it('returns 503 on the overall deadline and stops starting work', async () => {
     let started = 0;
-    const target = await listen({ async accept() { started += 1; await delay(200); } }, 60);
+    const target = await listen(
+      {
+        async accept() {
+          started += 1;
+          await delay(200);
+        },
+      },
+      60,
+    );
     const response = await authenticatedPost(target).send(Array.from({ length: 900 }, () => ({ raw_event: event })));
     expect(response.status).toBe(503);
     expect(response.body.accepted).toBe(0);
@@ -342,10 +379,17 @@ describe('ingestion API', () => {
   });
 
   it('does not return success if the event loop delayed the deadline timer', async () => {
-    const target = await listen({ async accept() {
-      const end = performance.now() + 90;
-      while (performance.now() < end) { /* Simulate an event-loop delay. */ }
-    } }, 50);
+    const target = await listen(
+      {
+        async accept() {
+          const end = performance.now() + 90;
+          while (performance.now() < end) {
+            /* Simulate an event-loop delay. */
+          }
+        },
+      },
+      50,
+    );
     const response = await authenticatedPost(target).send([{ raw_event: event }]);
     expect(response.status).toBe(503);
     expect(response.body.accepted).toBe(1);
@@ -354,15 +398,22 @@ describe('ingestion API', () => {
 
   it('reports confirmed records and retryable failures when a batch partially times out', async () => {
     let started = 0;
-    const target = await listen({ async accept(record) {
-      started += 1;
-      if (JSON.parse(record.rawEvent).index >= 8) await delay(200);
-    } }, 60);
+    const target = await listen(
+      {
+        async accept(record) {
+          started += 1;
+          if (JSON.parse(record.rawEvent).index >= 8) await delay(200);
+        },
+      },
+      60,
+    );
     const batch = Array.from({ length: 30 }, (_, index) => ({ raw_event: JSON.stringify({ index }) }));
     const response = await authenticatedPost(target).send(batch);
     expect(response.status).toBe(503);
     expect(response.body.accepted).toBe(8);
-    expect(response.body.failed.map((record: { index: number }) => record.index)).toEqual(Array.from({ length: 22 }, (_, i) => i + 8));
+    expect(response.body.failed.map((record: { index: number }) => record.index)).toEqual(
+      Array.from({ length: 22 }, (_, i) => i + 8),
+    );
     const countAtDeadline = started;
     await delay(250);
     expect(started).toBe(countAtDeadline);
@@ -370,12 +421,25 @@ describe('ingestion API', () => {
 
   it('does not start additional publications after the client disconnects', async () => {
     let started = 0;
-    const target = await listen({ async accept() { started += 1; await delay(150); } });
+    const target = await listen({
+      async accept() {
+        started += 1;
+        await delay(150);
+      },
+    });
     const address = target.address();
     if (!address || typeof address === 'string') throw new Error('Expected local listener');
     const body = JSON.stringify(Array.from({ length: 900 }, () => ({ raw_event: event })));
-    const client = httpRequest({ host: '127.0.0.1', port: address.port, path: endpoint, method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Basic ${Buffer.from(`cowrie-alpha:${alphaToken}`).toString('base64')}` } });
+    const client = httpRequest({
+      host: '127.0.0.1',
+      port: address.port,
+      path: endpoint,
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Basic ${Buffer.from(`cowrie-alpha:${alphaToken}`).toString('base64')}`,
+      },
+    });
     client.on('error', () => {});
     client.end(body);
     await vi.waitFor(() => expect(started).toBe(INGESTION_LIMITS.concurrentPublishes));
@@ -386,8 +450,16 @@ describe('ingestion API', () => {
 
   it('bounds simultaneous request bodies and returns a retryable busy response', async () => {
     const releases: Array<() => void> = [];
-    const target = await listen({ accept: () => new Promise<void>((resolve) => { releases.push(resolve); }) });
-    const start = () => authenticatedPost(target).send([{ raw_event: event }]).then((response) => response);
+    const target = await listen({
+      accept: () =>
+        new Promise<void>((resolve) => {
+          releases.push(resolve);
+        }),
+    });
+    const start = () =>
+      authenticatedPost(target)
+        .send([{ raw_event: event }])
+        .then((response) => response);
     const first = start();
     const second = start();
     await vi.waitFor(() => expect(releases).toHaveLength(2));
@@ -401,15 +473,37 @@ describe('ingestion API', () => {
 
   it('enforces the request deadline while an authenticated body is still arriving', async () => {
     let publications = 0;
-    const target = await listen({ async accept() { publications += 1; } }, 60);
+    const target = await listen(
+      {
+        async accept() {
+          publications += 1;
+        },
+      },
+      60,
+    );
     const address = target.address();
     if (!address || typeof address === 'string') throw new Error('Expected local listener');
     const result = await new Promise<number>((resolve, reject) => {
-      const client = httpRequest({ host: '127.0.0.1', port: address.port, path: endpoint, method: 'POST',
-        headers: { 'content-type': 'application/json', 'content-length': '100',
-          authorization: `Basic ${Buffer.from(`cowrie-alpha:${alphaToken}`).toString('base64')}` } }, (response) => {
-        response.resume(); response.on('end', () => { resolve(response.statusCode!); client.destroy(); });
-      });
+      const client = httpRequest(
+        {
+          host: '127.0.0.1',
+          port: address.port,
+          path: endpoint,
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'content-length': '100',
+            authorization: `Basic ${Buffer.from(`cowrie-alpha:${alphaToken}`).toString('base64')}`,
+          },
+        },
+        (response) => {
+          response.resume();
+          response.on('end', () => {
+            resolve(response.statusCode!);
+            client.destroy();
+          });
+        },
+      );
       client.on('error', reject);
       client.write('[{"raw_event":');
     });
@@ -466,7 +560,9 @@ describe('ingestion API', () => {
       rejected: [],
       failed: [{ index: LABORATORY_SINK_LIMITS.records, code: 'sink_unavailable' }],
     });
-    expect(sink.snapshot().map((record) => record.rawEvent)).toEqual(batch.slice(0, -1).map((record) => record.raw_event));
+    expect(sink.snapshot().map((record) => record.rawEvent)).toEqual(
+      batch.slice(0, -1).map((record) => record.raw_event),
+    );
   });
 
   it('enforces the laboratory sink total raw-event byte capacity', async () => {

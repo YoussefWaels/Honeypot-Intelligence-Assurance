@@ -1,8 +1,9 @@
 """Add a read-only production-queue inspector without replacing existing identities."""
+
 from generate_secrets import DIRECTORY
 from offline import run_offline
 
-SOURCE = r'''
+SOURCE = r"""
 import base64, hashlib, json, os, secrets
 from pathlib import Path
 os.umask(0o027)
@@ -21,7 +22,7 @@ with password_path.open('x') as f: f.write(password)
 temporary = d / '.definitions-inspector.tmp'
 with temporary.open('x') as f: json.dump(x, f)
 os.replace(temporary, p)
-'''
-if __name__ == '__main__':
+"""
+if __name__ == "__main__":
     run_offline(SOURCE, DIRECTORY)
-    print('Read-only queue inspector identity created; recreate only RabbitMQ to import it.')
+    print("Read-only queue inspector identity created; recreate only RabbitMQ to import it.")

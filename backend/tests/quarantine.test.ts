@@ -23,7 +23,7 @@ describe('message quarantine', () => {
     await repository.quarantine({ content, messageId: 'm', reason: 'invalid_envelope' });
     await repository.quarantine({ content, messageId: undefined, reason: 'invalid_envelope' });
     await repository.quarantine({ content: binary, messageId: undefined, reason: 'invalid_envelope' });
-    const values = query.mock.calls.map(call => call[1] as unknown[]);
+    const values = query.mock.calls.map((call) => call[1] as unknown[]);
     expect(values[0]!.slice(1)).toEqual(['invalid_envelope', 'm', 'id\ufffd', 's', null, content]);
     expect(values[1]![0]).toEqual(values[0]![0]);
     expect(values[2]![0]).not.toEqual(values[0]![0]);

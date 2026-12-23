@@ -23,8 +23,10 @@ export class LaboratoryIngestionSink implements IngestionSink {
   async accept(event: IngestedEvent): Promise<void> {
     const bytes = Buffer.byteLength(event.rawEvent, 'utf8');
 
-    if (this.events.length >= LABORATORY_SINK_LIMITS.records ||
-        this.rawEventBytes + bytes > LABORATORY_SINK_LIMITS.rawEventBytes) {
+    if (
+      this.events.length >= LABORATORY_SINK_LIMITS.records ||
+      this.rawEventBytes + bytes > LABORATORY_SINK_LIMITS.rawEventBytes
+    ) {
       throw new Error('Laboratory ingestion sink capacity exhausted');
     }
 

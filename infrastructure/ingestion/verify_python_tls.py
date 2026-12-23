@@ -6,8 +6,8 @@ from generate_secrets import DIRECTORY
 from offline import IMAGE
 
 
-CA = DIRECTORY / 'tls-v2' / 'ca.pem'
-PROBE = '''
+CA = DIRECTORY / "tls-v2" / "ca.pem"
+PROBE = """
 import http.client
 import socket
 import ssl
@@ -35,18 +35,48 @@ for hostname, ca_file in [('wrong.invalid', '/run/ca.pem'), ('backend-ingestion'
         continue
     raise RuntimeError('Incorrect hostname or untrusted CA was accepted')
 print('Strict TLS verified; untrusted CA and incorrect hostname rejected')
-'''
+"""
 
 
-if __name__ == '__main__':
-    subprocess.run([
-        'docker', 'run', '--rm', '-i', '--pull', 'never',
-        '--network', 'hia-cowrie-lab_ingestion_lab', '--dns', '127.0.0.1',
-        '--user', '999:999', '--read-only', '--cap-drop', 'ALL',
-        '--security-opt', 'no-new-privileges:true', '--memory', '64m',
-        '--memory-swap', '64m', '--cpus', '0.25', '--pids-limit', '32',
-        '--tmpfs', '/cowrie/cowrie-git/etc:ro,size=1m,noexec,nosuid,nodev',
-        '--tmpfs', '/cowrie/cowrie-git/var:ro,size=1m,noexec,nosuid,nodev',
-        '--mount', f'type=bind,source={CA},target=/run/ca.pem,readonly',
-        '--entrypoint', '/cowrie/cowrie-env/bin/python3', IMAGE, '-',
-    ], input=PROBE.encode(), check=True)
+if __name__ == "__main__":
+    subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "-i",
+            "--pull",
+            "never",
+            "--network",
+            "hia-cowrie-lab_ingestion_lab",
+            "--dns",
+            "127.0.0.1",
+            "--user",
+            "999:999",
+            "--read-only",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges:true",
+            "--memory",
+            "64m",
+            "--memory-swap",
+            "64m",
+            "--cpus",
+            "0.25",
+            "--pids-limit",
+            "32",
+            "--tmpfs",
+            "/cowrie/cowrie-git/etc:ro,size=1m,noexec,nosuid,nodev",
+            "--tmpfs",
+            "/cowrie/cowrie-git/var:ro,size=1m,noexec,nosuid,nodev",
+            "--mount",
+            f"type=bind,source={CA},target=/run/ca.pem,readonly",
+            "--entrypoint",
+            "/cowrie/cowrie-env/bin/python3",
+            IMAGE,
+            "-",
+        ],
+        input=PROBE.encode(),
+        check=True,
+    )
