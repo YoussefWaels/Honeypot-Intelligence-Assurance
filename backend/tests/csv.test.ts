@@ -33,6 +33,24 @@ describe('writing', () => {
     expect(rows.split('\r\n')).toHaveLength(82);
     expect(out.listenerCount('close')).toBeLessThan(3);
   });
+  it('ends a download whose reader stalls, or that takes too long in total', async () => {
+    const stalled = new PassThrough({ highWaterMark: 1024 });
+    await writeCsv(stalled, (async function* () { for (;;) yield [event, event]; })(), { stallMs: 30, totalMs: 60_000 });
+    expect(stalled.destroyed).toBe(true);
+    // A reader that takes a little at a time never stalls, so only the total limit ends it.
+    const trickle = new PassThrough({ highWaterMark: 1024 }), reading = setInterval(() => { trickle.read(); }, 5);
+    await writeCsv(trickle, (async function* () { for (;;) yield [event, event]; })(), { stallMs: 60_000, totalMs: 100 });
+    clearInterval(reading);
+    expect(trickle.destroyed).toBe(true);
+  });
+  it('does not end a slow download that keeps reading', async () => {
+    const out = new PassThrough({ highWaterMark: 1024 });
+    const reading = setInterval(() => { out.read(); }, 10);
+    await writeCsv(out, (async function* () { for (let n = 0; n < 20; n++) yield [event, event]; })(), { stallMs: 500, totalMs: 60_000 });
+    clearInterval(reading);
+    expect(out.destroyed).toBe(false);
+    expect(out.writableEnded).toBe(true);
+  });
   it('stops reading when the reader leaves', async () => {
     const out = new PassThrough({ highWaterMark: 1024 });
     let produced = 0;

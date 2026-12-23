@@ -1,12 +1,13 @@
 import type pg from 'pg';
 import { describe, expect, it, vi } from 'vitest';
-import { describeCheck } from '../src/modules/assurance/check-catalog.js';
+import { describeCheck, EXPECTED_CHECKS } from '../src/modules/assurance/check-catalog.js';
 import { createCollectionChecks } from '../src/modules/assurance/collection-checks.js';
 import { labInstances } from '../src/modules/assurance/lab.js';
 import { AssessmentRequestRepository, AssuranceManagement, compareReports, createReport, formatReport, REPORT_NOTE, type AssessmentRequest } from '../src/modules/assurance/management.js';
 import { AssuranceError, overallResult, type Assessment, type CheckResult, type CheckStatus } from '../src/modules/assurance/model.js';
 import { createPlatformChecks } from '../src/modules/assurance/platform-checks.js';
 import { AssuranceRepository } from '../src/modules/assurance/repository.js';
+import { honeypotStatus } from '../src/modules/web/honeypots.js';
 
 const lab = labInstances[0]!, other = labInstances[1]!;
 const ids = ['3d6f0a52-0b7c-4b7e-9d53-2f0f5b1c7a10', '7a0a4d0e-6b43-4f0f-8a53-9d3a5a0b1c2d', '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'] as const;
@@ -50,6 +51,25 @@ describe('assessment requests', () => {
   });
 });
 
+describe('assessments that lack expected checks', () => {
+  const full = EXPECTED_CHECKS.map((id) => check(id, 'Passed', { a: 1 }));
+  it('never count as passed, and name what is missing', () => {
+    expect(EXPECTED_CHECKS).toHaveLength(15);
+    expect(createReport(assessment(ids[0], full), lab)).toMatchObject({ overallResult: 'Passed', notes: [REPORT_NOTE] });
+    const report = createReport(assessment(ids[0], full.slice(0, 13)), lab);
+    expect(report.overallResult).toBe('Not Assessed');
+    expect(report.notes[0]).toBe('2 expected checks are missing from this assessment: Test event collection, Collection gaps. Their results are unknown.');
+    expect(createReport(assessment(ids[0], [...full.slice(1), check('custom.check', 'Passed')]), lab).overallResult).toBe('Not Assessed');
+  });
+  it('keep a failure or warning, and an unfinished assessment has no result', () => {
+    for (const status of ['Failed', 'Warning'] as const) expect(createReport(assessment(ids[0], [check('pipeline.worker', status)]), lab).overallResult).toBe(status);
+    expect(createReport(assessment(ids[0], [], { state: 'running', completedAt: null, overallResult: null }), lab).overallResult).toBeNull();
+  });
+  it('are not a healthy honeypot', () => {
+    expect(honeypotStatus(createReport(assessment(ids[0], full.slice(0, 13)), lab), Date.parse('2026-12-22T13:00:00Z')).latestAssessment?.overallResult).toBe('Not Assessed');
+  });
+});
+
 describe('reports', () => {
   const mixed = assessment(ids[0], [check('pipeline.worker', 'Passed', { worker: 'ready' }), check('network.isolation', 'Not Assessed', { reason: 'network_details_missing' }, 'Run it again.'),
     check('pipeline.collector', 'Failed', { container: null, findings: ['Failed: collector container does not exist'] }), check('custom.check', 'Warning', { findings: ['Warning: a', 'Warning: b'] })]);
@@ -67,7 +87,7 @@ describe('reports', () => {
   it('marks an unfinished assessment and keeps the note on a full pass', () => {
     const running = createReport(assessment(ids[0], [], { state: 'interrupted', completedAt: null, overallResult: null }), lab);
     expect(running.notes[0]).toContain('interrupted'); expect(formatReport(running)).toContain('Overall result:   none');
-    expect(createReport(assessment(ids[0], [check('pipeline.worker', 'Passed', { a: 1 })]), lab).notes).toEqual([REPORT_NOTE]);
+    expect(createReport(assessment(ids[0], EXPECTED_CHECKS.map((id) => check(id, 'Passed', { a: 1 }))), lab).notes).toEqual([REPORT_NOTE]);
   });
   it('describes every check that exists', () => {
     const unused = async (): Promise<never> => { throw new Error(); };

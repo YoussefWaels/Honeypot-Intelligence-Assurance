@@ -312,6 +312,15 @@ describe('changes', () => {
     for (const bad of [{ threshold: 1 }, { threshold: 101 }, { threshold: 5.5 }, { windowSeconds: 0 }, { enabled: 'yes' }, { extra: 1 }]) await change(app, c, 'put', '/detection-settings').send({ baseRevisionId: ID, ...values, ...bad }).expect(400);
     expect(services.settings.update).not.toHaveBeenCalled();
   });
+  it('says when the settings history is cut', async () => {
+    const { app, services } = setup(), c = await client(app), [one] = await services.settings.history();
+    expect((await get(app, '/api/v1/detection-settings/revisions', c).expect(200)).body).toEqual({ items: [one], truncated: false });
+    services.settings.history.mockResolvedValueOnce(Array.from({ length: 50 }, () => one!));
+    expect((await get(app, '/api/v1/detection-settings/revisions', c).expect(200)).body.truncated).toBe(false);
+    services.settings.history.mockResolvedValueOnce(Array.from({ length: 51 }, () => one!));
+    const { items, truncated } = (await get(app, '/api/v1/detection-settings/revisions', c).expect(200)).body;
+    expect([items.length, truncated]).toEqual([50, true]);
+  });
   it('exports the matching events as a file, and logs only the row count', async () => {
     const { app, services, log } = setup(), c = await client(app);
     const response = await change(app, c, 'post', '/events/export').send({ sourceIp: ['192.0.2.1'], eventType: ['3000'], order: 'oldest' }).expect(200);
@@ -342,6 +351,18 @@ describe('changes', () => {
     services.events.exported.mockImplementationOnce(async function* () { yield [{ time: 'x', instanceId: 'x', service: null, eventType: 'x', sourceIp: null, sessionId: null, username: null, password: null, commandOrPath: null }]; throw new Error('synthetic'); });
     await expect(change(app, c, 'post', '/events/export').send({})).rejects.toThrow();
     await change(app, c, 'post', '/events/export').send({}).expect(200);
+  });
+  it('logs only the kind of error when an export fails halfway, never captured data', async () => {
+    const { app, services, log } = setup(), c = await client(app), printed = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // Express prints unhandled errors outside the test environment.
+    app.set('env', 'production');
+    services.events.exported.mockImplementationOnce(async function* () { yield [{ time: 'x', instanceId: 'x', service: null, eventType: 'x', sourceIp: null, sessionId: null, username: null, password: null, commandOrPath: null }]; throw Object.assign(new Error('synthetic-captured-value'), { code: '22P02', detail: 'synthetic-captured-value' }); });
+    try {
+      await expect(change(app, c, 'post', '/events/export').send({})).rejects.toThrow();
+      expect(printed).not.toHaveBeenCalled();
+    } finally { printed.mockRestore(); }
+    expect(log.error).toHaveBeenLastCalledWith({ type: 'Error', code: '22P02' }, 'Response failed');
+    expect(JSON.stringify([log.info.mock.calls, log.warn.mock.calls, log.error.mock.calls])).not.toContain('synthetic-captured-value');
   });
   it('requests an assessment of a registered honeypot and accepts nothing else', async () => {
     const { app, services } = setup(), c = await client(app), path = '/honeypots/cowrie-lab/assessment-requests';

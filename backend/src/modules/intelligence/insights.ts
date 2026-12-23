@@ -8,6 +8,7 @@ const TOP_SOURCES = 5, MAX_SERVICES = 50, MAX_TYPES = 10;
 const seconds = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`;
 
 export interface Count { value: string | null; count: number }
+/** `services` holds one more than a report shows, to learn whether its list is cut. */
 export interface Highlights { failedLogins: number; sources: Array<{ value: string; count: number }>; services: Array<{ instanceId: string; service: string | null; count: number }> }
 export interface SourceActivity { events: number; instances: Array<{ value: string; honeypotType: string; count: number }>; eventTypes: Count[] }
 export interface Totals { events: number; uniqueSourceIps: number; failedLogins: number; alerts: number }
@@ -31,7 +32,7 @@ export class InsightsRepository {
     const { rows } = await this.db.query(`WITH selected AS MATERIALIZED (${selectedEventsSql})
       SELECT (SELECT count(*)::int FROM selected WHERE ${failedLoginSql}) AS "failedLogins",
         ARRAY(SELECT jsonb_build_object('value', host(source_ip), 'count', count(*)) FROM selected WHERE source_ip IS NOT NULL GROUP BY source_ip ORDER BY count(*) DESC, source_ip LIMIT ${TOP_SOURCES}) AS sources,
-        ARRAY(SELECT jsonb_build_object('instanceId', source_id, 'service', protocol, 'count', count(*)) FROM selected GROUP BY source_id, protocol ORDER BY source_id, count(*) DESC, protocol LIMIT ${MAX_SERVICES}) AS services`,
+        ARRAY(SELECT jsonb_build_object('instanceId', source_id, 'service', protocol, 'count', count(*)) FROM selected GROUP BY source_id, protocol ORDER BY source_id, count(*) DESC, protocol LIMIT ${MAX_SERVICES + 1}) AS services`,
     selectionParameters(analysisFilterSchema.parse(filter)));
     return rows[0] as Highlights;
   }

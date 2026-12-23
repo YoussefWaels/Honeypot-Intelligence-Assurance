@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { z } from 'zod';
-import { describeCheck } from './check-catalog.js';
+import { describeCheck, missingChecks } from './check-catalog.js';
 import { AssuranceError, CHECK_STATUSES, identifierSchema, type Assessment, type CheckResult, type CheckStatus, type HoneypotInstance } from './model.js';
-import { notInterrupted, utc, type AssuranceRepository } from './repository.js';
+import { notInterrupted, shownResult, utc, type AssuranceRepository } from './repository.js';
 
 /** A request nobody has processed by then is abandoned, so a forgotten one cannot start an assessment much later. */
 export const REQUEST_TTL_SECONDS = 24 * 3600;
@@ -39,7 +39,7 @@ export const REPORT_NOTE = 'These checks cover only what they describe. Passing 
 
 const requestColumns = `r.request_id::text AS "requestId", r.instance_id AS "instanceId", ${utc('r.requested_at')} AS "requestedAt", ${utc('r.expires_at')} AS "expiresAt",
   CASE WHEN r.state = 'claimed' THEN ${notInterrupted('a')} WHEN r.state = 'pending' AND clock_timestamp() >= r.expires_at THEN 'expired' ELSE r.state END AS state,
-  a.assessment_id::text AS "assessmentId", ${utc('a.started_at')} AS "startedAt", ${utc('a.completed_at')} AS "completedAt", a.overall_result AS "overallResult"`;
+  a.assessment_id::text AS "assessmentId", ${utc('a.started_at')} AS "startedAt", ${utc('a.completed_at')} AS "completedAt", ${shownResult('a')} AS "overallResult"`;
 
 export class AssessmentRequestRepository {
   constructor(private readonly db: Pick<pg.Pool, 'query'>) {}
@@ -107,11 +107,13 @@ function reportCheck(check: CheckResult): ReportedCheck {
 export function createReport(assessment: Assessment, instance: HoneypotInstance): AssessmentReport {
   const checks = assessment.checks.map(reportCheck);
   const notAssessed = checks.filter((c) => c.status === 'Not Assessed').map((c) => c.checkId);
-  const notes = [REPORT_NOTE];
+  const notes = [REPORT_NOTE], missing = assessment.state === 'completed' ? missingChecks(checks.map((c) => c.checkId)) : [];
+  if (missing.length) notes.unshift(`${missing.length === 1 ? '1 expected check is' : `${missing.length} expected checks are`} missing from this assessment: ${missing.map((id) => describeCheck(id).title).join(', ')}. Their results are unknown.`);
   if (assessment.state !== 'completed') notes.unshift(`This assessment is ${assessment.state}, so it has no overall result and checks may be missing.`);
   if (notAssessed.length) notes.unshift(notAssessed.length === 1 ? '1 check was not assessed. Its result is unknown, whatever the overall result.'
     : `${notAssessed.length} checks were not assessed. Their results are unknown, whatever the overall result.`);
-  return { ...assessment, instance: { instanceId: instance.instanceId, name: instance.name, honeypotType: instance.honeypotType },
+  const overallResult = missing.length && assessment.overallResult === 'Passed' ? 'Not Assessed' : assessment.overallResult;
+  return { ...assessment, overallResult, instance: { instanceId: instance.instanceId, name: instance.name, honeypotType: instance.honeypotType },
     counts: countStatuses(checks), notAssessed, notes, checks };
 }
 

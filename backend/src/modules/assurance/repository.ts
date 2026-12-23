@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type pg from 'pg';
+import { EXPECTED_CHECKS } from './check-catalog.js';
 import type { AssessmentSummary } from './management.js';
 import { AssuranceError, CHECK_STATUSES, instanceSchema, type Assessment, type CheckResult, type CheckStatus, type HoneypotInstance } from './model.js';
 
@@ -10,6 +11,10 @@ export const utc = (column: string): string => `to_char(${column} AT TIME ZONE '
 
 /** An assessment whose process died stays stored as running until something needs its place. */
 export const notInterrupted = (table: string): string => `CASE WHEN ${table}.state = 'running' AND clock_timestamp() >= ${table}.expires_at THEN 'interrupted' ELSE ${table}.state END`;
+
+/** The stored result, except that an assessment without every expected check never counts as passed. `createReport` applies the same rule. */
+export const shownResult = (table: string): string => `CASE WHEN ${table}.overall_result = 'Passed' AND (SELECT count(*) FROM hia.assessment_check_results e
+  WHERE e.assessment_id = ${table}.assessment_id AND e.check_id IN (${EXPECTED_CHECKS.map((id) => `'${id}'`).join(', ')})) < ${EXPECTED_CHECKS.length} THEN 'Not Assessed' ELSE ${table}.overall_result END`;
 
 export class AssuranceRepository {
   constructor(private readonly db: Pick<pg.Pool, 'query'>) {}
@@ -82,7 +87,7 @@ export class AssuranceRepository {
   async history(instanceId: string, limit: number, before: string | null): Promise<AssessmentSummary[]> {
     const count = (status: CheckStatus): string => `'${status}', (count(c.check_id) FILTER (WHERE c.status = '${status}'))::int`;
     const result = await this.db.query(`SELECT a.assessment_id::text AS "assessmentId", a.instance_id AS "instanceId", ${utc('a.started_at')} AS "startedAt",
-        ${utc('a.completed_at')} AS "completedAt", ${notInterrupted('a')} AS state, a.overall_result AS "overallResult",
+        ${utc('a.completed_at')} AS "completedAt", ${notInterrupted('a')} AS state, ${shownResult('a')} AS "overallResult",
         jsonb_build_object(${CHECK_STATUSES.map(count).join(', ')}) AS counts
       FROM hia.assessments a LEFT JOIN hia.assessment_check_results c USING (assessment_id)
       WHERE a.instance_id = $1 AND ($3::uuid IS NULL OR (a.started_at, a.assessment_id) <

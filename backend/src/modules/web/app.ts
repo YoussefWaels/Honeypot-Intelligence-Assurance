@@ -125,11 +125,14 @@ export function createWebApp({ services, users, sessions, limiter, origins, read
   if (pages) app.use(servePages(pages));
   app.use(() => { throw new ApiError(404, 'not_found'); });
 
-  const onError: ErrorRequestHandler = (error: unknown, _request, response: Response, next) => {
-    if (response.headersSent) { next(error); return; }
-    const { status, code, fields } = toApiError(error);
+  // Express recognizes an error handler by its four parameters.
+  const onError: ErrorRequestHandler = (error: unknown, _request, response: Response, _next) => {
     // Error text can contain captured data or connection details, so only its type is logged.
-    if (status >= 500) log.error({ type: error instanceof Error ? error.name : typeof error, code: (error as { code?: unknown } | null)?.code ?? null }, 'Request failed');
+    const kind = { type: error instanceof Error ? error.name : typeof error, code: (error as { code?: unknown } | null)?.code ?? null };
+    // Express's own handler would print the whole error. Breaking the connection shows that the file is incomplete.
+    if (response.headersSent) { log.error(kind, 'Response failed'); response.destroy(); return; }
+    const { status, code, fields } = toApiError(error);
+    if (status >= 500) log.error(kind, 'Request failed');
     response.status(status).json({ error: code, ...fields && { fields } });
   };
   app.use(onError);

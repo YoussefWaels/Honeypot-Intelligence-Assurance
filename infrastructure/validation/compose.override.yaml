@@ -1,0 +1,10 @@
+# Turns the laboratory Compose files into the disposable validation copy. lab.py applies it under another project name.
+services:
+  database-migrate: {image: "hia-backend:validation"}
+  raw-event-worker: {image: "hia-backend:validation"}
+  backend-ingestion: {image: "hia-backend:validation"}
+  web-api:
+    image: hia-web:validation
+    ports: !override ["127.0.0.1:3198:3100"]
+    environment:
+      WEB_ORIGINS: http://127.0.0.1:3198

@@ -50,14 +50,19 @@ function maskValue(value: unknown, secrets: readonly string[], depth = 0): unkno
   }));
 }
 
+/** Longest first, so a secret that contains another is replaced whole. */
+function secretsOf(attributes: unknown): string[] {
+  const secrets = new Set<string>();
+  collectSecrets(attributes, secrets);
+  return [...secrets].sort((a, b) => b.length - a.length);
+}
+/** The message as `maskEvent` returns it, for lists. It needs the event's complete message and attributes. */
+export const maskMessage = (message: string | null, attributes: unknown): string | null => message === null ? null : maskText(message, secretsOf(attributes));
 /**
  * Masks credential-like values in one captured event. It recognizes known field names, message formats and common
  * patterns, so an unusual secret in free text can remain. The result is still untrusted text.
  */
 export function maskEvent(message: string | null, attributes: unknown): { message: string | null; attributes: unknown } {
-  const secrets = new Set<string>();
-  collectSecrets(attributes, secrets);
-  // Longest first, so a secret that contains another is replaced whole.
-  const ordered = [...secrets].sort((a, b) => b.length - a.length);
+  const ordered = secretsOf(attributes);
   return { message: message === null ? null : maskText(message, ordered), attributes: maskValue(attributes, ordered) };
 }

@@ -1,16 +1,18 @@
 import type pg from 'pg';
 import { createReport, type AssessmentReport } from '../assurance/management.js';
 import { AssuranceRepository } from '../assurance/repository.js';
-import { AlertRepository, type AlertSummary, type Burst } from './alerts.js';
+import { AlertRepository, burstOf, type AlertSummary, type Burst } from './alerts.js';
 import { DetectionSettingsRepository, type CurrentRule } from './detection.js';
 import { EventRepository } from './events.js';
 import { InsightsRepository, type Count, type Totals } from './insights.js';
 import { IntelligenceRepository } from './repository.js';
 
 export const MAX_REPORT_ALERTS = 100;
-const MAX_TYPES = 50;
+const MAX_TYPES = 50, MAX_SERVICES = 50;
 export interface ActivityReport {
-  from: string; to: string; includesTestActivity: boolean; totals: Totals; eventTypes: Count[];
+  from: string; to: string; includesTestActivity: boolean; totals: Totals;
+  /** The most frequent ones. `Truncated` is true when there are more than the list holds. */
+  eventTypes: Count[]; eventTypesTruncated: boolean; servicesTruncated: boolean;
   services: Array<{ instanceId: string; service: string | null; count: number }>;
   /** Latest first, at most MAX_REPORT_ALERTS. `totals.alerts` counts all of them. */
   alerts: Array<Pick<AlertSummary, 'alertId' | 'severity' | 'detectedAt' | 'instanceId' | 'honeypotType' | 'sourceIp' | 'includesTestActivity' | 'rule'> & { failedLogins: Burst }>;
@@ -37,11 +39,12 @@ export class ReportRepository {
         assurance.push({ instanceId: instance.instanceId, name: instance.name, honeypotType: instance.honeypotType, assessment: report && { assessmentId: report.assessmentId, completedAt: report.completedAt, overallResult: report.overallResult, counts: report.counts,
           findings: report.checks.filter(({ status }) => status !== 'Passed').map(({ checkId, title, status, findings, recommendation }) => ({ checkId, title, status, findings, recommendation })) } });
       }
+      const eventTypes = statistics.breakdown.filter(({ kind }) => kind === 'eventTypes').map(({ value, count }) => ({ value, count: Number(count) })).sort((a, b) => b.count - a.count);
       const result: ActivityReport = { from, to, includesTestActivity: includeTestActivity,
         totals: { events: Number(statistics.total), uniqueSourceIps: Number(statistics.uniqueSourceIps), failedLogins: highlights.failedLogins, alerts: await alerts.count(period) },
-        eventTypes: statistics.breakdown.filter(({ kind }) => kind === 'eventTypes').map(({ value, count }) => ({ value, count: Number(count) })).sort((a, b) => b.count - a.count).slice(0, MAX_TYPES),
-        services: highlights.services, rule: await new DetectionSettingsRepository(client as never).current(), assurance,
-        alerts: items.map(({ alertId, severity, detectedAt, instanceId, honeypotType, sourceIp, includesTestActivity, rule }) => ({ alertId, severity, detectedAt, instanceId, honeypotType, sourceIp, includesTestActivity, rule, failedLogins: bursts[alertId]! })) };
+        eventTypes: eventTypes.slice(0, MAX_TYPES), eventTypesTruncated: eventTypes.length > MAX_TYPES,
+        services: highlights.services.slice(0, MAX_SERVICES), servicesTruncated: highlights.services.length > MAX_SERVICES, rule: await new DetectionSettingsRepository(client as never).current(), assurance,
+        alerts: items.map((alert) => { const { alertId, severity, detectedAt, instanceId, honeypotType, sourceIp, includesTestActivity, rule } = alert; return { alertId, severity, detectedAt, instanceId, honeypotType, sourceIp, includesTestActivity, rule, failedLogins: burstOf(alert, bursts) }; }) };
       await client.query('COMMIT');
       return result;
     } catch (error) {

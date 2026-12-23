@@ -20,16 +20,25 @@ export function csvText(value: string | null): string {
 export const csvRow = (event: ExportedEvent): string => [csvText(event.time), csvText(event.instanceId), csvText(event.service), csvText(event.eventType), csvText(event.sourceIp), event.sourcePort ?? '',
   csvText(event.sessionId), csvText(event.username), csvText(event.password), csvText(event.commandOrPath), event.testActivity ? 'true' : 'false'].join(',') + '\r\n';
 
-/** Writes batch by batch and waits for a slow reader, so the file is never held in memory. Stops if the reader leaves. */
-export async function writeCsv(out: Writable, batches: AsyncIterable<ExportedEvent[]>): Promise<void> {
+/** Only one export runs at a time, so a reader that stops reading, or reads extremely slowly, must not hold it. */
+export const EXPORT_LIMITS = { stallMs: 30_000, totalMs: 5 * 60_000 } as const;
+/**
+ * Writes batch by batch and waits for a slow reader, so the file is never held in memory. Stops if the reader leaves, and breaks the
+ * connection when a limit is reached, so that the cut file does not look complete.
+ */
+export async function writeCsv(out: Writable, batches: AsyncIterable<ExportedEvent[]>, { stallMs, totalMs }: { stallMs: number; totalMs: number } = EXPORT_LIMITS): Promise<void> {
+  const total = setTimeout(() => { out.destroy(); }, totalMs);
+  try { await writeBatches(out, batches, stallMs); } finally { clearTimeout(total); }
+}
+async function writeBatches(out: Writable, batches: AsyncIterable<ExportedEvent[]>, stallMs: number): Promise<void> {
   // The mark tells Excel that this is UTF-8.
   let text = `\ufeff${CSV_COLUMNS.join(',')}\r\n`;
   for await (const batch of batches) {
     text += batch.map(csvRow).join('');
     if (out.destroyed) return;
     if (!out.write(text)) {
-      const waiting = new AbortController(), { signal } = waiting;
-      try { await Promise.race([once(out, 'drain', { signal }), once(out, 'close', { signal })].map((event) => event.catch((error: unknown) => { if (!signal.aborted) throw error; }))); } finally { waiting.abort(); }
+      const waiting = new AbortController(), { signal } = waiting, stalled = setTimeout(() => { out.destroy(); }, stallMs);
+      try { await Promise.race([once(out, 'drain', { signal }), once(out, 'close', { signal })].map((event) => event.catch((error: unknown) => { if (!signal.aborted) throw error; }))); } finally { clearTimeout(stalled); waiting.abort(); }
     }
     text = '';
   }

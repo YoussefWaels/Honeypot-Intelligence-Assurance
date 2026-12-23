@@ -16,6 +16,9 @@ export interface AlertSummary {
 }
 /** The failed logins of an alert, from its first event until none arrived for a full time window. */
 export interface Burst { count: number; countIsMinimum: boolean; lastAt: string; /** Milliseconds after the first one, at most MAX_MARKS. */ offsetsMs: number[] }
+/** Without any counted login, because they were labelled as test activity after the alert was raised, only its evidence is known. */
+export const burstOf = (alert: Pick<AlertSummary, 'alertId' | 'observedTo' | 'rule'>, bursts: Readonly<Record<string, Burst>>): Burst =>
+  bursts[alert.alertId] ?? { count: alert.rule.threshold, countIsMinimum: true, lastAt: alert.observedTo, offsetsMs: [] };
 export interface AlertDetails extends Omit<AlertSummary, 'rule'> { rule: AlertSummary['rule'] & { explanation: string }; evidence: EventSummary[] }
 export interface AlertFilter { includeTestActivity: boolean; from?: string; to?: string; sourceIps?: string[]; instanceIds?: string[]; severities?: string[] }
 

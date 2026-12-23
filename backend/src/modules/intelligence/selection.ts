@@ -17,6 +17,9 @@ export const knownTestSql = (sources: string, from: string, to: string): string 
         '774aa276-1043-4c72-b110-c7ded9532a56'::uuid, '52e6e493-626e-468a-9d1f-52a3c9bc4074'::uuid)
       OR ${testActivitySql})`;
 
+/** True for what OpenCanary logs about itself when it starts. It is no test, but no activity either. Everything a visitor causes has a source address. */
+const startupMessageSql = "(r.honeypot_type = 'opencanary' AND n.original_event_type = '1001' AND n.source_ip IS NULL)";
+
 // Shared by statistics and correlation; source attribution comes only from the raw envelope.
 export const selectedEventsSql = `SELECT n.raw_event_id, n.category, n.original_event_type, n.protocol, n.source_ip,
     r.source_id, r.honeypot_type, COALESCE(n.occurred_at, r.received_at) AS analysis_time
@@ -28,7 +31,7 @@ export const selectedEventsSql = `SELECT n.raw_event_id, n.category, n.original_
     AND ($5::text[] IS NULL OR r.honeypot_type = ANY($5::text[]))
     AND ($6::text[] IS NULL OR n.category = ANY($6::text[]))
     AND ($7::text[] IS NULL OR n.protocol = ANY($7::text[]))
-    AND ($8::boolean = false OR NOT ${knownTestSql('$9', '$10', '$11')})`;
+    AND ($8::boolean = false OR NOT (COALESCE(${startupMessageSql}, false) OR ${knownTestSql('$9', '$10', '$11')}))`;
 
 export function selectionParameters(f: AnalysisFilter): unknown[] {
   return [f.from ?? null, f.to ?? null, f.sourceIps ?? null, f.instanceIds ?? null, f.honeypotTypes ?? null,

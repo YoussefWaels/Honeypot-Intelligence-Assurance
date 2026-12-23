@@ -75,7 +75,7 @@ export interface Week {
 export interface EventActivity { from: string | null; to: string | null; bucket: 'hour' | 'day'; points: Bucket[]; /** Events in the same period without the other filters. */ of: number; ofIsMinimum: boolean }
 export interface SourceActivity { events: number; instances: Array<{ value: string; honeypotType: string; count: number }>; eventTypes: Count[] }
 export interface ActivityReport {
-  generatedAt: string; from: string; to: string; includesTestActivity: boolean; totals: Totals; eventTypes: Count[]; services: Array<{ instanceId: string; service: string | null; count: number }>;
+  generatedAt: string; from: string; to: string; includesTestActivity: boolean; totals: Totals; eventTypes: Count[]; eventTypesTruncated: boolean; servicesTruncated: boolean; services: Array<{ instanceId: string; service: string | null; count: number }>;
   alertLimit: number; alerts: Array<Pick<Alert, 'alertId' | 'severity' | 'detectedAt' | 'instanceId' | 'honeypotType' | 'sourceIp' | 'includesTestActivity' | 'rule' | 'failedLogins'>>; rule: RuleRevision;
   assurance: Array<{ instanceId: string; name: string; honeypotType: string; assessment: Pick<Report, 'assessmentId' | 'completedAt' | 'overallResult' | 'counts'> & { findings: Array<Pick<Check, 'checkId' | 'title' | 'status' | 'findings' | 'recommendation'>> } | null }>;
 }

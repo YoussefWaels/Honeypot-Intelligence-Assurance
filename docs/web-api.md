@@ -79,9 +79,11 @@ Event lists, details, alert evidence and exports mask credential-like values as 
 - URL credentials, `password=` pairs, password options, authorization headers, private keys, commands such as `chpasswd` or text piped to `passwd`, and the password options of `curl`, `mysql`, `useradd` and `usermod`;
 - text typed at a password prompt.
 
+A list masks a message exactly like the event's details do, before cutting it to 300 characters.
+
 Masking recognizes known formats, so an unusual secret in free text can remain visible. Only `GET /events/{id}/raw` returns the exact stored text. Show it only after a deliberate action.
 
-Operational data is the default. `includeTestActivity=true` adds [known test activity](assurance.md#test-activity-labels), and each response states `includesTestActivity`. Events that could not be normalized are not listed or counted.
+Operational data is the default. `includeTestActivity=true` adds [known test activity](assurance.md#test-activity-labels) and OpenCanary's [startup messages](intelligence.md#scope-and-limitations), and each response states `includesTestActivity`. Events that could not be normalized are not listed or counted.
 
 ## Using the API
 
@@ -137,7 +139,7 @@ Operational data is the default. `includeTestActivity=true` adds [known test act
 | `GET /alerts/{id}/correlations` | Related events from the same source IP across honeypots, within an hour of the alert. Optional `windowSeconds`, `limit`, `offset` |
 | `GET /correlations` | The same for any range up to 31 days. Requires `from` and `to`; optional `sourceIp`, `instanceId`, `service`, `windowSeconds`, `limit`, `offset` |
 | `GET /detection-settings` | Current rule settings |
-| `GET /detection-settings/revisions` | The latest 50 revisions, newest first. The first one is in use |
+| `GET /detection-settings/revisions` | The latest 50 revisions, newest first. The first one is in use. `truncated` shows when there are more |
 | `PUT /detection-settings` | Change them. See below |
 | `GET /honeypots`, `GET /honeypots/{id}` | Registered honeypots and their status |
 | `POST /honeypots/{id}/assessment-requests` | Request an assessment (202), with no body |
@@ -157,7 +159,7 @@ Operational data is the default. `includeTestActivity=true` adds [known test act
 
 - **Time zone:** `timeZone` is an IANA name such as `Africa/Cairo`, default `UTC`. It decides where an hour or a day starts, also for zones with a half-hour offset. Results are still UTC times.
 - **Failed logins:** Cowrie's `cowrie.login.failed`, and OpenCanary's FTP (`2000`) and HTTP (`3001`) login attempts, because OpenCanary never accepts one. The detection rule still counts Cowrie logins only.
-- **Failed logins of an alert:** `failedLogins` counts the logins that raised the alert and those after them, until none came for a full time window. It looks at most one day ahead and counts at most 5,000; `countIsMinimum` is then true. `offsetsMs` gives the first 200 times in milliseconds after the first login. This is calculated for display and does not change the alert.
+- **Failed logins of an alert:** `failedLogins` counts the logins that raised the alert and those after them, until none came for a full time window. It looks at most one day ahead and counts at most 5,000; `countIsMinimum` is then true. `offsetsMs` gives the first 200 times in milliseconds after the first login. If those logins were labelled as test activity after the alert was raised, only the evidence is known: `count` is then the threshold and `countIsMinimum` is true. This is calculated for display and does not change the alert.
 - **Week:** `available` is false for a day on which nothing was delivered, so its zeros mean "not known". `previous` is `null` unless something was delivered on every day of both weeks. It covers the week before up to the same time of day.
 - **Activity:** points are per hour if `from` is given and the period is 3 days or less (8 days for `GET /events/activity`), otherwise per day. In the overview, `instances` splits each point by honeypot. In the overview, a count of 0 means that a registered honeypot delivered something in that period, such as test activity, so collection was working at some time in it. A period without such a record is omitted: it may have been quiet or not collected. At most the latest 1,000 points are returned.
 - **Event totals:** `total` counts all matching events, not only the page. Counting stops at 100,000; `totalIsMinimum` is then true.
@@ -183,6 +185,8 @@ Operational data is the default. `includeTestActivity=true` adds [known test act
 | File | UTF-8 with a byte order mark, named `hia-events-<UTC date and time>.csv` |
 | Limit | 10,000 rows. If more match, nothing is exported. One export at a time |
 | Reading | In batches of 50 events, waiting for a slow browser, so the file is never held in memory |
+| Slow download | The connection is broken after 30 seconds without progress, or after 5 minutes in total, so other exports are not blocked. The browser then reports a failed download |
+| Failure halfway | The connection is broken, so a cut file never looks complete. Only the error's type and code are logged |
 | Log | User and number of rows, without filters or captured data |
 
 Values match the stored data, with these exceptions:
@@ -197,7 +201,7 @@ The original record is never included.
 
 `GET /report` reads everything in one database snapshot, so the totals agree with each other. The period is at most 366 days. The response contains:
 
-- `totals`, `eventTypes`, and `services` by honeypot;
+- `totals`, `eventTypes`, and `services` by honeypot. The two lists hold at most 50 entries; `eventTypesTruncated` and `servicesTruncated` show when there are more;
 - the latest 100 `alerts`, with the settings used for each, and the current `rule`. `totals.alerts` counts all of them;
 - for each honeypot, the latest assessment that was completed in the period, with all counts and every check that did not pass. `assessment` is `null` if there was none.
 

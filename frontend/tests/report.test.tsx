@@ -7,7 +7,7 @@ import { alert, EXPIRED, open, signedIn } from './server';
 
 const HOSTILE = '<img src=x onerror="window.pwned=1">\u202E', FAILED = { Passed: 13, Failed: 1, Warning: 0, 'Not Assessed': 1 };
 const make = (over: Partial<ActivityReport> = {}): ActivityReport => ({ generatedAt: '2026-01-14T10:00:00.000Z', from: '2026-01-07T00:00:00.000Z', to: '2026-01-14T10:00:00.000Z', includesTestActivity: false, totals: { events: 42, uniqueSourceIps: 3, failedLogins: 30, alerts: 1 },
-  eventTypes: [{ value: 'cowrie.login.failed', count: 30 }, { value: HOSTILE, count: 12 }], services: [{ instanceId: 'cowrie-lab', service: 'ssh', count: 40 }, { instanceId: 'cowrie-lab', service: null, count: 2 }], alertLimit: 100, alerts: [alert], rule: { revisionId: 'r1', enabled: true, threshold: 8, windowSeconds: 300, createdAt: '2026-01-01T00:00:00.000Z' },
+  eventTypes: [{ value: 'cowrie.login.failed', count: 30 }, { value: HOSTILE, count: 12 }], eventTypesTruncated: false, servicesTruncated: false, services: [{ instanceId: 'cowrie-lab', service: 'ssh', count: 40 }, { instanceId: 'cowrie-lab', service: null, count: 2 }], alertLimit: 100, alerts: [alert], rule: { revisionId: 'r1', enabled: true, threshold: 8, windowSeconds: 300, createdAt: '2026-01-01T00:00:00.000Z' },
   assurance: [{ instanceId: 'cowrie-lab', name: 'Cowrie laboratory', honeypotType: 'cowrie', assessment: { assessmentId: 'a1', completedAt: '2026-01-14T09:00:30.000Z', overallResult: 'Failed', counts: FAILED, findings: [{ checkId: 'c', title: 'Event freshness', status: 'Failed', findings: [HOSTILE], recommendation: 'Restart it.' }] } },
     { instanceId: 'opencanary-lab', name: 'OpenCanary laboratory', honeypotType: 'opencanary', assessment: null }], ...over });
 const print = vi.fn();
@@ -32,6 +32,18 @@ test('the report has every section, its limits, and only plain text', async () =
   const query = calls.find(({ key }) => key === 'GET /report')!.url.searchParams;
   expect(query.get('includeTestActivity')).toBe('false');
   expect(query.has('to')).toBe(false);
+});
+test('cut lists say so, and an incomplete assessment never reads as a full pass', async () => {
+  const partly = { assessmentId: 'a1', completedAt: '2026-01-14T09:00:30.000Z', overallResult: 'Not Assessed' as const, counts: { Passed: 13, Failed: 0, Warning: 0, 'Not Assessed': 0 }, findings: [] };
+  const report = make({ eventTypesTruncated: true, servicesTruncated: true, assurance: [{ instanceId: 'cowrie-lab', name: 'Cowrie laboratory', honeypotType: 'cowrie', assessment: partly }] });
+  expect(summarize(report)).toContain('No assurance check failed, but not every expected check was done.');
+  signedIn({ 'GET /report': { body: report } });
+  open('/report');
+  const paper = within(await screen.findByRole('article', { name: 'Honeypot activity report' }));
+  expect(paper.getByText('Only the 2 most frequent event types are listed.')).toBeInTheDocument();
+  expect(paper.getByText('Only the first 2 honeypot and service pairs are listed.')).toBeInTheDocument();
+  expect(paper.getByText('Partly assessed')).toBeInTheDocument();
+  expect(paper.queryByText('All passed')).toBeNull();
 });
 test('a failed or unfinished report cannot be printed', async () => {
   const { routes } = signedIn({ 'GET /report': { status: 500, body: { error: 'internal_error' } } });

@@ -118,7 +118,7 @@ When the deadline expires, the backend returns HTTP 503 with all unconfirmed or 
 
 When any valid record cannot be confirmed, the endpoint returns HTTP 503 and identifies failed indices while reporting records confirmed in the same request. A client retry can duplicate already-confirmed records; a timeout or dropped connection can also leave a message queued despite the failure response. UUIDs are regenerated on retries and are not a stable idempotency key. No exactly-once or unconditional lossless delivery guarantee is made. Future deduplication must use an explicit stable provenance design, not payload similarity alone.
 
-Fluent Bit currently retries each failed chunk up to ten times and retains up to 32 MiB per output buffer. Exhausted retries, a full buffer, oversized lines and log rotation can cause loss. The timeout margin does not eliminate ambiguous outcomes caused by network failure or backend overload. Persistent validation errors are reported in a successful batch response and are not queued. See the [recovery and capacity guide](../infrastructure/README.md#stage-44--recovery-and-capacity).
+Fluent Bit retries a failed chunk until it is delivered and retains up to 32 MiB per output buffer. Its waits are at most five seconds. A full buffer, a request the backend refuses permanently, oversized lines and log rotation can cause loss. The timeout margin does not eliminate ambiguous outcomes caused by network failure or backend overload. Persistent validation errors are reported in a successful batch response and are not queued. See the [recovery and capacity guide](../infrastructure/README.md#stage-44--recovery-and-capacity).
 
 ## Verification
 
