@@ -83,7 +83,7 @@ A list masks a message exactly like the event's details do, before cutting it to
 
 Masking recognizes known formats, so an unusual secret in free text can remain visible. Only `GET /events/{id}/raw` returns the exact stored text. Show it only after a deliberate action.
 
-Operational data is the default. `includeTestActivity=true` adds [known test activity](assurance.md#test-activity-labels), and each response states `includesTestActivity`. Events that could not be normalized are not listed or counted.
+Operational data is the default. `includeTestActivity=true` adds [known test activity](assurance.md#test-activity-labels) and OpenCanary's [startup messages](intelligence.md#scope-and-limitations), and each response states `includesTestActivity`. Events that could not be normalized are not listed or counted.
 
 ## Using the API
 

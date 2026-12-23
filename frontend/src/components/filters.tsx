@@ -34,7 +34,7 @@ export function TestActivityFilter({ value, onChange }: { value: boolean; onChan
 }
 export function TestActivityNotice(): ReactNode {
   return <p role="status" className="flex items-start gap-3 rounded-[10px] border border-[#6f8f98] bg-page px-4 py-3"><FlaskConical className="mt-0.5 size-4.5 shrink-0" strokeWidth={1.8} aria-hidden />
-    <span><strong className="font-semibold text-text">Test activity is included.</strong> These numbers and lists also contain this project's own tests, not only visitors.</span></p>;
+    <span><strong className="font-semibold text-text">Test activity is included.</strong> These numbers and lists also contain this project's own tests and honeypot startup messages, not only visitors.</span></p>;
 }
 export const TestLabel = (): ReactNode => <span className="inline-block shrink-0 rounded border border-line-strong px-1.5 text-xs text-subtle">Test</span>;
 export function Notice({ children }: { children: ReactNode }): ReactNode {

@@ -45,7 +45,18 @@ async function main(): Promise<void> {
     const window = { instanceIds: ['cowrie-lab'], sourceIps: ['192.0.2.254'], from: '2026-12-22T14:19:00Z', to: '2026-12-22T14:22:00Z' };
     assert.equal((await run({ ...window, scope: 'all' })).total, '2');
     assert.equal((await run({ ...window, scope: 'exclude-known-test' })).total, '1');
+    // OpenCanary's own startup messages have no source address. Only those are left out of operational results.
+    const own = async (type: string, ip: string | null, honeypot: 'cowrie' | 'opencanary'): Promise<void> => {
+      const id = randomUUID();
+      await client.query("INSERT INTO hia.raw_events(publication_id, source_id, honeypot_type, received_at, envelope_version, raw_event) VALUES ($1,$2,$3,'2030-02-01T00:00:00Z',1,'\"fixture\"')", [id, source, honeypot]);
+      await client.query("INSERT INTO hia.normalized_events(raw_event_id, source_ip, category, original_event_type, attributes) VALUES ($1,$2,'other',$3,'{}')", [id, ip, type]);
+    };
+    const february = { instanceIds: [source], from: '2030-02-01T00:00:00Z' };
+    for (let n = 0; n < 3; n++) await own('1001', null, 'opencanary');
+    assert.deepEqual([(await run({ ...february, scope: 'exclude-known-test' })).total, (await run({ ...february, scope: 'all' })).total], ['0', '3']);
+    await own('1001', '192.0.2.9', 'opencanary'); await own('1001', null, 'cowrie'); await own('3000', null, 'opencanary');
+    assert.equal((await run({ ...february, scope: 'exclude-known-test' })).total, '3');
     console.log('Intelligence PostgreSQL verification passed; synthetic transaction rolled back.');
   } finally { await client.query('ROLLBACK'); await client.end(); }
 }
-main().catch(() => { console.error('Intelligence PostgreSQL verification failed.'); process.exitCode = 1; });
+main().catch((error: unknown) => { console.error('Intelligence PostgreSQL verification failed.', error instanceof Error ? error.message : ''); process.exitCode = 1; });
