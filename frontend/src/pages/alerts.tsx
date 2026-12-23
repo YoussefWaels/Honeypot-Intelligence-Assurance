@@ -27,7 +27,7 @@ export function AlertsPage(): ReactNode {
     <Card className="grid gap-3"><FilterBar>
       <Field label="Severity" className="flex-[1_1_140px]"><Select value={search.severity} onChange={(event) => { change({ severity: event.target.value }); }}><option value="">All severities</option>{SEVERITIES.map((value) => <option key={value} value={value}>{severityName(value)}</option>)}</Select></Field>
       <RuleFilter value={search.rule} onChange={(rule) => { change({ rule }); }} />
-      <HoneypotFilter value={search.instanceId} onChange={(instanceId) => { change({ instanceId }); }} />{period}<SourceIpFilter value={search.sourceIp} onChange={(sourceIp) => { change({ sourceIp }); }} />
+      <HoneypotFilter removed value={search.instanceId} onChange={(instanceId) => { change({ instanceId }); }} />{period}<SourceIpFilter value={search.sourceIp} onChange={(sourceIp) => { change({ sourceIp }); }} />
       {narrowed && <Button variant="outline" onClick={clear}>Clear filters</Button>}</FilterBar>{range}</Card>
     {search.includeTestActivity && <TestActivityNotice />}<MissingFilters missing={missing} />
     <div className="-mb-2 flex flex-wrap items-center justify-between gap-x-5 gap-y-2.5"><p role="status" className="text-text-muted">{query.data && !query.isError && <><span className="font-semibold text-text">{query.data.total.toLocaleString()} {query.data.total === 1 ? 'alert' : 'alerts'}</span>{from && <> from <Time value={from} short /></>}{to && <> to <Time value={to} short /></>}</>}</p>

@@ -203,3 +203,9 @@ test('a honeypot that was created and then removed is only reported as removed',
   expect(await screen.findByText('It is no longer listed here. Its events, alerts and assessments stay.')).toBeInTheDocument();
   expect(screen.queryByText('Created')).toBeNull();
 });
+test('the overview names a removed honeypot whose events it counts', async () => {
+  const base = overview([honeypot()]);
+  page([honeypot()], [], { 'GET /overview': { body: { ...base, breakdown: { ...base.breakdown, instances: [{ value: 'cowrie-lab', count: 40 }, { value: 'file-server-1a2b', count: 2 }] } } } }, [GONE]);
+  open();
+  expect(await screen.findByRole('link', { name: /^Shared files/ })).toBeInTheDocument();
+});

@@ -150,7 +150,10 @@ export function evaluateGaps(collection: CollectionEvidence, { stored, quarantin
   const readAt = Date.parse(log.readAt);
   const covered = log.entries.filter((entry) => entry.time >= log.coveredFrom);
   const groups = new Map<string, typeof covered>();
-  for (const entry of covered) groups.set(entry.sha256, [...groups.get(entry.sha256) ?? [], entry]);
+  for (const entry of covered) {
+    const same = groups.get(entry.sha256);
+    if (same) same.push(entry); else groups.set(entry.sha256, [entry]);
+  }
   const counts = new Map(stored.map((s) => [s.sha256, s.count]));
   let duplicates = 0, inCollectorBuffer = 0, recent = 0;
   const absent: string[] = [];

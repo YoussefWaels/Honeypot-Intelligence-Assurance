@@ -48,6 +48,9 @@ const inCommand = (...patterns: RegExp[]) => (event: RuleEvent): RuleMatch | nul
 /** One of these programs where a command can start, with or without its folder, so a file or option with a similar name does not match. */
 const START = String.raw`(?:^|[\s;&|(\x60{'"])(?:\/(?:usr\/)?(?:local\/)?s?bin\/)?`, END = String.raw`(?=$|[\s;&|)\x60'"<>])`;
 const program = (names: string): RegExp => new RegExp(`${START}(?:${names})${END}`);
+/** Only where a command begins, for a program whose name is also that of a service or package. */
+const FIRST = String.raw`(?:^\s{0,20}|[\n;&|({\x60]\s{0,20}|\b(?:do|then|else|sudo|nohup|exec|setsid|timeout\s{1,20}\S{1,10})\s{1,20})(?:\/usr\/bin\/)?`;
+const AUTOSTART = String.raw`\/etc\/(?:cron|init\.d|rc\.local|systemd|profile)`;
 
 const DEFAULTS = new Set(['admin:admin', 'admin:password', 'admin:1234', 'admin:12345', 'admin:123456', 'admin:', 'root:root', 'root:toor', 'root:admin', 'root:password', 'root:1234', 'root:12345', 'root:123456', 'root:',
   'administrator:administrator', 'administrator:password', 'user:user', 'user:password', 'guest:guest', 'test:test', 'support:support', 'ubnt:ubnt', 'pi:raspberry', 'oracle:oracle', 'postgres:postgres', 'mysql:mysql',
@@ -121,7 +124,7 @@ export const RULES: readonly Rule[] = Object.freeze<Rule[]>([
   { key: 'program_execution', title: 'Attempt to run a stored program', category: 'Commands', severity: 'high', kind: 'count', unit: 'execution command', units: 'execution commands', threshold: once, windowSeconds: 600,
     explanation: 'Finds commands that make a file executable, start one from the current or a temporary folder, or pass text directly to a shell.',
     meaning: 'This is often the step after a download: malware is started.',
-    match: inCommand(/\bchmod\s{1,20}(?:[0-7]{0,4}[1357][0-7]{0,3}|[ugoa]{0,4}\+[rwst]{0,4}x)/, /\|\s{0,20}(?:\/bin\/)?(?:ba|da|a|z|k)?sh\b/, /(?:^|[;&|(]\s{0,20})(?:(?:nohup|sudo|exec|(?:ba|da|a)?sh)\s{1,20}){0,3}(?:\.\/|\/(?:var\/)?tmp\/|\/dev\/shm\/)[^\s;&|]/) },
+    match: inCommand(/\bchmod\s{1,20}(?:(?:-[Rcfv]{1,4}|--[a-z-]{1,20})\s{1,20}){0,3}(?:[0-7]{0,4}[1357][0-7]{0,2}(?![0-7])|[ugoa]{0,4}[+=][rwst]{0,4}x)/, /\|\s{0,20}(?:\/bin\/)?(?:ba|da|a|z|k)?sh\b/, /(?:^|[;&|(]\s{0,20})(?:(?:nohup|sudo|exec|(?:ba|da|a)?sh)\s{1,20}){0,3}(?:\.\/|\/(?:var\/)?tmp\/|\/dev\/shm\/)[^\s;&|]/) },
   { key: 'reverse_shell', title: 'Attempt to open a remote shell', category: 'Commands', severity: 'high', kind: 'count', unit: 'remote shell command', units: 'remote shell commands', threshold: once, windowSeconds: 600,
     explanation: 'Finds known ways to connect a shell to another system, such as /dev/tcp, nc -e or a socket in a script.',
     meaning: 'The visitor may want control of the system from outside.',
@@ -129,7 +132,7 @@ export const RULES: readonly Rule[] = Object.freeze<Rule[]>([
   { key: 'scheduled_persistence', title: 'Attempt to start automatically', category: 'Commands', severity: 'high', kind: 'count', unit: 'autostart command', units: 'autostart commands', threshold: once, windowSeconds: 600,
     explanation: 'Finds commands that make a program start by itself, through cron, services or login scripts.',
     meaning: 'Malware often does this to survive a restart.',
-    match: inCommand(/\bcrontab\b(?!\s{1,20}-l\b)/, />\s{0,20}\/etc\/(?:cron|init\.d|rc\.local|systemd|profile)/, /\bsystemctl\s{1,20}(?:-\S{1,30}\s{1,20}){0,3}enable\b/, />\s{0,20}\S{0,100}\.(?:bashrc|profile|bash_profile|zshrc)\b/, program('update-rc\\.d|chkconfig')) },
+    match: inCommand(new RegExp(String.raw`${START}crontab${END}(?!(?:\s{1,20}-u\s{1,20}\S{1,40})?\s{1,20}-l\b)`), new RegExp(String.raw`>\s{0,20}${AUTOSTART}`), new RegExp(String.raw`\b(?:tee|vi|vim|nano|sed\s{1,20}-i)\s[^;&|]{0,200}${AUTOSTART}`), new RegExp(String.raw`\b(?:cp|mv)\s[^;&|]{0,200}\s${AUTOSTART}`), /\bsystemctl\s{1,20}(?:-\S{1,30}\s{1,20}){0,3}enable\b/, />\s{0,20}\S{0,100}\.(?:bashrc|profile|bash_profile|zshrc)\b/, program('update-rc\\.d|chkconfig')) },
   { key: 'ssh_key_added', title: 'Attempt to add an SSH key', category: 'Commands', severity: 'high', kind: 'count', unit: 'SSH key command', units: 'SSH key commands', threshold: once, windowSeconds: 600,
     explanation: 'Finds commands that write to the list of SSH keys that may log in.',
     meaning: 'An added key gives access later without a password.', match: inCommand(/>\s{0,20}["']?\S{0,100}authorized_keys/, /\btee\b[^;&|]{0,100}authorized_keys/, program('ssh-copy-id')) },
@@ -146,7 +149,7 @@ export const RULES: readonly Rule[] = Object.freeze<Rule[]>([
   { key: 'protection_disabled', title: 'Attempt to switch off protection', category: 'Commands', severity: 'high', kind: 'count', unit: 'command against protection', units: 'commands against protection', threshold: once, windowSeconds: 600,
     explanation: 'Finds commands that clear firewall rules or stop security and logging services.',
     meaning: 'This can prepare further steps that would otherwise be blocked or recorded.',
-    match: inCommand(/\bip6?tables\s{1,20}(?:-t\s{1,20}\S{1,20}\s{1,20})?(?:-F|-X|--flush)\b/, /\bnft\s{1,20}flush\b/, /\bufw\s{1,20}disable\b/, /\bsetenforce\s{1,20}(?:0|permissive)\b/i, /\bSELINUX=(?:disabled|permissive)\b/, new RegExp(`\\bsystemctl\\s{1,20}(?:stop|disable|mask)\\s{1,20}(?:-\\S{1,30}\\s{1,20}){0,3}(?:${SERVICES})\\b`), new RegExp(`\\bservice\\s{1,20}(?:${SERVICES})\\s{1,20}stop\\b`)) },
+    match: inCommand(/\bip6?tables\s{1,20}(?:-t\s{1,20}\S{1,20}\s{1,20})?(?:-F|-X|--flush)\b/, /\bnft\s{1,20}flush\b/, /\bufw\s{1,20}disable\b/, /\bsetenforce\s{1,20}(?:0|permissive)\b/i, /\bSELINUX=(?:disabled|permissive)\b/, new RegExp(`\\bsystemctl\\s{1,20}(?:stop|disable|mask)\\s{1,20}(?:-\\S{1,30}\\s{1,20}){0,3}(?:${SERVICES})\\b`), new RegExp(`\\bservice\\s{1,20}(?:${SERVICES})\\s{1,20}stop\\b`), new RegExp(`\\/etc\\/init\\.d\\/(?:${SERVICES})\\s{1,20}stop\\b`)) },
   { key: 'crypto_mining', title: 'Cryptocurrency mining', category: 'Commands', severity: 'high', kind: 'count', unit: 'mining command', units: 'mining commands', threshold: once, windowSeconds: 600,
     explanation: 'Finds names of known mining programs and addresses of mining pools in commands.',
     meaning: 'The visitor may want to use the system to earn money, or to stop a competing miner.', match: inCommand(/xmrig|minerd\b|cpuminer|ccminer|ethminer|kdevtmpfsi|kinsing|cryptonight|randomx|stratum\+(?:tcp|ssl)|nicehash|minexmr|nanopool|supportxmr/i) },
@@ -159,7 +162,7 @@ export const RULES: readonly Rule[] = Object.freeze<Rule[]>([
     meaning: 'The visitor is probably malware that spreads to routers, cameras and similar devices.', match: inCommand(/\bbusybox\s{1,20}[A-Z]{3,12}\b/) },
   { key: 'attack_on_others', title: 'Attempt to reach other systems', category: 'Commands', severity: 'high', kind: 'count', unit: 'command against other systems', units: 'commands against other systems', threshold: once, windowSeconds: 600,
     explanation: 'Finds commands that log in to or scan other systems, such as ssh, telnet or nmap.',
-    meaning: 'The visitor may want to use this system to attack others. The honeypot has no way out of its network.', match: inCommand(program('telnet|nmap|masscan|zmap|hydra|hping3|medusa'), /(?:^|[\s;&|(])(?:\/usr\/bin\/)?(?:ssh|sshpass)\s{1,20}(?!-V\b)\S/) },
+    meaning: 'The visitor may want to use this system to attack others. The honeypot has no way out of its network.', match: inCommand(program('telnet|nmap|masscan|zmap|hydra|hping3|medusa'), new RegExp(String.raw`${FIRST}(?:ssh|sshpass)\s{1,20}(?!-V\b)\S`)) },
 ]);
 
 const byKey = new Map(RULES.map((rule) => [rule.key, rule]));

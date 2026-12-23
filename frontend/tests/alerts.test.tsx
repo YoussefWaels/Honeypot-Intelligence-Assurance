@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test } from 'vitest';
 import { formatWindow } from '@/lib/time';
-import { alert, alertDetails, commandRule, E1, details, evidence as failed, EXPIRED, open, rule as settings, shown, signedIn, type Handler } from './server';
+import { alert, alertDetails, commandRule, E1, details, evidence as failed, EXPIRED, honeypot, open, rule as settings, shown, signedIn, type Handler } from './server';
 
 const E2 = '00000000-0000-4000-8000-000000000002', E3 = '00000000-0000-4000-8000-000000000003';
 const none = { body: { from: '', to: '', total: 0, items: [] } }, SETTINGS = { 'GET /detection-rules': { body: { items: [settings(), commandRule()] } }, 'GET /detection-rules/k/revisions': { body: { items: [settings()] } } };
@@ -239,4 +239,21 @@ test('a rule that always needs one event has only a time to change, and an unkno
 });
 test('windows are shown in seconds with whole larger units', () => {
   expect([1, 45, 60, 90, 300, 3600, 86_400].map(formatWindow)).toEqual(['1 second', '45 seconds', '60 seconds (1 minute)', '90 seconds', '300 seconds (5 minutes)', '3,600 seconds (1 hour)', '86,400 seconds (24 hours)']);
+});
+const GONE = { instanceId: 'file-server-1a2b', name: 'Shared files', honeypotType: 'opencanary', removedAt: '2026-01-14T10:00:20.000Z' };
+test('the alerts of a removed honeypot can still be found', async () => {
+  const { calls } = signedIn({ ...SETTINGS, 'GET /alerts': list(), 'GET /honeypots': { body: { items: [honeypot()], removed: [GONE] } } });
+  open('/alerts?honeypot=file-server-1a2b');
+  const filter = await screen.findByRole('combobox', { name: 'Honeypot' });
+  await waitFor(() => { expect(filter).toHaveDisplayValue('Shared files (removed)'); });
+  expect(asked(calls)).toMatchObject({ instanceId: 'file-server-1a2b' });
+  await userEvent.selectOptions(filter, 'Cowrie laboratory');
+  await userEvent.selectOptions(filter, 'Shared files (removed)');
+  await waitFor(() => { expect(shown.search).toBe('?honeypot=file-server-1a2b'); });
+});
+test('an alert that counted all honeypots together does not name only one of them', async () => {
+  const several = { ...byCommand, rule: { ...byCommand.rule, key: 'several_honeypots', title: 'Several honeypots contacted', kind: 'distinct', unit: 'honeypot', units: 'honeypots', threshold: 2 }, matches: { ...byCommand.matches, count: 2 } };
+  signedIn({ ...SETTINGS, 'GET /detection-rules': { body: { items: [settings({ key: 'several_honeypots', acrossHoneypots: true })] } }, 'GET /alerts/b1': { body: { ...several, rule: { ...several.rule, explanation: 'Finds it.', meaning: 'Perhaps.' }, evidence: [failed()] } }, 'GET /alerts/b1/correlations': none });
+  open('/alerts/b1');
+  await waitFor(() => { expect(screen.getByRole('region', { name: 'Summary' })).toHaveTextContent('on all honeypots together.'); });
 });

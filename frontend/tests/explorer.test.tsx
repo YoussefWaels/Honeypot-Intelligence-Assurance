@@ -63,7 +63,7 @@ test('a wrong address or range is explained and not sent', async () => {
   open('/events');
   await screen.findByRole('button', { name: /^View details/ });
   const before = calls.length;
-  for (const wrong of ['999.1.1.1', '1.2.3', 'abc', '::g']) {
+  for (const wrong of ['999.1.1.1', '192.0.02.10', '1.2.3', 'abc', '::g']) {
     await userEvent.clear(screen.getByLabelText('Source IP')); await userEvent.type(screen.getByLabelText('Source IP'), `${wrong}{Enter}`);
     expect(screen.getByRole('alert')).toHaveTextContent('Enter a complete IPv4 or IPv6 address.');
   }

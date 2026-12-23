@@ -1,7 +1,7 @@
 import { Check, ChevronRight } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link, useSearchParams, type LinkProps } from 'react-router';
-import { useEventFilters, useEvents, useHoneypots, useLatestReport, useLatestReports, useOverview, useWeek } from '@/api/queries';
+import { useEventFilters, useEvents, useHoneypotName, useHoneypots, useLatestReport, useLatestReports, useOverview, useWeek } from '@/api/queries';
 import type { Alert, Count, Honeypot, Overview, Week } from '@/api/types';
 import { ActivityChart, hasGaps, Trend } from '@/components/activity-chart';
 import { Captured } from '@/components/captured';
@@ -26,7 +26,7 @@ type Selection = Pick<EventSearch, 'includeTestActivity'> & { period: Range };
 export function OverviewPage(): ReactNode {
   const [address, setAddress] = useSearchParams(), { zone } = useZone(), named = address.get('period') ?? '', period: Range = Object.hasOwn(RANGES, named) ? named as Range : '7d', includeTestActivity = address.get('test') === '1', timeZone = zoneName(zone);
   const change = (next: { period: Range; test: boolean }): void => { setAddress({ ...next.period !== '7d' && { period: next.period }, ...next.test && { test: '1' } }); };
-  const query = useOverview({ from: periodStart(period, Date.now(), zone), timeZone, includeTestActivity }), week = useWeek({ timeZone, includeTestActivity }), honeypots = useHoneypots(), selection = { period, includeTestActivity };
+  const query = useOverview({ from: periodStart(period, Date.now(), zone), timeZone, includeTestActivity }), week = useWeek({ timeZone, includeTestActivity }), honeypots = useHoneypots(), nameOf = useHoneypotName(), selection = { period, includeTestActivity };
   const typeOf = (instanceId: string): string | undefined => honeypots.data?.items.find((honeypot) => honeypot.sourceId === instanceId || honeypot.instanceId === instanceId)?.honeypotType ?? honeypots.data?.removed.find((honeypot) => honeypot.instanceId === instanceId)?.honeypotType;
   const { title, subtitle } = useHeadline(week.isError ? undefined : week.data, honeypots.isError ? undefined : honeypots.data?.items);
   return <><PageHeader title={title} name="Overview" subtitle={subtitle} />
@@ -39,7 +39,7 @@ export function OverviewPage(): ReactNode {
     {query.isError ? <Card><QueryView query={query}>{() => null}</QueryView></Card> : <QueryView query={query} loading="h-32">{(data) => <Numbers data={data} week={week.isError ? undefined : week.data} selection={selection} />}</QueryView>}
     <div className="flex flex-wrap gap-5">
       {!query.isError && <Card aria-busy={query.isPlaceholderData} className="flex-[999_1_540px]"><CardTitle>Events by honeypot</CardTitle><QueryView query={query} loading="mt-4 h-72">{({ totals, activity, breakdown, from }) => totals.events ? <>
-        <ul className="mt-2.5 mb-4 flex flex-wrap gap-x-[18px] gap-y-1.5 text-sm">{breakdown.instances.map(({ value, count }) => value !== null && <li key={value}><Link {...eventsLink({ ...selection, instanceId: value })} className="inline-flex items-center gap-2 rounded hover:underline"><Mark type={typeOf(value)} />{honeypots.data?.items.find(({ instanceId }) => instanceId === value)?.name ?? value}<span className="text-text-muted tabular-nums">{count.toLocaleString()}</span></Link></li>)}
+        <ul className="mt-2.5 mb-4 flex flex-wrap gap-x-[18px] gap-y-1.5 text-sm">{breakdown.instances.map(({ value, count }) => value !== null && <li key={value}><Link {...eventsLink({ ...selection, instanceId: value })} className="inline-flex items-center gap-2 rounded hover:underline"><Mark type={typeOf(value)} />{nameOf(value)}<span className="text-text-muted tabular-nums">{count.toLocaleString()}</span></Link></li>)}
           {hasGaps(activity, from, zone) && <li className="inline-flex items-center gap-2"><span aria-hidden className="no-record h-3 w-3.5 rounded-[3px]" />Not available</li>}</ul>
         <ActivityChart activity={activity} from={from} typeOf={typeOf} /></> : <div className="mt-4"><EmptyState title="No events in this period">{period !== 'all' && 'Choose a longer period. '}{!includeTestActivity && 'Test activity is not included. '}Events are counted here for each honeypot.</EmptyState></div>}</QueryView></Card>}
       <Card className="flex-[1_1_300px] p-0"><CardTitle className="p-5 pb-3.5">Can you trust the honeypots?</CardTitle><QueryView query={honeypots} loading="m-5 h-40 w-auto">{({ items }) => items.length ? items.map((honeypot) => <Trust key={honeypot.instanceId} honeypot={honeypot} />) : <div className="p-5 pt-0"><EmptyState title="No honeypots registered" /></div>}</QueryView></Card></div>

@@ -188,7 +188,8 @@ def restore(backup, lab):
     psql(project, "\n".join(roles), "postgres")
     with (backup / "database.dump").open("rb") as file:
         run("docker", "exec", "-i", f"{project}-postgres-1", "pg_restore", "-U", "hia_admin", "-d", "postgres", "--clean", "--if-exists", "--create", "--exit-on-error", data=file)
-    if different := [name for name, value in manifest["tables"].items() if fingerprint(project).get(name) != value]:
+    restored = fingerprint(project)
+    if different := [name for name, value in manifest["tables"].items() if restored.get(name) != value]:
         raise SystemExit(f"The restored database differs from the backup: {', '.join(different)}")
     print(f"Restored {len(manifest['tables'])} tables with {sum(count for count, _ in manifest['tables'].values())} rows, identical to the backup.")
     return manifest

@@ -34,20 +34,25 @@ export function AlertPage(): ReactNode {
     {UUID.test(named) && <EventSheet id={named} includeTestActivity={alert.includesTestActivity} onClose={() => { open(null); }} />}</>;
 }
 function Banner({ alert }: { alert: AlertDetails }): ReactNode {
-  const name = useHoneypotName(), { rule, matches: { count, countIsMinimum } } = alert, logins = countsLogins(rule), more = count - rule.threshold, reached = Date.parse(alert.observedTo) - Date.parse(alert.observedFrom), service = alert.evidence[0]?.service;
+  const place = usePlace(alert), { rule, matches: { count, countIsMinimum } } = alert, logins = countsLogins(rule), more = count - rule.threshold, reached = Date.parse(alert.observedTo) - Date.parse(alert.observedFrom), service = alert.evidence[0]?.service;
   return <section aria-label="Summary" className={`flex flex-wrap items-center justify-between gap-x-10 gap-y-[18px] rounded-[14px] px-7 py-[26px] ${alert.severity === 'high' ? 'bg-[#4a2325]' : alert.severity === 'low' ? 'bg-[#29434c]' : 'bg-[#46301d]'}`}>
     <div className="min-w-0 flex-[999_1_420px]"><p className="mb-2.5 flex items-center gap-2 font-semibold"><SeverityIcon value={alert.severity} />{severityName(alert.severity)} severity{alert.includesTestActivity && <TestLabel />}</p>
       <PageTitle title={logins ? `${alert.sourceIp} failed to log in ${countIsMinimum ? 'at least ' : ''}${count.toLocaleString()} times in ${formatDuration(burstLength(alert))}` : `${rule.title} from ${alert.sourceIp}`} name={alert.rule.title} />
-      <p className="mt-2.5 max-w-[64ch] text-[#d5e2e1]">The rule needs {condition(rule)}. This source reached that {(logins || count > 1) && `in ${formatDuration(reached)} `}on {name(alert.instanceId)}{!logins ? '.' : more > 0 ? `, then failed ${countIsMinimum ? 'at least ' : ''}${more.toLocaleString()} more ${more === 1 ? 'time' : 'times'}.` : ', then stopped.'}</p></div>
+      <p className="mt-2.5 max-w-[64ch] text-[#d5e2e1]">The rule needs {condition(rule)}. This source reached that {(logins || count > 1) && `in ${formatDuration(reached)} `}on {place}{!logins ? '.' : more > 0 ? `, then failed ${countIsMinimum ? 'at least ' : ''}${more.toLocaleString()} more ${more === 1 ? 'time' : 'times'}.` : ', then stopped.'}</p></div>
     <dl className="grid flex-[1_1_240px] grid-cols-[auto_minmax(0,1fr)] gap-x-[18px] gap-y-2 [&>dt]:text-subtle"><dt>Source IP</dt><dd><Captured value={alert.sourceIp} className={mono} /></dd><dt>Honeypot</dt><dd><Link to={`/honeypots/${encodeURIComponent(alert.instanceId)}`} className="rounded hover:underline"><HoneypotName instanceId={alert.instanceId} type={alert.honeypotType} /></Link></dd>
       {service && <><dt>Service</dt><dd><Service value={service} /></dd></>}<dt>Rule used</dt><dd>{logins ? `${rule.threshold} within ${units(rule.windowSeconds, 'second')}` : rule.title}</dd><dt>First seen</dt><dd><Time value={alert.observedFrom} /></dd><dt>Last seen</dt><dd><Time value={alert.matches.lastAt} /></dd><dt>Detected</dt><dd><Time value={alert.detectedAt} /></dd></dl></section>;
 }
+/** Where the activity was counted. One rule counts all honeypots together, so naming the one of the last event would mislead. */
+function usePlace({ rule: { key }, instanceId }: AlertDetails): string {
+  const name = useHoneypotName(), rule = useDetectionRules().data?.items.find((item) => item.key === key);
+  return rule?.acrossHoneypots ? 'all honeypots together' : name(instanceId);
+}
 /** Only what the events show. */
 function Observed({ alert }: { alert: AlertDetails }): ReactNode {
-  const name = useHoneypotName(), rule = useDetectionRules().data?.items.find(({ key }) => key === alert.rule.key), names = new Set(alert.evidence.flatMap(({ username }) => username === null ? [] : [username])).size;
+  const place = usePlace(alert), names = new Set(alert.evidence.flatMap(({ username }) => username === null ? [] : [username])).size;
   return <Card><CardTitle>What was observed</CardTitle><ul className="mt-2.5 grid list-disc gap-1.5 pl-5">{countsLogins(alert.rule) ? <><li>{alert.rule.threshold} failed logins from one source IP on one honeypot within {formatWindow(alert.rule.windowSeconds)}.</li>
-    <li>{capital(counted(alert))} from <Captured value={alert.sourceIp} /> on {name(alert.instanceId)} until no more came for a full time window.</li></>
-      : <li>{capital(condition(alert.rule))}, from <Captured value={alert.sourceIp} /> on {rule?.acrossHoneypots ? 'all honeypots together' : name(alert.instanceId)}.</li>}
+    <li>{capital(counted(alert))} from <Captured value={alert.sourceIp} /> on {place} until no more came for a full time window.</li></>
+      : <li>{capital(condition(alert.rule))}, from <Captured value={alert.sourceIp} /> on {place}.</li>}
     {names > 0 && <li>{units(names, 'different user name')} in the evidence events.</li>}<li>Known test activity: {alert.includesTestActivity ? 'may be included' : 'not included'}.</li></ul></Card>;
 }
 /** Only interpretation, worded as possibilities. */

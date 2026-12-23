@@ -4,6 +4,7 @@ import { useHoneypots } from '@/api/queries';
 import { searchRange, type EventSearch } from '@/lib/search';
 import { fromField, PERIODS, toField, type Period } from '@/lib/time';
 import { cn } from '@/lib/utils';
+import { visibleText } from './captured';
 import { useZone } from './time';
 import { Button } from './ui/button';
 import { Field, Input, Select } from './ui/field';
@@ -15,12 +16,16 @@ export function PeriodFilter<T extends string = Period>({ value, onChange, optio
   return <Field label="Period" className="flex-[1_1_140px]"><Select value={value} onChange={(event) => { onChange(event.target.value as T); }}>
     {Object.entries<string>(options).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</Select></Field>;
 }
-export function HoneypotFilter({ value, onChange, all = true }: { value: string; onChange: (value: string) => void; all?: boolean }): ReactNode {
-  const { data } = useHoneypots();
+/** With `removed`, a removed honeypot can be chosen too, for what stays of it. The current value is always listed. */
+export function HoneypotFilter({ value, onChange, removed = false }: { value: string; onChange: (value: string) => void; removed?: boolean }): ReactNode {
+  const { data } = useHoneypots(), items = data?.items ?? [], gone = (data?.removed ?? []).filter(({ instanceId }) => removed || instanceId === value);
+  const known = [...items, ...gone].some(({ instanceId }) => instanceId === value);
   return <Field label="Honeypot" className="flex-[1_1_140px]"><Select value={value} onChange={(event) => { onChange(event.target.value); }}>
-    {all && <option value="">All honeypots</option>}{data?.items.map(({ instanceId, name }) => <option key={instanceId} value={instanceId}>{name}</option>)}</Select></Field>;
+    <option value="">All honeypots</option>{value && !known && <option value={value}>{visibleText(value)}</option>}{items.map(({ instanceId, name }) => <option key={instanceId} value={instanceId}>{name}</option>)}
+    {gone.map(({ instanceId, name }) => <option key={instanceId} value={instanceId}>{name} (removed)</option>)}</Select></Field>;
 }
-const isAddress = (value: string): boolean => /^(\d{1,3}\.){3}\d{1,3}$/.test(value) ? value.split('.').every((part) => Number(part) < 256) : value.includes(':') && URL.canParse(`http://[${value}]`);
+/** Like the server: an IPv4 number with a leading zero is refused, because programs read it differently. */
+const isAddress = (value: string): boolean => /^(\d{1,3}\.){3}\d{1,3}$/.test(value) ? value.split('.').every((part) => String(Number(part)) === part && Number(part) < 256) : value.includes(':') && URL.canParse(`http://[${value}]`);
 /** Applied when submitted, so a half-typed address is never searched for. */
 export function SourceIpFilter({ value, onChange }: { value: string; onChange: (value: string) => void }): ReactNode {
   const [text, setText] = useState(value), [invalid, setInvalid] = useState(false), errorId = useId();
