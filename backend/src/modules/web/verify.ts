@@ -168,7 +168,13 @@ async function main(): Promise<void> {
     assert.deepEqual((await call('GET', `/alerts/${alert.alertId}`, 200)).matches.offsetsMs, [0, 100, 200, 300, 400, 10_000, 65_000]);
     await admin.query(`WITH later AS (DELETE FROM hia.normalized_events WHERE attributes->>'username' = 'later' RETURNING raw_event_id) SELECT count(*) FROM later`);
     await admin.query("DELETE FROM hia.raw_events WHERE raw_event::text LIKE '%later%'");
-    assert.deepEqual(await call('GET', `/alerts/${alert.alertId}/source`, 200), { events: 6, instances: [{ value: ssh.sourceId, honeypotType: 'cowrie', count: 5 }, { value: http.sourceId, honeypotType: 'opencanary', count: 1 }],
+    const summary = await call('GET', '/source-activity?sourceIp=192.0.2.50', 200), { firstAt, lastAt } = summary;
+    const activity = { events: 6, failedLogins: summary.failedLogins, firstAt, lastAt, services: summary.services };
+    assert.equal(summary.failedLogins, 6);
+    assert.deepEqual(summary.services.map((s: Json) => [s.value, s.count]), [['ssh', 5], ['http', 1]]);
+    assert.ok(Date.parse(firstAt) <= Date.parse(lastAt));
+    assert.deepEqual(await call('GET', '/source-activity?sourceIp=198.51.100.77', 200), { events: 0, failedLogins: 0, firstAt: null, lastAt: null, services: [], instances: [], eventTypes: [], sourceIp: '198.51.100.77', includesTestActivity: false });
+    assert.deepEqual(await call('GET', `/alerts/${alert.alertId}/source`, 200), { ...activity, instances: [{ value: ssh.sourceId, honeypotType: 'cowrie', count: 5 }, { value: http.sourceId, honeypotType: 'opencanary', count: 1 }],
       eventTypes: [{ value: 'cowrie.login.failed', count: 5 }, { value: '3001', count: 1 }], sourceIp: '192.0.2.50', includesTestActivity: false });
     const related = await call('GET', `/alerts/${alert.alertId}/correlations`, 200);
     assert.deepEqual([related.total, related.items[0].eventCount, related.items[0].instances.length], [1, 6, 2]);

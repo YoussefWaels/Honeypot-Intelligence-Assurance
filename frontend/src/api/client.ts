@@ -86,6 +86,7 @@ export class ApiClient {
   rawEvent(eventId: string): Promise<RawEvent> { return this.get(`/events/${id(eventId)}/raw`); }
   alert(alertId: string): Promise<AlertDetails> { return this.get(`/alerts/${id(alertId)}`); }
   alertSource(alertId: string): Promise<SourceActivity> { return this.get(`/alerts/${id(alertId)}/source`); }
+  sourceActivity(query: Query): Promise<SourceActivity> { return this.get('/source-activity', query); }
   correlations(alertId: string, query: Query): Promise<Correlations> { return this.get(`/alerts/${id(alertId)}/correlations`, query); }
   alerts(query: Query): Promise<AlertPage> { return this.get('/alerts', query); }
   detectionRules(): Promise<{ items: DetectionRule[] }> { return this.get('/detection-rules'); }

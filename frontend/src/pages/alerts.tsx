@@ -42,7 +42,7 @@ function RuleFilter({ value, onChange }: { value: string; onChange: (value: stri
   return <Field label="Rule" className="flex-[1_1_190px]"><Select value={value} onChange={(event) => { onChange(event.target.value); }}><option value="">All rules</option>{value && !data && <option value={value}>One rule</option>}
     {categories.map((category) => <optgroup key={category} label={category}>{data?.items.filter((rule) => rule.category === category).map(({ key, title }) => <option key={key} value={key}>{title}</option>)}</optgroup>)}</Select></Field>;
 }
-function AlertRow({ alert }: { alert: Alert }): ReactNode {
+export function AlertRow({ alert }: { alert: Alert }): ReactNode {
   return <li className="row flex-wrap gap-x-[22px] gap-y-2.5 py-[15px]"><span className="flex w-[106px] shrink-0"><SeverityBadge value={alert.severity} /></span>
     <div className="min-w-0 flex-[2_1_230px]"><Link to={`/alerts/${encodeURIComponent(alert.alertId)}`} className="row-link font-semibold">{alert.rule.title}</Link>{alert.includesTestActivity && <> <TestLabel /></>}<p className="mt-0.5 text-sm text-text-muted">{capital(counted(alert))}{alert.matches.count > 1 && ` in ${formatDuration(burstLength(alert))}`}</p></div>
     <div className="min-w-0 flex-[1_1_150px]"><Captured value={alert.sourceIp} className="font-mono text-[13.5px]" /><p className="mt-[3px] text-sm"><HoneypotName instanceId={alert.instanceId} type={alert.honeypotType} /></p></div>

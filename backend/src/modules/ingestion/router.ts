@@ -93,7 +93,7 @@ export function createIngestionRouter({ sources, sink, deadlineMs = INGESTION_LI
       const { id: sourceId, type: sourceType } = response.locals.source;
       const receivedAt = new Date().toISOString();
       const rejected: Array<{ index: number; code: RejectionCode }> = [];
-      const valid: Array<{ index: number; rawEvent: string }> = [];
+      const valid: Array<{ index: number; rawEvent: string; logOffset?: number }> = [];
       const confirmed = new Set<number>();
 
       for (const [index, record] of batch.data.entries()) {
@@ -107,7 +107,7 @@ export function createIngestionRouter({ sources, sink, deadlineMs = INGESTION_LI
           continue;
         }
 
-        valid.push({ index, rawEvent: result.data.raw_event });
+        valid.push({ index, rawEvent: result.data.raw_event, ...result.data.log_offset !== undefined && { logOffset: result.data.log_offset } });
       }
 
       let cursor = 0;
@@ -117,8 +117,9 @@ export function createIngestionRouter({ sources, sink, deadlineMs = INGESTION_LI
           if (performance.now() >= deadlineAt) { controller.abort(); break; }
           const record = valid[cursor++]!;
           try {
-            await sink.accept({ sourceId, sourceType, receivedAt, rawEvent: record.rawEvent });
-            confirmed.add(record.index);
+            const { index, ...event } = record;
+            await sink.accept({ sourceId, sourceType, receivedAt, ...event });
+            confirmed.add(index);
           } catch {
             // Unconfirmed records are reported as retryable below.
           }

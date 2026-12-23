@@ -1,5 +1,6 @@
 import { Download } from 'lucide-react';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { Link } from 'react-router';
 import { useEventActivity, useEventFilters, useEvents, useHoneypotName, useHoneypots } from '@/api/queries';
 import type { EventActivity, EventPage, EventSummary } from '@/api/types';
 import { Captured, visibleText } from '@/components/captured';
@@ -15,7 +16,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Field, Select } from '@/components/ui/field';
 import { eventTypeOption, serviceName } from '@/lib/event-types';
-import { searchRange, toQuery, useEventSearch } from '@/lib/search';
+import { searchRange, sourceLink, toQuery, useEventSearch } from '@/lib/search';
 import { fillBuckets, zoneName } from '@/lib/time';
 
 type Explorer = ReturnType<typeof useEventSearch>;
@@ -27,6 +28,7 @@ export function EventsPage(): ReactNode {
     <Card className="grid gap-[18px]"><Filters explorer={explorer} /><Matching search={search} page={query.isError ? undefined : query.data} /></Card>
     {search.includeTestActivity && <TestActivityNotice />}
     <MissingFilters missing={missing} />
+    {search.sourceIp && <Link {...sourceLink({ period: search.period, from: search.from, to: search.to, sourceIp: search.sourceIp, includeTestActivity: search.includeTestActivity })} className="link w-fit">Summary of this source IP</Link>}
     {search.related && <Notice><strong className="font-semibold">Related activity: same {search.related.by === 'source' ? 'source IP' : 'session'} as one event.</strong> {search.related.by === 'source' ? 'Several people can share an address, and one person can use several.' : 'A session is one connection to one honeypot.'} This does not prove that the same attacker is responsible.{' '}
       <button type="button" className="link" onClick={() => { explorer.open(search.related!.eventId); }}>Show that event</button></Notice>}
     <div className="-mb-2 flex flex-wrap items-center justify-between gap-x-5 gap-y-2.5"><div className="flex flex-wrap gap-2.5"><Choice label="View" value={search.view} options={{ list: 'List', timeline: 'Timeline' }} onChange={(view) => { change({ view }); }} />
@@ -40,7 +42,7 @@ export function EventsPage(): ReactNode {
 }
 
 /** How many events match, and when they happened. It has no order or page, so it stays while those change. */
-function Matching({ search, page }: { search: Explorer['search']; page: EventPage | undefined }): ReactNode {
+export function Matching({ search, page }: { search: Explorer['search']; page: EventPage | undefined }): ReactNode {
   const { zone } = useZone(), { order: _order, ...filters } = toQuery(search, zone), query = useEventActivity({ ...filters, timeZone: zoneName(zone) }), { from, to } = searchRange(search, zone), activity = query.isError ? undefined : query.data;
   return <div><QueryView query={query} loading="h-11">{(data) => <Strip activity={data} />}</QueryView>
     <div className="flex flex-wrap justify-between gap-x-5 gap-y-1 border-t border-[#3a5a64] pt-1.5 text-xs text-text-muted"><span>{from ? <Time value={from} short /> : 'First event'}</span>

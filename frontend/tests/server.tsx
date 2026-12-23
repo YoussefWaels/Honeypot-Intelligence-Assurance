@@ -40,7 +40,7 @@ export const overview = (honeypots: HoneypotStatus[], over: Partial<Overview> = 
 const none = { events: 0, uniqueSourceIps: 0, failedLogins: 0, alerts: 0 };
 export const week = (over: Partial<Week> = {}): Week => ({ from: '2026-01-08T00:00:00.000Z', hours: [{ start: '2026-01-14T08:00:00Z', count: 42 }], days: Array.from({ length: 7 }, (_, index) => ({ start: `2026-01-${String(8 + index).padStart(2, '0')}T00:00:00.000Z`, available: true, ...none, ...index === 6 && { events: 42, uniqueSourceIps: 3, failedLogins: 30, alerts: 1 } })), totals: { events: 42, uniqueSourceIps: 3, failedLogins: 30, alerts: 1 }, previous: null, instances: [], ...over });
 export const activity = (over: Partial<EventActivity> = {}): EventActivity => ({ from: null, to: null, bucket: 'day', points: [], of: 0, ofIsMinimum: false, ...over });
-export const source = (over: Partial<SourceActivity> = {}): SourceActivity => ({ events: 6, instances: [{ value: 'cowrie-lab', honeypotType: 'cowrie', count: 6 }], eventTypes: [{ value: 'cowrie.login.failed', count: 6 }], ...over });
+export const source = (over: Partial<SourceActivity> = {}): SourceActivity => ({ events: 6, failedLogins: 6, firstAt: '2026-01-14T08:15:00Z', lastAt: '2026-01-14T08:15:20Z', services: [{ value: 'ssh', count: 6 }], instances: [{ value: 'cowrie-lab', honeypotType: 'cowrie', count: 6 }], eventTypes: [{ value: 'cowrie.login.failed', count: 6 }], ...over });
 
 export interface Reply { status?: number; body?: unknown; headers?: Record<string, string>; unreachable?: boolean }
 export type Handler = Reply | ((call: { method: string; url: URL; headers: Headers; body: string }) => Reply);

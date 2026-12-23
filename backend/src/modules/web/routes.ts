@@ -14,7 +14,7 @@ import { MAX_ADDED_HONEYPOTS, TEMPLATES } from '../honeypots/templates.js';
 import type { RetentionRepository } from '../retention/repository.js';
 import { listHoneypots, type HoneypotOperations } from './honeypots.js';
 import { alertCorrelationsQuery, alertsQuery, ApiError, comparisonQuery, correlationsQuery, emptyQuery, encodeCursor, eventActivityQuery, eventsQuery, exportBody, historyQuery, honeypotActionBody, idSchema, MAX_REPORT_MS, newHoneypotBody,
-  overviewQuery, parse, reportQuery, retentionBody, ruleSettingsBody, toFilter, weekQuery } from './validation.js';
+  overviewQuery, parse, reportQuery, retentionBody, ruleSettingsBody, sourceActivityQuery, toFilter, weekQuery } from './validation.js';
 
 export interface WebServices {
   statistics: Pick<IntelligenceRepository, 'statistics' | 'activity'>;
@@ -131,6 +131,12 @@ export function createRoutes({ statistics, events, insights, reports, alerts, co
     parse(emptyQuery, request.query);
     const alert = found(await alerts.find(parse(idSchema, request.params.id)));
     response.json({ ...await insights.source({ scope: alert.includesTestActivity ? 'all' : 'exclude-known-test', sourceIps: [alert.sourceIp] }), sourceIp: alert.sourceIp, includesTestActivity: alert.includesTestActivity });
+  });
+
+  /** The same for any source IP, also one without an alert. An address that was never seen has no events. */
+  router.get('/source-activity', async (request, response) => {
+    const { sourceIp, ...query } = parse(sourceActivityQuery, request.query);
+    response.json({ ...await insights.source(toFilter({ ...query, sourceIp: [sourceIp] })), sourceIp, includesTestActivity: query.includeTestActivity });
   });
 
   router.get('/report', async (request, response) => {

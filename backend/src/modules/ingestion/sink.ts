@@ -3,6 +3,7 @@ export interface IngestedEvent {
   readonly sourceType: string;
   readonly receivedAt: string;
   readonly rawEvent: string;
+  readonly logOffset?: number;
 }
 
 export interface IngestionSink {

@@ -51,6 +51,10 @@ A failed login is Cowrie's failed login event, or any FTP or HTTP login attempt 
 - **Original raw event:** loaded only after **Show raw event**, because it can contain captured credentials. Each view is logged. It is forgotten when hidden or closed.
 - **Export CSV:** downloads every event that matches the filters, not only the visible page, in the same order. The panel shows the number of events and the columns first. At most 10,000 events; narrow the filters if more match. Passwords are masked, and text that a spreadsheet could run as a formula gets an apostrophe in front. See the [format](web-api.md#csv-export).
 
+### Source IP summary
+
+What one address did, whether or not it raised an alert: first and last time seen, honeypots, services, kinds of events, failed logins, activity over time and alerts. Open it with **Summary of this source IP** in an event's details, on an alert, or in the event explorer when it is filtered by source IP. Another address, a period and test activity can be chosen on the page. It only describes recorded events; one address is not proof of one attacker. Like other captured values, the address is kept out of the page's address.
+
 ### Alerts
 
 - **List:** period or custom range, severity, rule, honeypot, source IP and test activity, 25 per page, with the total. Each tick mark is one event of the alert; marks packed together came within a short time. Without alerts, the page says how many rules are switched on. The filters behave like those of the event explorer.

@@ -9,10 +9,10 @@ The state of all 67 requirements of the Software Requirements Specification on 2
 
 | Priority | Total | Done | Partly | Postponed | Not done |
 | --- | --- | --- | --- | --- | --- |
-| Must Have | 48 | 40 | 3 | 5 | 0 |
+| Must Have | 48 | 41 | 2 | 5 | 0 |
 | Should Have | 17 | 10 | 3 | 3 | 1 |
 | Could Have | 2 | 1 | 0 | 0 | 1 |
-| **Total** | 67 | 51 | 6 | 8 | 2 |
+| **Total** | 67 | 52 | 5 | 8 | 2 |
 
 **The main gap.** Five Must Have requirements are postponed: registering honeypots that run elsewhere, and the four for experiment management. The SRS counts them as required for the MVP, so the reduced scope needs the agreement of whoever accepts the project.
 
@@ -48,7 +48,7 @@ The state of all 67 requirements of the Software Requirements Specification on 2
 | DC-FR-05 | Keep the raw data | Must | Done | The exact text is stored and can be opened from each event |
 | DC-FR-06 | Source instance and type | Must | Done | Taken from the collector's credentials, not from the event |
 | DC-FR-07 | Isolate malformed events | Must | Done | [Tested](validation.md#results) |
-| DC-FR-08 | Identify duplicate deliveries | Should | Partly | The same message delivered again by the queue is stored once. If a collector sends a batch again after an unclear answer, its events can be stored twice; an assessment then reports them. No duplicate occurred in the outage tests |
+| DC-FR-08 | Identify duplicate deliveries | Should | Partly | [Built](event-ingestion.md#repeated-log-lines), but not yet tested on the whole pipeline: a log line that a collector sends again is stored once, and equal events on different lines are kept |
 | DC-FR-09 | Retry after connection failures | Should | Done | Retries every 5 seconds at most, without a limit. An assessment reports a lasting failure; there is no automatic notification |
 
 ## 4. Attack intelligence and analysis
@@ -60,7 +60,7 @@ The state of all 67 requirements of the Software Requirements Specification on 2
 | AI-FR-03 | Configurable threshold and window | Must | Done | For each rule, on the [detection rules page](frontend.md#detection-rules) |
 | AI-FR-04 | Correlate across honeypots | Must | Done | By source IP and time, on the [alert page](frontend.md#alerts) |
 | AI-FR-05 | Explained alerts with evidence | Must | Done | [Alert page](frontend.md#alerts) |
-| AI-FR-06 | Summaries for a source IP | Should | Partly | An alert shows its source's events by honeypot and type. There is no summary for an address without an alert, and none of services and times |
+| AI-FR-06 | Summaries for a source IP | Should | Partly | [Built](frontend.md#source-ip-summary), but not yet tested on the whole pipeline: event types, services, times and honeypots of any address |
 | AI-FR-07 | Consolidated view of related events | Should | Done | [Event explorer](frontend.md#event-explorer): timeline, same source IP, same session |
 
 ## 5. Honeypot assurance and validation
@@ -117,7 +117,7 @@ The state of all 67 requirements of the Software Requirements Specification on 2
 | NFR-DATA-01 | Traceable, unchanged records | Must | Done | The application cannot change stored raw events, and each normalized event points to its own. Only [automatic deletion](retention.md) removes old ones, and never those that support an alert |
 | NFR-DATA-02 | Consistent time | Must | Done | Stored in UTC, with the original timestamp kept |
 | NFR-DATA-03 | Retention periods | Should | Done | [Automatic deletion](retention.md) after 30 to 365 days. Off until someone chooses a period |
-| NFR-USE-01 | Consistent interface for the main workflows | Must | Partly | Reviewing events and assessments work on the website. Registering is a [setup command](setup.md#install), for the laboratory's honeypots only |
+| NFR-USE-01 | Consistent interface for the main workflows | Must | Done | Honeypots are [created and registered](honeypot-management.md#templates), events reviewed and assessments run on the website. Only the laboratory's own two are registered with a [setup command](setup.md#install) |
 | NFR-USE-02 | Clear error messages | Should | Done | [Website](frontend.md) and [setup guide](setup.md#problems) |
 | NFR-MAINT-01 | Independent adapters | Must | Done | [Common interface](event-normalization.md) with separate tests |
 | NFR-MAINT-02 | Documentation | Should | Done | [Setup](setup.md), [architecture](architecture.md), [event model and adapters](event-normalization.md) |

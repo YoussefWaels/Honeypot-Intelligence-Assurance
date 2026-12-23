@@ -30,6 +30,14 @@ describe('raw event consumer', () => {
     expect(insert).toHaveBeenCalledWith(malformed);
     expect(channel.ack).toHaveBeenCalledTimes(1);
   });
+  it('passes on the position in the log, and refuses one that is not a position', async () => {
+    const insert = vi.fn().mockResolvedValue('inserted');
+    const { channel, internal, quarantine } = fixture(insert);
+    await internal.handle(channel, message({ ...event, logOffset: 0 }));
+    expect(insert).toHaveBeenCalledExactlyOnceWith({ ...event, logOffset: 0 });
+    await internal.handle(channel, message({ ...event, logOffset: -1 }));
+    expect(insert).toHaveBeenCalledTimes(1); expect(quarantine).toHaveBeenCalledTimes(1);
+  });
   it('acknowledges an idempotent redelivery', async () => {
     const { channel, internal } = fixture(async () => 'duplicate');
     await internal.handle(channel, message()); expect(channel.ack).toHaveBeenCalledTimes(1);

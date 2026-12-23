@@ -5,7 +5,7 @@ import { api, errorMessage } from '@/api/client';
 import { useEvent, useHoneypotName } from '@/api/queries';
 import type { EventDetails, EventSummary } from '@/api/types';
 import { eventTypeName, serviceName } from '@/lib/event-types';
-import { eventsLink } from '@/lib/search';
+import { eventsLink, sourceLink } from '@/lib/search';
 import { formatClock, formatDay } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { Captured, None, visibleText } from './captured';
@@ -75,7 +75,7 @@ function RelatedLinks({ event, includeTestActivity }: { event: EventDetails; inc
   const button = buttonVariants({ variant: 'outline' });
   return <section className="border-t pt-4"><h3 className={heading}>Related activity</h3>
     {event.sourceIp || event.sessionId ? <><p className="mt-1 mb-3 text-sm text-text-muted">Related does not prove that it is the same attacker. Addresses can be shared or change.</p>
-      <div className="flex flex-wrap gap-2">{event.sourceIp && <Link {...related('source')} className={button}>Same source IP</Link>}{event.sessionId && <Link {...related('session')} className={button}>Same session</Link>}</div></> : <p className="mt-1 text-sm text-text-muted">Not available: this event has no source IP or session.</p>}
+      <div className="flex flex-wrap gap-2">{event.sourceIp && <Link {...related('source')} className={button}>Same source IP</Link>}{event.sourceIp && <Link {...sourceLink({ period: 'all', sourceIp: event.sourceIp, includeTestActivity })} className={button}>Summary of this source IP</Link>}{event.sessionId && <Link {...related('session')} className={button}>Same session</Link>}</div></> : <p className="mt-1 text-sm text-text-muted">Not available: this event has no source IP or session.</p>}
     <h3 className={cn(heading, 'mt-5')}>Related alerts</h3>
     {event.alerts.length ? <ul className="mt-1 space-y-1">{event.alerts.map((alert) => <li key={alert.alertId}><Link to={`/alerts/${alert.alertId}`} className="link">{alert.rule.title}</Link> <span className="text-text-muted">detected <Time value={alert.detectedAt} /></span></li>)}</ul>
       : <p className="mt-1 text-sm text-text-muted">No alert uses this event as evidence.</p>}</section>;

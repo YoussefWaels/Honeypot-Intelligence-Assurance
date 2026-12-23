@@ -10,6 +10,7 @@ const envelopeSchema = z.object({
   sourceId: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/),
   sourceType: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
   receivedAt: z.iso.datetime(), rawEvent: z.string().refine((s) => Buffer.byteLength(s, 'utf8') <= 262144),
+  logOffset: z.number().int().min(0).optional(),
 });
 export interface EventStore {
   insert(event: RawEnvelope): Promise<'inserted' | 'duplicate'>;
@@ -84,7 +85,7 @@ export class RawEventConsumer {
     while (!this.stopped && this.channel === channel) {
       try {
         if (event && !rejection) {
-          try { await this.store.insert(event); } catch (error) {
+          try { if (await this.store.insert(event) === 'duplicate') this.log.info('Repeated delivery recognized; the event was already stored'); } catch (error) {
             rejection = permanentRejection(error);
             if (!rejection) throw error;
           }

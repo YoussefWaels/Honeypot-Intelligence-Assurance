@@ -24,9 +24,11 @@ export const SEVERITIES = ['high', 'medium', 'low'];
 export const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const time = (value: string | null): string | undefined => value && Date.parse(value) >= 0 ? new Date(value).toISOString() : undefined;
 
-type SearchPage = '/events' | '/alerts';
+type SearchPage = '/events' | '/alerts' | '/sources';
 export const eventsLink = (changes: Partial<EventSearch>, eventId?: string): Pick<LinkProps, 'to' | 'state'> => searchLink('/events', changes, eventId);
 export const alertsLink = (changes: Partial<EventSearch>): Pick<LinkProps, 'to' | 'state'> => searchLink('/alerts', changes);
+/** The summary of one source IP. */
+export const sourceLink = (changes: Partial<EventSearch> & Pick<EventSearch, 'sourceIp'>): Pick<LinkProps, 'to' | 'state'> => searchLink('/sources', changes);
 function searchLink(pathname: SearchPage, changes: Partial<EventSearch>, eventId?: string): { to: { pathname: string; search: string }; state: EntryState } {
   const search = { ...DEFAULT_SEARCH, ...changes }, address = new URLSearchParams(), captured = CAPTURED.filter((name) => search[name]);
   if (search.period !== DEFAULT_SEARCH.period) address.set('period', search.period);

@@ -137,7 +137,8 @@ Operational data is the default. `includeTestActivity=true` adds [known test act
 | `GET /events/{id}/raw` | The exact captured text, unmasked. Each view is logged |
 | `GET /alerts` | Alerts, latest detection first. Optional `from`, `to`, `severity` (`low`, `medium` or `high`), `rule` (the key of a [rule](intelligence.md#the-rules)), `sourceIp`, `instanceId`, `limit`, `cursor`. `total` counts all that match |
 | `GET /alerts/{id}` | One alert with its rule, explanation and evidence events |
-| `GET /alerts/{id}/source` | Everything recorded from the alert's source IP, counted by honeypot and event type |
+| `GET /alerts/{id}/source` | Everything recorded from the alert's source IP: `events`, `failedLogins`, `firstAt`, `lastAt`, and counts by honeypot, service and event type. Services and event types are the 10 most frequent |
+| `GET /source-activity` | The same for any source IP, with or without an alert. Requires one `sourceIp`; optional `from`, `to`. An address that was never seen has 0 events |
 | `GET /alerts/{id}/correlations` | Related events from the same source IP across honeypots, within an hour of the alert. Optional `windowSeconds`, `limit`, `offset` |
 | `GET /correlations` | The same for any range up to 31 days. Requires `from` and `to`; optional `sourceIp`, `instanceId`, `service`, `windowSeconds`, `limit`, `offset` |
 | `GET /detection-rules` | All rules with their texts, limits, current settings and number of alerts |

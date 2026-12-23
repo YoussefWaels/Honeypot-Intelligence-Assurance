@@ -25,7 +25,9 @@ export class NormalizingEventStore {
       const repository = new RawEventRepository(client as unknown as pg.Pool);
       const result = await repository.insert(raw);
       const existing = await client.query(`SELECT 1 FROM hia.normalized_events WHERE raw_event_id = $1
-        UNION ALL SELECT 1 FROM hia.normalization_failures WHERE raw_event_id = $1`, [raw.eventId]);
+        UNION ALL SELECT 1 FROM hia.normalization_failures WHERE raw_event_id = $1
+        UNION ALL SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM hia.raw_events WHERE publication_id = $1)`, [raw.eventId]);
+      // Nothing is stored under this ID if it repeats a log line that was already stored under another one.
       if (!existing.rowCount) {
         const outcome = normalize(raw);
         if (outcome.status === 'normalized') {

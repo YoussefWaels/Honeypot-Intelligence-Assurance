@@ -23,6 +23,8 @@ export const recordSchema = z.object({
       context.addIssue({ code: 'custom', message: 'invalid_json' });
     }
   }),
+  /** Where the line starts in the honeypot's log. Without a usable one the event is still accepted, but cannot be recognized if it is sent again. */
+  log_offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().catch(undefined),
 });
 
 export type RejectionCode = 'invalid_record' | 'invalid_json' | 'event_too_large';

@@ -84,6 +84,13 @@ describe('ingestion API', () => {
     expect(received[1]?.receivedAt).toBe(received[0]?.receivedAt);
   });
 
+  it('keeps the position in the log, and accepts events with a missing or unusable one', async () => {
+    const offsets = [0, 4096, undefined, -1, 1.5, 'x', null, 2 ** 60];
+    const response = await authenticatedPost().send(offsets.map((log_offset) => ({ raw_event: event, log_offset })));
+    expect(response.body).toEqual({ accepted: offsets.length, rejected: [], failed: [] });
+    expect(sink.snapshot().map(({ logOffset }) => logOffset)).toEqual([0, 4096, ...Array(6).fill(undefined)]);
+  });
+
   it('preserves original whitespace, field order, escaped characters and timestamps exactly', async () => {
     const rawEvent = ' \t{ "z": 7, "timestamp": "2001-02-03T04:05:06.789Z", "a": "caf\\u00e9", "a": "café" } \r\n';
     const response = await authenticatedPost().send([{ raw_event: rawEvent }]);
