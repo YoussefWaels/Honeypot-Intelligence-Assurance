@@ -1,4 +1,4 @@
-import type { ActivityReport, AlertDetails, AlertPage, AssessmentRequest, Comparison, Correlations, DetectionSettings, EventActivity, EventDetails, EventFilters, EventPage, Honeypot, Overview, PastAssessment, RawEvent, Report, RuleRevision, Session, SourceActivity, Week } from './types';
+import type { ActivityReport, AlertDetails, AlertPage, AssessmentRequest, Comparison, Correlations, DetectionRule, EventActivity, EventDetails, EventFilters, EventPage, Honeypot, Overview, PastAssessment, RawEvent, Report, RuleRevision, Session, SourceActivity, Week } from './types';
 
 /** `code` is the API's fixed error code, or `unreachable` if there was no usable answer. */
 export class ApiError extends Error {
@@ -88,10 +88,10 @@ export class ApiClient {
   alertSource(alertId: string): Promise<SourceActivity> { return this.get(`/alerts/${id(alertId)}/source`); }
   correlations(alertId: string, query: Query): Promise<Correlations> { return this.get(`/alerts/${id(alertId)}/correlations`, query); }
   alerts(query: Query): Promise<AlertPage> { return this.get('/alerts', query); }
-  detectionSettings(): Promise<DetectionSettings> { return this.get('/detection-settings'); }
-  settingsHistory(): Promise<{ items: RuleRevision[]; truncated: boolean }> { return this.get('/detection-settings/revisions'); }
+  detectionRules(): Promise<{ items: DetectionRule[] }> { return this.get('/detection-rules'); }
+  ruleHistory(key: string): Promise<{ items: RuleRevision[]; truncated: boolean }> { return this.get(`/detection-rules/${id(key)}/revisions`); }
   /** Refused with `settings_changed` if `baseRevisionId` is no longer in use. */
-  saveSettings(settings: Pick<RuleRevision, 'enabled' | 'threshold' | 'windowSeconds'> & { baseRevisionId: string }): Promise<DetectionSettings> { return this.request('PUT', '/detection-settings', settings); }
+  saveRule(key: string, settings: Pick<RuleRevision, 'enabled' | 'threshold' | 'windowSeconds'> & { baseRevisionId: string }): Promise<Omit<DetectionRule, 'alerts'>> { return this.request('PUT', `/detection-rules/${id(key)}`, settings); }
 
   honeypots(background = false): Promise<{ items: Honeypot[] }> { return this.get('/honeypots', {}, background); }
   honeypot(instanceId: string): Promise<Honeypot> { return this.get(`/honeypots/${id(instanceId)}`); }

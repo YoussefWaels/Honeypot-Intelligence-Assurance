@@ -147,5 +147,5 @@ Then run an assessment to confirm that events arrive.
 | Honeypots | `infrastructure/cowrie/`, `infrastructure/opencanary/` |
 | Collectors | `infrastructure/fluent-bit/` |
 | Passwords and certificates | `secrets` folders in `infrastructure/postgres`, `rabbitmq` and `ingestion` |
-| Detection rule | On the website: Alerts, then **Detection rule** |
+| Detection rules | On the website: Alerts, then **Detection rules** |
 | Development environment | [README](../README.md#environment-configuration) |

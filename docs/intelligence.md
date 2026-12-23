@@ -34,7 +34,9 @@ Validation: the focused correlation and shared-filter tests passed (5 tests), fo
 
 ## Failed-authentication detection and alerts (Stage 7.3)
 
-The internal detection module is invoked explicitly; it is not connected to the worker, a scheduler or an API. Since Stage 7.4 the worker applies the latest settings revision automatically, and since Stage 10.1 an administrator can view and change the settings through the [web API](web-api.md), and since Stage 10.4 on the [detection settings page](frontend.md#detection-rule). Migration 4 creates append-only rule revisions, alerts and ordered evidence links. It seeds enabled revision `00000000-0000-4000-8000-000000000001` with a threshold of five events and a 60-second window. These are configurable MVP defaults, not values mandated by the SRS. `createRuleRevision` validates and persists a new immutable revision; an evaluator must explicitly select its revision. Thresholds must be integers from 2 to 100 and windows from 1 to 86,400 seconds. Revisions can be disabled. There is no management interface or automatic choice of latest revision in this stage.
+This was the first rule. It is now one of 30 in the [rule engine](#rule-engine).
+
+The internal detection module is invoked explicitly; it is not connected to the worker, a scheduler or an API. Since Stage 7.4 the worker applies the latest settings revision automatically, and since Stage 10.1 an administrator can view and change the settings through the [web API](web-api.md), and since Stage 10.4 on the [detection rules page](frontend.md#detection-rules). Migration 4 creates append-only rule revisions, alerts and ordered evidence links. It seeds enabled revision `00000000-0000-4000-8000-000000000001` with a threshold of five events and a 60-second window. These are configurable MVP defaults, not values mandated by the SRS. `createRuleRevision` validates and persists a new immutable revision; an evaluator must explicitly select its revision. Thresholds must be integers from 2 to 100 and windows from 1 to 86,400 seconds. Revisions can be disabled. There is no management interface or automatic choice of latest revision in this stage.
 
 The only recognized failure is a normalized `authentication` event with original type `cowrie.login.failed` and authenticated honeypot type `cowrie`. Cowrie success, unknown outcomes, OpenCanary login attempts and other event types are not failures. This explicit allowlist is grounded in the [adapter documentation](event-normalization.md#cowrie-adapter-stage-62); OpenCanary's documented attempt types do not establish a failed outcome. Missing source IPs are excluded. Evaluation requires an explicit analysis scope and a half-open analysis range of at most 31 days; it applies the same validated filters, scope exclusions and occurrence-time/receipt-time fallback as statistics. It rejects selections over 5,000 matching failed events instead of persisting incomplete results.
 
@@ -71,6 +73,105 @@ The worker's existing `/ready` continues to report ingestion readiness independe
 Apply migration 5 with the existing database migration procedure before deploying the rebuilt worker. Deploying the new worker is a separate operational action; do not reset queues, collector offsets or volumes. On an upgraded worker, check `/analysis` from its loopback namespace and verify `/ready` separately. Pending post-migration rows will be processed when that worker starts. Historical rows are not queued. To run the focused PostgreSQL check after building, use the worker-verification container with a read-only `dist` mount and entrypoint `node /app/dist/modules/intelligence/verify-automatic.js`; all its synthetic changes are rolled back.
 
 Stage 7.4 validation on 22 December 2026: nine focused automatic-analysis, detection and worker-health tests passed, followed by typecheck, build and Compose configuration validation. Migration 5 was applied and repeated on the existing local PostgreSQL database. The restricted-role PostgreSQL verifier passed using a rolled-back synthetic transaction, covering rolling boundaries, threshold crossings, subsequent and late attempts, quiet-gap rearming, rollback/retry, rule changes, scope exclusion, evidence links and normalized-event field permissions. Existing running worker containers were not rebuilt or recreated, so automatic processing is not active in them; the database schema was updated and newly normalized rows are marked pending for a future upgraded worker.
+
+## Rule engine
+
+Since 23 December 2026 the worker compares every new event with 30 fixed rules instead of one. The rules are written in [`rules.ts`](../backend/src/modules/intelligence/rules.ts). An administrator can switch each one on or off and change its number and time window on the [website](frontend.md#detection-rules), but cannot change what it looks for. The earlier rule for repeated failed logins works as before. Where the older sections of this page speak of "the rule", they describe that one.
+
+### Kinds of rules
+
+| Kind | An alert is raised when | Example |
+| --- | --- | --- |
+| Count | enough matching events come within the window. Often one is enough | 5 failed logins within 60 seconds |
+| Different values | enough different values come within the window | 10 different user names within 300 seconds |
+| Sequence | one event follows enough earlier ones | An accepted login after 3 failed ones |
+
+### The rules
+
+| Rule | Severity | Raised by, unless changed | What it does |
+| --- | --- | --- | --- |
+| **Password attacks** | | | |
+| Repeated failed authentication | Medium | 5 failed logins within 60 seconds | Counts failed Cowrie logins from one source IP on one honeypot. An alert is raised when the threshold is reached within the time window. Further failures belong to the same alert until none arrive for a full window. |
+| Slow password guessing | Medium | 20 failed logins within 3,600 seconds | Counts failed Cowrie logins over a long time, to find guessing that is too slow for the rule for repeated failures. A fast attack with enough failures can meet both rules. |
+| Many user names tried | Medium | 10 different user names within 300 seconds | Counts the different user names that one source IP uses to log in to Cowrie. Repeating a name does not count. |
+| Password list used | Medium | 10 different passwords within 300 seconds | Counts the different passwords that one source IP tries on Cowrie. Repeating a password does not count. |
+| Default credentials tried | Low | 1 login with default credentials | Finds logins by SSH, web or FTP with a well-known default pair, such as admin and admin. |
+| **Access gained** | | | |
+| Login accepted after failures | High | An accepted login after 3 or more failed logins within 600 seconds | Finds an accepted Cowrie login that follows several failed ones from the same source IP. |
+| Login accepted | Medium | 1 accepted login | Finds every accepted Cowrie login. Nobody has a normal reason to log in to a honeypot. |
+| File stored on the honeypot | High | 1 stored file | Finds files that a visitor downloaded, uploaded or wrote in the simulated system, as recorded by Cowrie. |
+| **Scanning** | | | |
+| Burst of SSH connections | Low | 20 connections within 60 seconds | Counts connections to Cowrie, whether or not a login follows. |
+| SSH scanning or attack tool | Low | 1 connection by a known tool | Compares the name that an SSH client gives itself with known scanners and with libraries that automated tools often use. |
+| Several honeypots contacted | Medium | 2 different honeypots within 3,600 seconds | Finds one source IP that contacts different honeypots. It is the only rule that counts all honeypots together. |
+| System information collected | Medium | 3 different information commands within 300 seconds | Counts the different commands that show what the system is, such as uname, whoami or reading /proc/cpuinfo. Several of them in one line count as one. |
+| **Web and FTP** | | | |
+| Repeated web logins | Medium | 5 web logins within 60 seconds | Counts logins on the OpenCanary web page, which never accepts one. |
+| Repeated FTP logins | Medium | 5 FTP logins within 60 seconds | Counts logins on the OpenCanary FTP service, which never accepts one. |
+| Burst of web requests | Low | 60 web requests within 60 seconds | Counts requests to the OpenCanary web page. OpenCanary does not record requests for pages that do not exist. |
+| Web scanning tool | Medium | 1 request by a known tool | Compares the name that a web client gives itself with known scanning and attack tools. |
+| Injection attempt | High | 1 request with attack text | Looks in user names, passwords and web client names for text that tries to change a database query, run a script or trigger a known weakness, such as Log4Shell or Shellshock. |
+| **Commands** | | | |
+| Download command | High | 1 download command | Finds commands that fetch a file from another system, such as wget, curl or tftp. |
+| Attempt to run a stored program | High | 1 execution command | Finds commands that make a file executable, start one from the current or a temporary folder, or pass text directly to a shell. |
+| Attempt to open a remote shell | High | 1 remote shell command | Finds known ways to connect a shell to another system, such as /dev/tcp, nc -e or a socket in a script. |
+| Attempt to start automatically | High | 1 autostart command | Finds commands that make a program start by itself, through cron, services or login scripts. |
+| Attempt to add an SSH key | High | 1 SSH key command | Finds commands that write to the list of SSH keys that may log in. |
+| Attempt to change accounts | High | 1 account command | Finds commands that add or change users, passwords or administrator rights. |
+| Attempt to read credentials | High | 1 credential command | Finds commands that name files with accounts, password hashes, private keys, cloud credentials or old commands. |
+| Attempt to remove traces | High | 1 trace removal command | Finds commands that clear the command history or delete or empty log files. |
+| Attempt to switch off protection | High | 1 command against protection | Finds commands that clear firewall rules or stop security and logging services. |
+| Cryptocurrency mining | High | 1 mining command | Finds names of known mining programs and addresses of mining pools in commands. |
+| Destructive command | High | 1 destructive command | Finds commands that delete a whole system folder, overwrite a disk or exhaust the system. |
+| Botnet check | High | 1 botnet command | Finds BusyBox called with an invented name in capital letters. Mirai and similar malware use the answer to recognize a real device. |
+| Attempt to reach other systems | High | 1 command against other systems | Finds commands that log in to or scan other systems, such as ssh, telnet or nmap. |
+
+### How it works
+
+- **One event can meet several rules.** Each rule keeps its own state and raises its own alert.
+- **One source IP on one honeypot.** Every rule counts them separately, except "Several honeypots contacted".
+- **One alert for one activity.** While an alert is active, more of the same belongs to it. After a full time window without a matching event, the next one can raise a new alert.
+- **Test activity is left out**, as before.
+- **Not in retrospect.** Events are analysed once, when they arrive. A rule that is switched on or changed looks only at events from then on.
+- **A change is a new revision.** Each rule has its own history, and an alert keeps the settings that raised it.
+- **No captured text in alerts.** The description names the rule and the numbers. To compare different values, the analysis state keeps a SHA-256 digest instead of the user name, password or command.
+
+An alert says what was observed and what it may mean. It never proves who was responsible or what they wanted.
+
+### Database
+
+Migration 11 allows several rules in the existing tables: `detection_rule_settings` accepts other rule keys, thresholds from 1 and three severities, and `analysis_events` holds an event once for each rule, with `step` and `value_sha256`. After the migrations, the migration command adds the default settings of every rule that has none, so a rule added later needs no new migration. No permission changed. Existing alerts, events and settings stay as they are.
+
+Apply the migration before starting the new worker or web API, because both need the settings of all rules. The older versions still work on the new schema and then use only the first rule.
+
+### Limits
+
+- **Only what the honeypots record.** OpenCanary does not log requests for unknown pages, so there is no rule for searched paths.
+- **Known patterns only.** An attacker who disguises a command, for example with encoding, can pass a command rule. The other rules still apply.
+- **The first 4,096 characters** of a text are examined, which bounds the work for each event.
+- **At most 2,000 earlier events** are compared for each event and rule.
+- **"Several honeypots contacted" cannot be shown in the laboratory**, because each honeypot has its own isolated network and a client has another address on each. It is tested with synthetic events.
+
+### Verification
+
+| Check | Result on 23 December 2026 |
+| --- | --- |
+| `rules.test.ts`: examples that must and must not match for every rule, limits, very long text | Passed |
+| `verify-rules.ts` on an isolated PostgreSQL: raw events of each honeypot pass through normalization and analysis. For all 30 rules: nothing below the threshold, one alert with the right severity and evidence, no second alert for the same activity, nothing while switched off | Passed, rolled back |
+| Migration from version 10 with the image in use, then twice with the new one | Passed |
+| `verify_worker.py`: the [break-in of the demo](demo.md#the-attack-commands) against a disposable Cowrie, through the real worker | Passed: 48 real Cowrie events raised 7 alerts from 7 rules |
+| `web/verify.ts`: the rules, their history and alert filters over HTTP | Passed |
+| Browser tests: list, switches, filter and alerts of other rules, on a laptop and a phone | Passed |
+
+Checking a new rule found one mistake, which was fixed: a login without any password counted as one with an empty password, and so as default credentials.
+
+The live laboratory was updated on 23 December 2026, after a backup: migration 11 was applied and the worker, web API and ingestion service were replaced. All 366 raw events, 359 normalized events and 3 alerts were kept, and all 30 rules are on. Afterwards both honeypots passed an assessment with 15 of 15 checks. The break-in was not run there.
+
+To repeat the PostgreSQL check after building, start the isolated project and run, from the repository root:
+
+```powershell
+docker compose -f infrastructure/phase75/compose.yaml run --rm --no-deps --user 0:0 --entrypoint sh verify -c "mkdir -p /run/postgres; printf phase75-synthetic-app >/run/postgres/app-password; exec node /app/dist/modules/intelligence/verify-rules.js"
+```
 
 ## End-to-end validation and Phase 7 closure (Stage 7.5)
 

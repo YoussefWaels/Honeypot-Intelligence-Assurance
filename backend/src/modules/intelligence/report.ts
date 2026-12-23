@@ -2,7 +2,8 @@ import type pg from 'pg';
 import { createReport, type AssessmentReport } from '../assurance/management.js';
 import { AssuranceRepository } from '../assurance/repository.js';
 import { AlertRepository, burstOf, type AlertSummary, type Burst } from './alerts.js';
-import { DetectionSettingsRepository, type CurrentRule } from './detection.js';
+import { currentRules, type CurrentRule } from './detection.js';
+import { ruleByKey } from './rules.js';
 import { EventRepository } from './events.js';
 import { InsightsRepository, type Count, type Totals } from './insights.js';
 import { IntelligenceRepository } from './repository.js';
@@ -15,8 +16,11 @@ export interface ActivityReport {
   eventTypes: Count[]; eventTypesTruncated: boolean; servicesTruncated: boolean;
   services: Array<{ instanceId: string; service: string | null; count: number }>;
   /** Latest first, at most MAX_REPORT_ALERTS. `totals.alerts` counts all of them. */
-  alerts: Array<Pick<AlertSummary, 'alertId' | 'severity' | 'detectedAt' | 'instanceId' | 'honeypotType' | 'sourceIp' | 'includesTestActivity' | 'rule'> & { failedLogins: Burst }>;
-  rule: CurrentRule;
+  alerts: Array<Pick<AlertSummary, 'alertId' | 'severity' | 'detectedAt' | 'instanceId' | 'honeypotType' | 'sourceIp' | 'includesTestActivity' | 'rule'> & { matches: Burst }>;
+  /** How many alerts each rule raised in the period, most first. Unlike `alerts`, it leaves nothing out. */
+  alertsByRule: Array<{ key: string; title: string; severity: string; count: number }>;
+  /** The settings when the report was created. */
+  rules: Array<CurrentRule & { title: string }>;
   /** The latest assessment that was completed inside the period, or null. */
   assurance: Array<{ instanceId: string; name: string; honeypotType: string; assessment: Pick<AssessmentReport, 'assessmentId' | 'completedAt' | 'overallResult' | 'counts'> & { findings: Array<Pick<AssessmentReport['checks'][number], 'checkId' | 'title' | 'status' | 'findings' | 'recommendation'>> } | null }>;
 }
@@ -43,8 +47,9 @@ export class ReportRepository {
       const result: ActivityReport = { from, to, includesTestActivity: includeTestActivity,
         totals: { events: Number(statistics.total), uniqueSourceIps: Number(statistics.uniqueSourceIps), failedLogins: highlights.failedLogins, alerts: await alerts.count(period) },
         eventTypes: eventTypes.slice(0, MAX_TYPES), eventTypesTruncated: eventTypes.length > MAX_TYPES,
-        services: highlights.services.slice(0, MAX_SERVICES), servicesTruncated: highlights.services.length > MAX_SERVICES, rule: await new DetectionSettingsRepository(client as never).current(), assurance,
-        alerts: items.map((alert) => { const { alertId, severity, detectedAt, instanceId, honeypotType, sourceIp, includesTestActivity, rule } = alert; return { alertId, severity, detectedAt, instanceId, honeypotType, sourceIp, includesTestActivity, rule, failedLogins: burstOf(alert, bursts) }; }) };
+        services: highlights.services.slice(0, MAX_SERVICES), servicesTruncated: highlights.services.length > MAX_SERVICES, assurance,
+        rules: (await currentRules(client)).map((rule) => ({ ...rule, title: ruleByKey(rule.key)!.title })), alertsByRule: await alerts.byRule(period),
+        alerts: items.map((alert) => { const { alertId, severity, detectedAt, instanceId, honeypotType, sourceIp, includesTestActivity, rule } = alert; return { alertId, severity, detectedAt, instanceId, honeypotType, sourceIp, includesTestActivity, rule, matches: burstOf(alert, bursts) }; }) };
       await client.query('COMMIT');
       return result;
     } catch (error) {

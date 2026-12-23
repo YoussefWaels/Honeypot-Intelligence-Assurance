@@ -11,7 +11,9 @@ import { SelectionTooLargeError } from '../src/modules/intelligence/correlation.
 import { createWebApp } from '../src/modules/web/app.js';
 import { webConfigSchema } from '../src/modules/web/config.js';
 import { honeypotStatus } from '../src/modules/web/honeypots.js';
+import { RULES } from '../src/modules/intelligence/rules.js';
 
+const RULE = 'repeated_failed_authentication';
 const HOST = '127.0.0.1:3100', ORIGIN = `http://${HOST}`, PASSWORD = 'synthetic-test-password';
 const ID = '11111111-1111-4111-8111-111111111111', OTHER = '22222222-2222-4222-8222-222222222222', NOW = Date.parse('2026-12-22T12:00:00Z');
 const lab = labInstances[0]!;
@@ -25,9 +27,9 @@ beforeAll(async () => { passwordHash = await hashPassword(PASSWORD); });
 function setup(role = 'administrator') {
   const active = new Map<string, Session>();
   let created = 0;
-  const alert = { alertId: ID, sourceIp: '192.0.2.1', observedFrom: '2026-12-22T10:00:00.000000Z', observedTo: '2026-12-22T10:01:00.000000Z', rule: { threshold: 5, windowSeconds: 60 }, evidence: [{ eventId: ID }, { eventId: OTHER }] };
+  const alert = { alertId: ID, sourceIp: '192.0.2.1', observedFrom: '2026-12-22T10:00:00.000000Z', observedTo: '2026-12-22T10:01:00.000000Z', rule: { key: RULE, threshold: 5, windowSeconds: 60 }, evidence: [{ eventId: ID }, { eventId: OTHER }] };
   const exported = { eventId: ID, time: event.time, instanceId: 'cowrie-lab', service: 'ssh', eventType: 'cowrie.login.failed', sourceIp: '192.0.2.1', sourcePort: 4000, sessionId: 's1', username: '=1+1', password: '[masked]', commandOrPath: null, testActivity: false };
-  const settings = { revisionId: ID, enabled: true, threshold: 5, windowSeconds: 60, createdAt: 'x' };
+  const settings = { key: RULE, revisionId: ID, enabled: true, threshold: 5, windowSeconds: 60, createdAt: 'x' };
   const services = {
     statistics: { statistics: vi.fn(async () => ({ scope: 'exclude-known-test', total: '12', uniqueSourceIps: '2', breakdown: [{ kind: 'services', value: 'ftp', extra: null, count: '3' }, { kind: 'services', value: 'http', extra: null, count: '9' }] })), activity: vi.fn(async () => [{ start: '2026-12-22T00:00:00Z', count: 12 }]) },
     events: { list: vi.fn(async () => ({ items: [event], next: { time: event.time, id: ID } })), count: vi.fn(async () => 12), activity: vi.fn(async () => [{ start: '2026-12-22T00:00:00Z', count: 12 }]), ids: vi.fn(async (): Promise<string[]> => [ID]),
@@ -36,9 +38,9 @@ function setup(role = 'administrator') {
     insights: { highlights: vi.fn(async () => ({ failedLogins: 4, sources: [{ value: '192.0.2.1', count: 8 }], services: [] })), source: vi.fn(async () => ({ events: 3, instances: [], eventTypes: [] })),
       week: vi.fn(async () => ({ from: '2026-12-16T00:00:00Z', hours: [], days: [], previous: null, instances: [] })), checkResults: vi.fn(async () => ({ [ID]: { 'health.honeypot-container': 'Passed' } })) },
     reports: { create: vi.fn(async ({ from, to }: { from: string; to: string }) => ({ from, to, totals: { events: 0 } })) },
-    alerts: { bursts: vi.fn(async (): Promise<Record<string, object>> => ({})), list: vi.fn(async () => ({ items: [], next: null })), forEvent: vi.fn(async () => [{ alertId: OTHER }]), count: vi.fn(async () => 0), find: vi.fn(async (id: string) => id === ID ? alert : null) },
+    alerts: { bursts: vi.fn(async (): Promise<Record<string, object>> => ({})), list: vi.fn(async () => ({ items: [], next: null })), forEvent: vi.fn(async () => [{ alertId: OTHER }]), count: vi.fn(async () => 0), byRule: vi.fn(async () => [{ key: RULE, title: 'x', severity: 'medium', count: 3 }]), find: vi.fn(async (id: string) => id === ID ? alert : null) },
     correlation: { correlate: vi.fn(async () => ({ scope: 'all', correlations: [1, 2, 3].map((n) => ({ sourceIp: `192.0.2.${n}`, evidence: Array.from({ length: 150 }, () => ({})) })) })) },
-    settings: { current: vi.fn(async () => settings), history: vi.fn(async () => [settings]), update: vi.fn(async (base: string) => base === ID ? { ...settings, revisionId: OTHER } : null) },
+    settings: { current: vi.fn(async () => RULES.map(({ key }) => ({ ...settings, key }))), history: vi.fn(async (_key: string) => [settings]), update: vi.fn(async (key: string, base: string) => base === ID ? { ...settings, key, revisionId: OTHER } : null) },
     assurance: { listInstances: vi.fn(async () => [...labInstances]), requestAssessment: vi.fn(async (id: string) => { if (id !== lab.instanceId) throw new AssuranceError('Instance is not registered', 'not_found'); return { requestId: OTHER, instanceId: id, state: 'pending' }; }),
       getLatestRequest: vi.fn(async (): Promise<object | null> => ({ requestId: OTHER, state: 'pending' })), getRequest: vi.fn(async () => ({ requestId: OTHER, state: 'pending' })), getReport: vi.fn(async () => report('2026-12-22T11:00:00.000Z')),
       getLatestReport: vi.fn(async (id: string) => id === lab.instanceId ? report('2026-12-22T11:00:00.000Z') : null), listHistory: vi.fn(async () => [{ assessmentId: ID }, { assessmentId: OTHER }]),
@@ -115,7 +117,7 @@ describe('sign-in and sign-out', () => {
 
 const protectedRoutes: Array<[method: 'get' | 'put' | 'post' | 'delete', path: string]> = [
   ['get', '/auth/session'], ['post', '/auth/sign-out'], ['get', '/overview'], ['get', '/overview/week'], ['get', '/events'], ['get', '/events/activity'], ['post', '/events/export'], ['get', `/alerts/${ID}/source`], ['get', '/report?from=2026-12-21T00:00:00Z'], ['get', '/event-filters'], ['get', `/events/${ID}`], ['get', `/events/${ID}/raw`], ['get', '/alerts'], ['get', `/alerts/${ID}`],
-  ['get', `/alerts/${ID}/correlations`], ['get', '/correlations?from=2026-12-21T00:00:00Z&to=2026-12-22T00:00:00Z'], ['get', '/detection-settings'], ['get', '/detection-settings/revisions'], ['put', '/detection-settings'], ['get', '/honeypots'], ['get', '/honeypots/cowrie-lab'],
+  ['get', `/alerts/${ID}/correlations`], ['get', '/correlations?from=2026-12-21T00:00:00Z&to=2026-12-22T00:00:00Z'], ['get', '/detection-rules'], ['get', `/detection-rules/${RULE}/revisions`], ['put', `/detection-rules/${RULE}`], ['get', '/honeypots'], ['get', '/honeypots/cowrie-lab'],
   ['post', '/honeypots/cowrie-lab/assessment-requests'], ['get', '/honeypots/cowrie-lab/assessment-requests/latest'], ['get', `/assessment-requests/${ID}`], ['get', '/honeypots/cowrie-lab/assessments'], ['get', '/honeypots/cowrie-lab/assessments/latest'],
   ['get', `/assessments/${ID}`], ['get', `/assessments/comparison?first=${ID}&second=${OTHER}`], ['get', '/does-not-exist'], ['delete', '/events'],
 ];
@@ -125,7 +127,7 @@ describe('protected operations', () => {
     const declared = [...source.matchAll(/router\.(get|put|post|delete|patch)\('([^']+)'/g)].map((m) => `${m[1]} ${m[2]}`);
     const tested = protectedRoutes.map(([method, path]) => `${method} ${path.split('?')[0]!}`);
     expect(declared.length).toBeGreaterThan(15);
-    for (const route of declared) expect(tested.some((t) => new RegExp(`^${route.replace(/:id/g, '[^/]+')}$`).test(t)), route).toBe(true);
+    for (const route of declared) expect(tested.some((t) => new RegExp(`^${route.replace(/:(id|key)/g, '[^/]+')}$`).test(t)), route).toBe(true);
   });
   it.each(protectedRoutes)('rejects %s %s without a valid session or role', async (method, path) => {
     const { app, services, active } = setup();
@@ -212,7 +214,7 @@ describe('responses', () => {
   it.each(['/events?limit=0', '/events?limit=101', '/events?limit=1e2', '/events?limit=5&limit=6', '/events?sourceIp=1.2.3', '/events?sourceIp=fe80::1%25eth0', '/events?from=yesterday', '/events?from=2026-12-22T00:00:00Z&to=2026-12-21T00:00:00Z',
     '/events?from=0000-01-01T00:00:00Z', '/events?eventType=%00', '/events?category=nope', '/events?cursor=bm9wZQ', '/events?order=sideways', '/events?unknown=1', `/events?relatedTo=${ID}`, '/events?relation=session', `/events?relatedTo=${ID}&relation=user`, '/events?relatedTo=x&relation=source', '/event-filters?x=1', '/events?includeTestActivity=yes', "/events/1'%20OR%201=1", '/events/%ZZ', `/events/${ID}?x=1`,
     '/overview?limit=1', "/overview?timeZone=x'y", '/overview/week?timeZone=', '/overview/week?from=2026-12-21T00:00:00Z', '/events/activity?limit=5', `/events/activity?relatedTo=${ID}`, `/alerts/${ID}/source?x=1`,
-    '/report', '/report?from=2026-12-23T00:00:00Z', '/report?from=2025-01-01T00:00:00Z&to=2026-12-01T00:00:00Z', '/report?from=2025-01-01T00:00:00Z', '/alerts?limit=-1', '/alerts?severity=high', '/detection-settings/revisions?limit=5', '/honeypots/cowrie-lab/assessment-requests/latest?x=1', '/alerts/abc', '/correlations', '/correlations?from=2026-10-01T00:00:00Z&to=2026-12-01T00:00:00Z', '/honeypots/cowrie-lab/assessments?before=x', '/assessments/abc', `/assessments/comparison?first=${ID}`, '/assessment-requests/1'])('rejects %s', async (path) => {
+    '/report', '/report?from=2026-12-23T00:00:00Z', '/report?from=2025-01-01T00:00:00Z&to=2026-12-01T00:00:00Z', '/report?from=2025-01-01T00:00:00Z', '/alerts?limit=-1', '/alerts?severity=critical', '/alerts?rule=unknown_rule', '/detection-rules?enabled=true', '/detection-rules/repeated_failed_authentication/revisions?limit=5', '/honeypots/cowrie-lab/assessment-requests/latest?x=1', '/alerts/abc', '/correlations', '/correlations?from=2026-10-01T00:00:00Z&to=2026-12-01T00:00:00Z', '/honeypots/cowrie-lab/assessments?before=x', '/assessments/abc', `/assessments/comparison?first=${ID}`, '/assessment-requests/1'])('rejects %s', async (path) => {
     const { app } = setup(), c = await client(app);
     const response = await get(app, `/api/v1${path}`, c).expect(400);
     expect(response.body.error).toBe('invalid_request');
@@ -260,9 +262,9 @@ describe('responses', () => {
   });
   it('uses the failed logins of each alert, and says when only the evidence is known', async () => {
     const { app, services } = setup(), c = await client(app), burst = { count: 31, countIsMinimum: false, lastAt: 'x', offsetsMs: [0, 10] };
-    expect((await get(app, `/api/v1/alerts/${ID}`, c).expect(200)).body.failedLogins).toEqual({ count: 5, countIsMinimum: true, lastAt: '2026-12-22T10:01:00.000000Z', offsetsMs: [] });
+    expect((await get(app, `/api/v1/alerts/${ID}`, c).expect(200)).body.matches).toEqual({ count: 5, countIsMinimum: true, lastAt: '2026-12-22T10:01:00.000000Z', offsetsMs: [] });
     services.alerts.bursts.mockResolvedValueOnce({ [ID]: burst });
-    expect((await get(app, `/api/v1/alerts/${ID}`, c).expect(200)).body.failedLogins).toEqual(burst);
+    expect((await get(app, `/api/v1/alerts/${ID}`, c).expect(200)).body.matches).toEqual(burst);
   });
   it('adds the user name and the masked password to the evidence', async () => {
     const { app } = setup(), c = await client(app);
@@ -303,22 +305,33 @@ describe('responses', () => {
 
 describe('changes', () => {
   const change = (app: Express, c: Client, method: 'put' | 'post', path: string) => request(app)[method](`/api/v1${path}`).set('Host', HOST).set('Origin', ORIGIN).set('Cookie', c.cookie).set('X-CSRF-Token', c.csrf);
-  it('updates detection settings only from the current revision and within limits', async () => {
-    const { app, services } = setup(), c = await client(app), values = { enabled: true, threshold: 6, windowSeconds: 90 };
-    expect((await change(app, c, 'put', '/detection-settings').send({ baseRevisionId: ID, ...values }).expect(200)).body.revisionId).toBe(OTHER);
-    expect(services.settings.update).toHaveBeenLastCalledWith(ID, values);
-    await change(app, c, 'put', '/detection-settings').send({ baseRevisionId: OTHER, ...values }).expect(409, { error: 'settings_changed' });
+  it('lists every rule with its texts, limits, settings and number of alerts', async () => {
+    const { app } = setup(), c = await client(app), { items } = (await get(app, '/api/v1/detection-rules', c).expect(200)).body as { items: Array<Record<string, unknown>> };
+    expect(items.map(({ key }) => key)).toEqual(RULES.map(({ key }) => key));
+    expect(items[0]).toMatchObject({ key: RULE, severity: 'medium', kind: 'count', enabled: true, threshold: 5, windowSeconds: 60, revisionId: ID, alerts: 3, limits: { threshold: [2, 100], windowSeconds: [1, 86_400] }, defaults: { threshold: 5, windowSeconds: 60 } });
+    expect(items[1]).toMatchObject({ alerts: 0 }); expect(JSON.stringify(items)).not.toContain('match');
+  });
+  it('updates a rule only from the current revision and within its own limits', async () => {
+    const { app, services, log } = setup(), c = await client(app), values = { enabled: false, threshold: 6, windowSeconds: 90 }, path = `/detection-rules/${RULE}`;
+    expect((await change(app, c, 'put', path).send({ baseRevisionId: ID, ...values }).expect(200)).body.revisionId).toBe(OTHER);
+    expect(services.settings.update).toHaveBeenLastCalledWith(RULE, ID, values);
+    expect(log.info).toHaveBeenLastCalledWith({ userId: OTHER, rule: RULE, revisionId: OTHER, enabled: 'true' }, 'detection rule changed');
+    await change(app, c, 'put', path).send({ baseRevisionId: OTHER, ...values }).expect(409, { error: 'settings_changed' });
     services.settings.update.mockClear();
-    for (const bad of [{ threshold: 1 }, { threshold: 101 }, { threshold: 5.5 }, { windowSeconds: 0 }, { enabled: 'yes' }, { extra: 1 }]) await change(app, c, 'put', '/detection-settings').send({ baseRevisionId: ID, ...values, ...bad }).expect(400);
+    for (const bad of [{ threshold: 1 }, { threshold: 101 }, { threshold: 5.5 }, { windowSeconds: 0 }, { enabled: 'yes' }, { extra: 1 }]) await change(app, c, 'put', path).send({ baseRevisionId: ID, ...values, ...bad }).expect(400);
+    // One matching command is always enough, so this number is fixed.
+    await change(app, c, 'put', '/detection-rules/download_command').send({ baseRevisionId: ID, ...values, threshold: 2 }).expect(400);
+    for (const unknown of ['unknown_rule', '__proto__', 'constructor']) await change(app, c, 'put', `/detection-rules/${unknown}`).send({ baseRevisionId: ID, ...values }).expect(404);
     expect(services.settings.update).not.toHaveBeenCalled();
+    await change(app, c, 'put', '/detection-rules/download_command').send({ baseRevisionId: ID, ...values, threshold: 1 }).expect(200);
   });
   it('says when the settings history is cut', async () => {
-    const { app, services } = setup(), c = await client(app), [one] = await services.settings.history();
-    expect((await get(app, '/api/v1/detection-settings/revisions', c).expect(200)).body).toEqual({ items: [one], truncated: false });
+    const { app, services } = setup(), c = await client(app), [one] = await services.settings.history(RULE);
+    expect((await get(app, `/api/v1/detection-rules/${RULE}/revisions`, c).expect(200)).body).toEqual({ items: [one], truncated: false });
     services.settings.history.mockResolvedValueOnce(Array.from({ length: 50 }, () => one!));
-    expect((await get(app, '/api/v1/detection-settings/revisions', c).expect(200)).body.truncated).toBe(false);
+    expect((await get(app, `/api/v1/detection-rules/${RULE}/revisions`, c).expect(200)).body.truncated).toBe(false);
     services.settings.history.mockResolvedValueOnce(Array.from({ length: 51 }, () => one!));
-    const { items, truncated } = (await get(app, '/api/v1/detection-settings/revisions', c).expect(200)).body;
+    const { items, truncated } = (await get(app, `/api/v1/detection-rules/${RULE}/revisions`, c).expect(200)).body;
     expect([items.length, truncated]).toEqual([50, true]);
   });
   it('exports the matching events as a file, and logs only the row count', async () => {

@@ -61,7 +61,7 @@ class Lab:
         mount = ["--volume", f"{directory}:/run/assurance:ro"] if directory else []
         return subprocess.run(["docker", "compose", "-f", str(ROOT / "infrastructure" / "compose.yaml"), "--profile", "worker",
                                "run", "--rm", "--no-deps", "-T", *mount, "--entrypoint", "node", self.worker,
-                               "dist/modules/assurance/cli.js", *arguments], capture_output=True, timeout=300)
+                               "dist/modules/assurance/cli.js", *arguments], stdin=subprocess.DEVNULL, capture_output=True, timeout=300)
 
 
 def now():

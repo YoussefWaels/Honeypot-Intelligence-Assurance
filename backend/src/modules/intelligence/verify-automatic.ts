@@ -30,7 +30,7 @@ async function main(): Promise<void> {
       }
       throw new Error('Synthetic pending event not reached');
     };
-    const count = async () => Number((await client.query('SELECT count(*) FROM hia.detection_alerts WHERE source_id=$1', [source])).rows[0].count);
+    const count = async () => Number((await client.query('SELECT count(*) FROM hia.detection_alerts WHERE rule_key=\'repeated_failed_authentication\' AND source_id=$1', [source])).rows[0].count);
     const event = async (seconds: number, instance = source, ip: string | null = '192.0.2.25', type = 'cowrie.login.failed', received?: string) => {
       const id = await add(seconds,instance,ip,type,received); await process(id); return id;
     };
@@ -49,7 +49,7 @@ async function main(): Promise<void> {
     assert.equal(await count(), 1);
     const alert = await client.query(`SELECT a.alert_id, a.rule_revision_id::text AS revision, a.scope, a.evidence_ids::text[] AS ids,
       (SELECT array_agg(raw_event_id::text ORDER BY position) FROM hia.detection_alert_evidence WHERE alert_id=a.alert_id) AS links
-      FROM hia.detection_alerts a WHERE a.source_id=$1`, [source]);
+      FROM hia.detection_alerts a WHERE a.rule_key='repeated_failed_authentication' AND a.source_id=$1`, [source]);
     assert.equal(alert.rows[0].revision, revision); assert.equal(alert.rows[0].scope, 'exclude-known-test');
     assert.deepEqual(alert.rows[0].ids, alert.rows[0].links); assert.ok(alert.rows[0].ids.includes(crossing));
     // Reprocessing sees durable completed progress, including after reconstructing the store.
@@ -62,18 +62,20 @@ async function main(): Promise<void> {
     const noIp = await event(1, source, null);
     const success = await event(1, source, '192.0.2.25', 'cowrie.login.success');
     const historical = await event(1, source, '192.0.2.25', 'cowrie.login.failed', '2020-01-01T00:00:00.000Z');
-    for (const id of [noIp,success,historical]) assert.equal((await client.query('SELECT count(*) FROM hia.analysis_events WHERE raw_event_id=$1',[id])).rows[0].count, '0');
+    const used = async (id: string, key = '%') => Number((await client.query('SELECT count(*) FROM hia.analysis_events e JOIN hia.detection_rule_settings s ON s.revision_id=e.rule_revision_id WHERE raw_event_id=$1 AND rule_key LIKE $2',[id,key])).rows[0].count);
+    for (const id of [noIp,historical]) assert.equal(await used(id), 0);
+    assert.equal(await used(success, 'repeated_failed_authentication'), 0);
     // A far-future source timestamp must not silence later failures; the original timestamp is kept.
     const skewed = `${source}-skewed`, now = (Date.now() - base) / 1000;
     const future = await event(now + 10 * 365 * 86400, skewed);
     await event(now + 1, skewed); await event(now + 2, skewed);
     const skew = await client.query(`SELECT n.occurred_at > now() + interval '9 years' AS kept, e.analysis_time = r.received_at AS receipt,
-      (SELECT count(*)::int FROM hia.detection_alerts WHERE source_id=$2) AS alerts FROM hia.normalized_events n
-      JOIN hia.raw_events r ON r.publication_id=n.raw_event_id JOIN hia.analysis_events e USING (raw_event_id) WHERE n.raw_event_id=$1`, [future, skewed]);
+      (SELECT count(*)::int FROM hia.detection_alerts WHERE rule_key='repeated_failed_authentication' AND source_id=$2) AS alerts FROM hia.normalized_events n
+      JOIN hia.raw_events r ON r.publication_id=n.raw_event_id JOIN hia.analysis_events e USING (raw_event_id) JOIN hia.detection_rule_settings s ON s.revision_id=e.rule_revision_id AND s.rule_key='repeated_failed_authentication' WHERE n.raw_event_id=$1`, [future, skewed]);
     assert.deepEqual(skew.rows[0], { kept: true, receipt: true, alerts: 1 });
     await createRuleRevision(client, { enabled: false, threshold: 3, windowSeconds: 60 });
     const disabled = await event(200);
-    assert.equal((await client.query('SELECT count(*) FROM hia.analysis_events WHERE raw_event_id=$1',[disabled])).rows[0].count, '0');
+    assert.equal(await used(disabled, 'repeated_failed_authentication'), 0); assert.equal(await used(disabled), 2); // It still counts for slow guessing and for a later login.
     await createRuleRevision(client, { enabled: true, threshold: 2, windowSeconds: 60 });
     await event(201); assert.equal(await count(), 2);
     await event(202); assert.equal(await count(), 3);
@@ -83,4 +85,4 @@ async function main(): Promise<void> {
     console.log('Automatic analysis PostgreSQL verification passed; synthetic transaction rolled back.');
   } finally { await client.query('ROLLBACK'); await client.end(); }
 }
-main().catch(() => { console.error('Automatic analysis PostgreSQL verification failed.'); process.exitCode = 1; });
+main().catch((error: unknown) => { console.error('Automatic analysis PostgreSQL verification failed.', error instanceof Error ? error.stack : ''); process.exitCode = 1; });

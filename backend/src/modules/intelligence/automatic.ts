@@ -1,12 +1,21 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type pg from 'pg';
-import { ruleSettingsSchema, RULE_KEY } from './detection.js';
+import { currentRules, describeAlert, type CurrentRule } from './detection.js';
+import { RULES, settingsSchemaFor, type Rule, type RuleMatch } from './rules.js';
 import { selectedEventsSql, selectionParameters } from './selection.js';
 
 /** A source clock further ahead than this is not trusted; receipt time is used so it cannot silence its stream. */
 export const MAX_FUTURE_SKEW_SECONDS = 300;
+/** A rule that counts different values looks at this many of its latest events at most, which bounds the work during a flood. */
+const MAX_COMPARED = 2000;
+/** Stands for all honeypots in the state of a rule that counts them together. A honeypot cannot have this ID. */
+const ALL_HONEYPOTS = '*';
+/** Whether an event has to come first in a sequence, or can raise the alert itself. */
+const PRIOR = 1, TRIGGER = 2;
 
 type Client = Pick<pg.PoolClient, 'query'>;
+interface AnalysedEvent { id: string; sourceId: string; honeypotType: string; ip: string; type: string | null; attributes: Record<string, unknown>; time: string; micros: string }
+interface Evidence { id: string; time: string }
 
 /** Caller owns the transaction. The global lock preserves per-stream processing order across workers. */
 export async function processOneInTransaction(client: Client): Promise<boolean> {
@@ -18,66 +27,74 @@ export async function processOneInTransaction(client: Client): Promise<boolean> 
   const id = next.rows[0].id as string;
   const config = await client.query("SELECT activated_at, scope FROM hia.analysis_configuration WHERE name='automatic'");
   if (!config.rowCount || config.rows[0].scope !== 'exclude-known-test') throw new Error('Analysis configuration unavailable');
-  const revisions = await client.query(`SELECT revision_id::text AS id, enabled, threshold, window_seconds AS "windowSeconds"
-    FROM hia.detection_rule_settings WHERE rule_key=$1 ORDER BY created_at DESC, revision_id DESC LIMIT 1`, [RULE_KEY]);
-  if (!revisions.rowCount) throw new Error('Analysis rule unavailable');
-  const revision = revisions.rows[0];
-  const settings = ruleSettingsSchema.parse({ enabled: revision.enabled, threshold: revision.threshold, windowSeconds: revision.windowSeconds });
-  if (settings.enabled) {
-    const selection = await client.query(`WITH eligible AS (${selectedEventsSql}), selected AS (
-        SELECT e.raw_event_id, e.source_id, e.source_ip, e.honeypot_type, e.category, e.original_event_type, r.received_at,
-          CASE WHEN e.analysis_time > r.received_at + ($13::integer * interval '1 second') THEN r.received_at ELSE e.analysis_time END AS analysis_time
-        FROM eligible e JOIN hia.raw_events r ON r.publication_id = e.raw_event_id WHERE e.raw_event_id=$12)
-      SELECT raw_event_id::text AS id, source_id AS "sourceId", host(source_ip) AS ip,
-        to_char(analysis_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS time,
-        (extract(epoch FROM analysis_time)*1000000)::bigint::text AS micros
-      FROM selected WHERE source_ip IS NOT NULL AND honeypot_type='cowrie'
-        AND category='authentication' AND original_event_type='cowrie.login.failed'
-        AND received_at >= (SELECT activated_at FROM hia.analysis_configuration WHERE name='automatic')`,
-    [...selectionParameters({ scope: 'exclude-known-test' }), id, MAX_FUTURE_SKEW_SECONDS]);
-    if (selection.rowCount) {
-      const e = selection.rows[0];
-      const state = await client.query(`SELECT alert_active AS active,
-        (extract(epoch FROM last_seen)*1000000)::bigint::text AS micros
-        FROM hia.analysis_streams WHERE rule_revision_id=$1 AND source_id=$2 AND source_ip=$3::inet`, [revision.id, e.sourceId, e.ip]);
-      const old = state.rows[0];
-      const now = BigInt(e.micros);
-      const previous = old ? BigInt(old.micros) : now;
-      const late = now < previous;
-      let active = !!old?.active && (late || now - previous < BigInt(settings.windowSeconds) * 1000000n);
-      await client.query(`INSERT INTO hia.analysis_events(raw_event_id,rule_revision_id,source_id,source_ip,analysis_time)
-        VALUES ($1,$2,$3,$4::inet,$5)`, [id, revision.id, e.sourceId, e.ip, e.time]);
-      if (!late && !active) {
-        const evidence = await client.query(`SELECT raw_event_id::text AS id,
-          to_char(analysis_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS time
-          FROM hia.analysis_events WHERE rule_revision_id=$1 AND source_id=$2 AND source_ip=$3::inet
-            AND analysis_time > $4::timestamptz - ($5::integer * interval '1 second') AND analysis_time <= $4::timestamptz
-          ORDER BY analysis_time DESC, raw_event_id DESC LIMIT $6`,
-        [revision.id, e.sourceId, e.ip, e.time, settings.windowSeconds, settings.threshold]);
-        if (evidence.rows.length >= settings.threshold) {
-          const ordered = evidence.rows.reverse();
-          const ids = ordered.map((row: { id: string }) => row.id);
-          const alert = randomUUID();
-          const description = `${settings.threshold} failed authentication events were observed from one source IP on one honeypot within ${settings.windowSeconds} seconds; this pattern may warrant investigation.`;
-          const inserted = await client.query(`INSERT INTO hia.detection_alerts
-            (alert_id,rule_revision_id,rule_key,scope,threshold,window_seconds,severity,observed_from,observed_to,source_id,honeypot_type,source_ip,evidence_ids,description)
-            VALUES ($1,$2,$3,'exclude-known-test',$4,$5,'medium',$6,$7,$8,'cowrie',$9::inet,$10::uuid[],$11)
-            ON CONFLICT (rule_key,scope,threshold,window_seconds,evidence_ids) DO NOTHING RETURNING alert_id`,
-          [alert, revision.id, RULE_KEY, settings.threshold, settings.windowSeconds, ordered[0].time,
-            ordered[ordered.length - 1].time, e.sourceId, e.ip, ids, description]);
-          if (inserted.rowCount) await client.query(`INSERT INTO hia.detection_alert_evidence(alert_id,raw_event_id,position)
-            SELECT $1,event_id,ordinal::integer FROM unnest($2::uuid[]) WITH ORDINALITY AS e(event_id,ordinal)`, [alert, ids]);
-          active = true;
-        }
-      }
-      await client.query(`INSERT INTO hia.analysis_streams(rule_revision_id,source_id,source_ip,last_seen,alert_active)
-        VALUES ($1,$2,$3::inet,$4,$5) ON CONFLICT (rule_revision_id,source_id,source_ip)
-        DO UPDATE SET last_seen=GREATEST(hia.analysis_streams.last_seen,EXCLUDED.last_seen),alert_active=EXCLUDED.alert_active`,
-      [revision.id, e.sourceId, e.ip, e.time, active]);
-    }
+  const settings = new Map((await currentRules(client)).map((rule) => [rule.key, rule]));
+  const selection = await client.query(`WITH eligible AS (${selectedEventsSql})
+      SELECT e.raw_event_id::text AS id, e.source_id AS "sourceId", e.honeypot_type AS "honeypotType", host(e.source_ip) AS ip, e.original_event_type AS type, n.attributes,
+        to_char(t.at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS time, (extract(epoch FROM t.at)*1000000)::bigint::text AS micros
+      FROM eligible e JOIN hia.raw_events r ON r.publication_id = e.raw_event_id JOIN hia.normalized_events n ON n.raw_event_id = e.raw_event_id
+        CROSS JOIN LATERAL (SELECT CASE WHEN e.analysis_time > r.received_at + ($13::integer * interval '1 second') THEN r.received_at ELSE e.analysis_time END AS at) t
+      WHERE e.raw_event_id = $12 AND e.source_ip IS NOT NULL
+        AND r.received_at >= (SELECT activated_at FROM hia.analysis_configuration WHERE name='automatic')`,
+  [...selectionParameters({ scope: 'exclude-known-test' }), id, MAX_FUTURE_SKEW_SECONDS]);
+  const event = selection.rows[0] as AnalysedEvent | undefined;
+  if (event) for (const rule of RULES) {
+    const current = settings.get(rule.key)!;
+    if (!current.enabled) continue;
+    const match = rule.match(event);
+    if (match) await applyRule(client, rule, current, event, match);
   }
   await client.query('UPDATE hia.normalized_events SET analysis_pending=false WHERE raw_event_id=$1', [id]);
   return true;
+}
+
+/**
+ * Records that the event counts for the rule, and raises an alert if the rule is now met. While its alert is active, later events belong to it,
+ * until none comes for a full window. An event older than the latest one is kept as evidence but raises nothing.
+ */
+async function applyRule(client: Client, rule: Rule, current: CurrentRule, event: AnalysedEvent, match: RuleMatch): Promise<void> {
+  const { threshold, windowSeconds } = settingsSchemaFor(rule).parse({ enabled: current.enabled, threshold: current.threshold, windowSeconds: current.windowSeconds });
+  const source = rule.acrossHoneypots ? ALL_HONEYPOTS : event.sourceId, stream = [current.revisionId, source, event.ip];
+  // Only a digest, so a captured password is not stored a second time.
+  const value = match.value === undefined ? null : createHash('sha256').update(match.value).digest();
+  await client.query(`INSERT INTO hia.analysis_events(rule_revision_id,source_id,source_ip,raw_event_id,analysis_time,step,value_sha256)
+    VALUES ($1,$2,$3::inet,$4,$5,$6,$7)`, [...stream, event.id, event.time, match.prior ? PRIOR : TRIGGER, value]);
+  if (match.prior) return;
+  const old = (await client.query(`SELECT alert_active AS active, (extract(epoch FROM last_seen)*1000000)::bigint::text AS micros
+    FROM hia.analysis_streams WHERE rule_revision_id=$1 AND source_id=$2 AND source_ip=$3::inet`, stream)).rows[0] as { active: boolean; micros: string } | undefined;
+  const now = BigInt(event.micros), previous = old ? BigInt(old.micros) : now, late = now < previous;
+  let active = !!old?.active && (late || now - previous < BigInt(windowSeconds) * 1000000n);
+  if (!late && !active) {
+    const evidence = await findEvidence(client, rule, stream, event, threshold, windowSeconds);
+    if (evidence) {
+      const ids = evidence.map((item) => item.id), alert = randomUUID();
+      const inserted = await client.query(`INSERT INTO hia.detection_alerts
+        (alert_id,rule_revision_id,rule_key,scope,threshold,window_seconds,severity,observed_from,observed_to,source_id,honeypot_type,source_ip,evidence_ids,description)
+        VALUES ($1,$2,$3,'exclude-known-test',$4,$5,$6,$7,$8,$9,$10,$11::inet,$12::uuid[],$13)
+        ON CONFLICT (rule_key,scope,threshold,window_seconds,evidence_ids) DO NOTHING RETURNING alert_id`,
+      [alert, current.revisionId, rule.key, threshold, windowSeconds, rule.severity, evidence[0]!.time, evidence.at(-1)!.time, event.sourceId, event.honeypotType, event.ip, ids,
+        describeAlert(rule, { threshold, windowSeconds })]);
+      if (inserted.rowCount) await client.query(`INSERT INTO hia.detection_alert_evidence(alert_id,raw_event_id,position)
+        SELECT $1,event_id,ordinal::integer FROM unnest($2::uuid[]) WITH ORDINALITY AS e(event_id,ordinal)`, [alert, ids]);
+      active = true;
+    }
+  }
+  await client.query(`INSERT INTO hia.analysis_streams(rule_revision_id,source_id,source_ip,last_seen,alert_active)
+    VALUES ($1,$2,$3::inet,$4,$5) ON CONFLICT (rule_revision_id,source_id,source_ip)
+    DO UPDATE SET last_seen=GREATEST(hia.analysis_streams.last_seen,EXCLUDED.last_seen),alert_active=EXCLUDED.alert_active`, [...stream, event.time, active]);
+}
+
+/** The latest events that meet the rule, oldest first, or null. The analysed event is always the last one. */
+async function findEvidence(client: Client, rule: Rule, stream: string[], event: AnalysedEvent, threshold: number, windowSeconds: number): Promise<Evidence[] | null> {
+  if (threshold === 1 && rule.kind === 'count') return [event];
+  const inWindow = `FROM hia.analysis_events WHERE rule_revision_id=$1 AND source_id=$2 AND source_ip=$3::inet AND step=$7
+      AND analysis_time > $4::timestamptz - ($5::integer * interval '1 second') AND analysis_time <= $4::timestamptz`;
+  const latest = rule.kind === 'distinct' ? `SELECT DISTINCT ON (value_sha256) raw_event_id, analysis_time FROM (SELECT raw_event_id, analysis_time, value_sha256 ${inWindow}
+      ORDER BY analysis_time DESC, raw_event_id DESC LIMIT ${MAX_COMPARED}) recent ORDER BY value_sha256, analysis_time DESC, raw_event_id DESC` : `SELECT raw_event_id, analysis_time ${inWindow}`;
+  const { rows } = await client.query(`SELECT raw_event_id::text AS id, to_char(analysis_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS time
+    FROM (${latest}) e ORDER BY analysis_time DESC, raw_event_id DESC LIMIT $6`, [...stream, event.time, windowSeconds, threshold, rule.kind === 'sequence' ? PRIOR : TRIGGER]);
+  if (rows.length < threshold) return null;
+  const evidence = (rows as Evidence[]).reverse();
+  return rule.kind === 'sequence' ? [...evidence, event] : evidence;
 }
 
 export class AnalysisStore {

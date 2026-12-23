@@ -10,6 +10,7 @@ import { AssuranceRepository } from '../assurance/repository.js';
 import { hashPassword } from '../auth/password.js';
 import { SessionRepository, UserRepository } from '../auth/repository.js';
 import { SignInLimiter } from '../auth/sign-in-limiter.js';
+import { RULES } from '../intelligence/rules.js';
 import { AnalysisStore } from '../intelligence/automatic.js';
 import { TestActivityRepository } from '../intelligence/test-activity.js';
 import { NormalizingEventStore } from '../normalization/processor.js';
@@ -77,7 +78,7 @@ async function main(): Promise<void> {
     assert.equal((await admin.query("SELECT count(*)::int AS n FROM hia.web_sessions WHERE token_sha256 = sha256(convert_to($1, 'UTF8'))", [token])).rows[0].n, 1);
 
     const overview = await call('GET', '/overview', 200), all = await call('GET', '/overview?includeTestActivity=true', 200);
-    assert.deepEqual([overview.totals, all.totals.events], [{ events: 6, uniqueSourceIps: 1, failedLogins: 6, honeypots: 2, alerts: 1 }, 7]);
+    assert.deepEqual([overview.totals, all.totals.events], [{ events: 6, uniqueSourceIps: 1, failedLogins: 6, honeypots: 2, alerts: 2 }, 7]);
     assert.deepEqual([overview.breakdown.sources, all.breakdown.sources.length], [[{ value: '192.0.2.50', count: 6 }], 2]);
     assert.deepEqual(overview.activity.points.at(-1).instances, { [ssh.sourceId]: 5, [http.sourceId]: 1 });
     assert.equal(overview.activity.points.reduce((n: number, p: Json) => n + (p.count as number), 0), 6);
@@ -131,9 +132,9 @@ async function main(): Promise<void> {
     assert.deepEqual([recentWeek.days.length, recentWeek.previous, recentWeek.days.at(-1).start.slice(10)], [7, null, 'T00:00:00Z']);
     assert.deepEqual([recentWeek, india].map((week) => (week.hours as Json[]).reduce((n, h) => n + (h.count as number), 0)), [6, 7]);
     assert.deepEqual([india.days[0].start.slice(10), india.hours[0].start.slice(14)], ['T18:30:00Z', '30:00Z']);
-    assert.deepEqual(recentWeek.instances.map((i: Json) => [i.instanceId, i.events, i.uniqueSourceIps, i.alerts, i.days.length, i.services]), [[ssh.instanceId, 5, 1, 1, 7, [{ value: 'ssh', count: 5 }]], [http.instanceId, 1, 1, 0, 7, [{ value: 'http', count: 1 }]]]);
-    assert.deepEqual(recentWeek.days.at(-1), { start: recentWeek.days.at(-1).start, available: true, events: 6, uniqueSourceIps: 1, failedLogins: 6, alerts: 1 });
-    assert.deepEqual([recentWeek.totals, recentWeek.days[0].available, recentWeek.instances[1].days.map((d: Json) => d.available)], [{ events: 6, uniqueSourceIps: 1, failedLogins: 6, alerts: 1 }, false, [false, false, false, false, false, false, true]]);
+    assert.deepEqual(recentWeek.instances.map((i: Json) => [i.instanceId, i.events, i.uniqueSourceIps, i.alerts, i.days.length, i.services]), [[ssh.instanceId, 5, 1, 2, 7, [{ value: 'ssh', count: 5 }]], [http.instanceId, 1, 1, 0, 7, [{ value: 'http', count: 1 }]]]);
+    assert.deepEqual(recentWeek.days.at(-1), { start: recentWeek.days.at(-1).start, available: true, events: 6, uniqueSourceIps: 1, failedLogins: 6, alerts: 2 });
+    assert.deepEqual([recentWeek.totals, recentWeek.days[0].available, recentWeek.instances[1].days.map((d: Json) => d.available)], [{ events: 6, uniqueSourceIps: 1, failedLogins: 6, alerts: 2 }, false, [false, false, false, false, false, false, true]]);
     for (const path of ['/overview/week?timeZone=Nowhere/Land', '/overview?timeZone=Nowhere/Land', '/events/activity?timeZone=Nowhere/Land']) await call('GET', path, 400);
 
     // A period is zero only if a registered honeypot delivered something in it.
@@ -152,14 +153,19 @@ async function main(): Promise<void> {
 
     const alerts = await call('GET', `/alerts?sourceIp=192.0.2.50&severity=medium&instanceId=${ssh.instanceId}`, 200);
     assert.deepEqual([alerts.items.length, alerts.total], [1, 1]);
+    // The user name in the first login is a script, which is an attack of its own.
+    const script = (await call('GET', '/alerts?severity=high', 200)).items as Json[];
+    assert.deepEqual(script.map((a) => [a.rule.key, a.matches.count]), [['injection_attempt', 1]]);
+    assert.deepEqual((await call('GET', `/alerts/${script[0]!.alertId as string}`, 200)).evidence.map((e: Json) => e.eventId), [failures[0]]);
+    assert.equal((await call('GET', '/alerts', 200)).total, 2);
     const alert = await call('GET', `/alerts/${alerts.items[0].alertId}`, 200);
     assert.deepEqual([alert.severity, alert.rule.threshold, alert.evidence.map((e: Json) => e.eventId)], ['medium', 5, failures]);
-    assert.deepEqual([alert.failedLogins.count, alert.failedLogins.countIsMinimum, alert.failedLogins.offsetsMs], [5, false, [0, 100, 200, 300, 400]]);
+    assert.deepEqual([alert.matches.count, alert.matches.countIsMinimum, alert.matches.offsetsMs], [5, false, [0, 100, 200, 300, 400]]);
     assert.deepEqual([alert.evidence[0].username, alert.evidence[0].password], ['<script>alert(1)</script>', '[masked]']);
-    assert.deepEqual(alerts.items[0].failedLogins, alert.failedLogins);
+    assert.deepEqual(alerts.items[0].matches, alert.matches);
     // Later failures of the same burst count, but not those after a full window without one, or from elsewhere.
     for (const [n, address] of [[100, undefined], [650, undefined], [1300, undefined], [120, '192.0.2.70']] as const) await save(ssh, login(n, 'later', address));
-    assert.deepEqual((await call('GET', `/alerts/${alert.alertId}`, 200)).failedLogins.offsetsMs, [0, 100, 200, 300, 400, 10_000, 65_000]);
+    assert.deepEqual((await call('GET', `/alerts/${alert.alertId}`, 200)).matches.offsetsMs, [0, 100, 200, 300, 400, 10_000, 65_000]);
     await admin.query(`WITH later AS (DELETE FROM hia.normalized_events WHERE attributes->>'username' = 'later' RETURNING raw_event_id) SELECT count(*) FROM later`);
     await admin.query("DELETE FROM hia.raw_events WHERE raw_event::text LIKE '%later%'");
     assert.deepEqual(await call('GET', `/alerts/${alert.alertId}/source`, 200), { events: 6, instances: [{ value: ssh.sourceId, honeypotType: 'cowrie', count: 5 }, { value: http.sourceId, honeypotType: 'opencanary', count: 1 }],
@@ -170,13 +176,25 @@ async function main(): Promise<void> {
     assert.deepEqual((await call('GET', `/events/${canary}`, 200)).alerts, []);
     assert.deepEqual(await call('GET', '/alerts?from=2030-01-01T00:00:00Z', 200).then((page) => [page.items.length, page.total]), [0, 0]);
 
-    const settings = await call('GET', '/detection-settings', 200), change = { baseRevisionId: settings.revisionId as string, enabled: true, threshold: 7, windowSeconds: 90 };
-    const changed = await call('PUT', '/detection-settings', 200, change);
+    assert.deepEqual((await call('GET', '/alerts?rule=repeated_failed_authentication', 200)).total, 1);
+    assert.deepEqual((await call('GET', '/alerts?rule=download_command&rule=reverse_shell', 200)).total, 0);
+    await call('GET', '/alerts?rule=unknown_rule', 400);
+
+    const rules = async (): Promise<Json[]> => (await call('GET', '/detection-rules', 200)).items as Json[], KEY = 'repeated_failed_authentication';
+    const catalogue = await rules(), settings = catalogue.find((rule) => rule.key === KEY)!, change = { baseRevisionId: settings.revisionId as string, enabled: true, threshold: 7, windowSeconds: 90 };
+    assert.deepEqual([catalogue.length, catalogue.every((rule) => rule.enabled), settings.alerts, settings.limits], [RULES.length, true, 1, { threshold: [2, 100], windowSeconds: [1, 86_400] }]);
+    const changed = await call('PUT', `/detection-rules/${KEY}`, 200, change);
     assert.equal(changed.threshold, 7); assert.notEqual(changed.revisionId, settings.revisionId);
-    await call('PUT', '/detection-settings', 409, change);
-    assert.equal((await call('PUT', '/detection-settings', 200, { ...change, baseRevisionId: changed.revisionId })).revisionId, changed.revisionId);
-    assert.equal(await count('detection_rule_settings'), 2);
-    assert.deepEqual((await call('GET', '/detection-settings/revisions', 200)).items.map((r: Json) => [r.revisionId, r.threshold]), [[changed.revisionId, 7], [settings.revisionId, 5]]);
+    await call('PUT', `/detection-rules/${KEY}`, 409, change);
+    assert.equal((await call('PUT', `/detection-rules/${KEY}`, 200, { ...change, baseRevisionId: changed.revisionId })).revisionId, changed.revisionId);
+    assert.equal(await count('detection_rule_settings'), RULES.length + 1);
+    assert.deepEqual((await call('GET', `/detection-rules/${KEY}/revisions`, 200)).items.map((r: Json) => [r.revisionId, r.threshold]), [[changed.revisionId, 7], [settings.revisionId, 5]]);
+    // Switching one rule off leaves the others as they are.
+    const single = catalogue.find((rule) => rule.key === 'download_command')!, off = { baseRevisionId: single.revisionId as string, enabled: false, threshold: 1, windowSeconds: single.windowSeconds as number };
+    assert.equal((await call('PUT', '/detection-rules/download_command', 200, off)).enabled, false);
+    assert.deepEqual((await rules()).filter((rule) => !rule.enabled).map((rule) => rule.key), ['download_command']);
+    await call('PUT', '/detection-rules/reverse_shell', 400, { ...off, threshold: 2 });
+    await call('PUT', '/detection-rules/unknown_rule', 404, off); await call('GET', '/detection-rules/unknown_rule/revisions', 404);
 
     const latestRequest = async (id: string): Promise<Json | null> => (await call('GET', `/honeypots/${id}/assessment-requests/latest`, 200)).request as Json | null;
     assert.equal(await latestRequest(ssh.instanceId), null);
@@ -195,9 +213,9 @@ async function main(): Promise<void> {
     // A period without a finished assessment has none, whatever other periods have. The totals are those of the explorer.
     const reportFor = (query = ''): Promise<Json> => call('GET', `/report?from=${new Date(base - 3_600_000).toISOString()}&to=${new Date(base + 3_600_000).toISOString()}${query}`, 200);
     const empty = await reportFor();
-    assert.deepEqual([empty.totals, empty.assurance.map((a: Json) => a.assessment)], [{ events: 6, uniqueSourceIps: 1, failedLogins: 6, alerts: 1 }, [null, null]]);
+    assert.deepEqual([empty.totals, empty.assurance.map((a: Json) => a.assessment)], [{ events: 6, uniqueSourceIps: 1, failedLogins: 6, alerts: 2 }, [null, null]]);
     assert.equal((await reportFor('&includeTestActivity=true')).totals.events, 7);
-    assert.deepEqual([empty.alerts.map((a: Json) => [a.alertId, a.failedLogins.count]), empty.rule.threshold, empty.services.length, empty.eventTypes.length], [[[alert.alertId, 5]], 7, 2, 2]);
+    assert.deepEqual([empty.alerts.map((a: Json) => [a.alertId, a.matches.count]), (empty.rules as Json[]).find((rule) => rule.key === KEY)!.threshold, empty.alertsByRule.map((r: Json) => [r.key, r.count]), empty.services.length, empty.eventTypes.length], [[[alert.alertId, 5], [script[0]!.alertId, 1]], 7, [['injection_attempt', 1], [KEY, 1]], 2, 2]);
     assert.ok(!/session|username|attributes|rawEvent|evidence"/i.test(JSON.stringify(empty)));
     const first = await finish('Passed');
     assert.equal((await call('GET', `/honeypots/${ssh.instanceId}`, 200)).status, 'available');
@@ -231,7 +249,7 @@ async function main(): Promise<void> {
     // The logins of an alert can later be labelled as test activity. The alert stays, so the report must still open.
     await admin.query(`INSERT INTO hia.test_activities(activity_id, purpose, instance_id, source_ip, starts_at, ends_at) VALUES (gen_random_uuid(), 'experiment', $1, '192.0.2.50', $2::timestamptz, $2::timestamptz + interval '1 minute')`, [ssh.instanceId, new Date(base - 1000).toISOString()]);
     const relabelled = (await reportFor()).alerts as Json[];
-    assert.deepEqual(relabelled.map((a) => [a.alertId, a.failedLogins]), [[alert.alertId, { count: 5, countIsMinimum: true, lastAt: alert.observedTo, offsetsMs: [] }]]);
+    assert.deepEqual(relabelled.filter((a) => a.rule.key === KEY).map((a) => [a.alertId, a.matches]), [[alert.alertId, { count: 5, countIsMinimum: true, lastAt: alert.observedTo, offsetsMs: [] }]]);
 
     // One source that keeps coming back raises many alerts. Their failed logins must still be counted well within the query limit. The dates are after the test labels, as in real use.
     await admin.query(`CREATE TEMP TABLE persistent AS SELECT gen_random_uuid() AS id, n, timestamptz '2030-01-10T00:00:00Z' + (n / 50) * interval '10 minutes' + (n % 50) * interval '1 second' AS at FROM generate_series(0, 4999) n;
@@ -245,7 +263,7 @@ async function main(): Promise<void> {
     const took = Math.round(performance.now() - asked);
     console.log(`Alerts of a persistent source: ${took} ms`);
     assert.ok(took < 5000, `Alerts of a persistent source took ${took} ms`);
-    assert.deepEqual([many.items.length, new Set(many.items.map((item: Json) => item.failedLogins.count))], [100, new Set([50])]);
+    assert.deepEqual([many.items.length, new Set(many.items.map((item: Json) => item.matches.count))], [100, new Set([50])]);
 
     // A list masks a message like the details do, also when only the whole event shows what is secret.
     const nested = await save(ssh, { eventid: 'cowrie.command.input', timestamp: new Date(base + 2000).toISOString(), src_ip: '192.0.2.80', session: 'm1', input: 'x', message: `CMD: use ${CAPTURED} now`, details: { api_token: CAPTURED } });

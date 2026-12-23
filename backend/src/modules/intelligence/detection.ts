@@ -2,13 +2,11 @@ import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { z } from 'zod';
 import { analysisFilterSchema } from './filters.js';
+import { conditionOf, defaultSettings, RULES, ruleByKey, settingsSchemaFor, type Rule, type RuleSettings } from './rules.js';
 import { selectedEventsSql, selectionParameters } from './selection.js';
 
 export const RULE_KEY = 'repeated_failed_authentication';
-export const ruleSettingsSchema = z.strictObject({
-  enabled: z.boolean(), threshold: z.number().int().min(2).max(100), windowSeconds: z.number().int().min(1).max(86400),
-});
-export type RuleSettings = z.infer<typeof ruleSettingsSchema>;
+export const ruleSettingsSchema = settingsSchemaFor(ruleByKey(RULE_KEY)!);
 const evaluationSchema = z.strictObject({
   revisionId: z.uuid(), filters: analysisFilterSchema,
 }).refine(({ filters }) => !!filters.from && !!filters.to &&
@@ -55,13 +53,26 @@ export function detectFailedAuthentication(rows: FailedEvent[], settings: RuleSe
 }
 
 /** Create a new immutable revision; callers explicitly choose the revision to evaluate. */
-export async function createRuleRevision(client: QueryClient, input: RuleSettings): Promise<string> {
-  const settings = ruleSettingsSchema.parse(input);
+export async function createRuleRevision(client: QueryClient, input: RuleSettings, key = RULE_KEY): Promise<string> {
+  const rule = ruleByKey(key);
+  if (!rule) throw new Error('Unknown detection rule');
+  const settings = settingsSchemaFor(rule).parse(input);
   const id = randomUUID();
   await client.query(`INSERT INTO hia.detection_rule_settings(revision_id, rule_key, enabled, threshold, window_seconds)
-    VALUES ($1,$2,$3,$4,$5)`, [id, RULE_KEY, settings.enabled, settings.threshold, settings.windowSeconds]);
+    VALUES ($1,$2,$3,$4,$5)`, [id, key, settings.enabled, settings.threshold, settings.windowSeconds]);
   return id;
 }
+/** Gives each rule that has no settings yet its defaults, so a rule added to the catalogue works after the next migration run. */
+export async function addMissingRules(client: QueryClient): Promise<string[]> {
+  const known = new Set((await client.query('SELECT DISTINCT rule_key AS key FROM hia.detection_rule_settings')).rows.map((row: { key: string }) => row.key));
+  const missing = RULES.filter(({ key }) => !known.has(key));
+  for (const rule of missing) await createRuleRevision(client, defaultSettings(rule), rule.key);
+  return missing.map(({ key }) => key);
+}
+/** Without captured text. */
+export const describeAlert = (rule: Rule, { threshold, windowSeconds }: Pick<RuleSettings, 'threshold' | 'windowSeconds'>): string =>
+  rule.key === RULE_KEY ? `${threshold} failed authentication events were observed from one source IP on one honeypot within ${windowSeconds} seconds; this pattern may warrant investigation.`
+    : `${rule.title}: ${conditionOf(rule, threshold, windowSeconds)}, from one source IP${rule.acrossHoneypots ? '' : ' on one honeypot'}; this pattern may warrant investigation.`;
 
 /** Caller must hold a transaction; alert and evidence writes succeed or fail together. */
 export async function evaluateInTransaction(client: QueryClient, input: EvaluationOptions): Promise<{ createdAlertIds: string[]; candidateCount: number }> {
@@ -83,7 +94,7 @@ export async function evaluateInTransaction(client: QueryClient, input: Evaluati
   const createdAlertIds: string[] = [];
   for (const candidate of candidates) {
     const id = randomUUID();
-    const description = `${settings.threshold} failed authentication events were observed from one source IP on one honeypot within ${settings.windowSeconds} seconds; this pattern may warrant investigation.`;
+    const description = describeAlert(ruleByKey(RULE_KEY)!, settings);
     const inserted = await client.query(`INSERT INTO hia.detection_alerts
       (alert_id, rule_revision_id, rule_key, scope, threshold, window_seconds, severity, observed_from, observed_to,
        source_id, honeypot_type, source_ip, evidence_ids, description)
@@ -100,37 +111,39 @@ export async function evaluateInTransaction(client: QueryClient, input: Evaluati
   return { createdAlertIds, candidateCount: candidates.length };
 }
 
-export interface CurrentRule extends RuleSettings { revisionId: string; createdAt: string }
-async function latestRules(client: QueryClient, limit: number): Promise<CurrentRule[]> {
-  const result = await client.query(`SELECT revision_id::text AS "revisionId", enabled, threshold, window_seconds AS "windowSeconds",
-      to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt"
-    FROM hia.detection_rule_settings WHERE rule_key = $1 ORDER BY created_at DESC, revision_id DESC LIMIT $2`, [RULE_KEY, limit]);
-  return result.rows as CurrentRule[];
-}
-/** The revision that automatic analysis uses. */
-async function currentRule(client: QueryClient): Promise<CurrentRule> {
-  const [current] = await latestRules(client, 1);
-  if (!current) throw new Error('Rule settings unavailable');
-  return current;
+export interface CurrentRule extends RuleSettings { key: string; revisionId: string; createdAt: string }
+const revision = `rule_key AS key, revision_id::text AS "revisionId", enabled, threshold, window_seconds AS "windowSeconds",
+      to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt"`;
+/** The revision of each rule that automatic analysis uses, in the order of the catalogue. */
+export async function currentRules(client: QueryClient): Promise<CurrentRule[]> {
+  const { rows } = await client.query(`SELECT DISTINCT ON (rule_key) ${revision} FROM hia.detection_rule_settings ORDER BY rule_key, created_at DESC, revision_id DESC`);
+  const found = new Map((rows as CurrentRule[]).map((row) => [row.key, row]));
+  return RULES.map(({ key }) => {
+    const current = found.get(key);
+    if (!current) throw new Error('Rule settings unavailable');
+    return current;
+  });
 }
 export class DetectionSettingsRepository {
   constructor(private readonly pool: Pick<pg.Pool, 'connect' | 'query'>) {}
-  current(): Promise<CurrentRule> { return currentRule(this.pool); }
+  current(): Promise<CurrentRule[]> { return currentRules(this.pool); }
   /** Newest first, so the first one is in use. */
-  history(limit: number): Promise<CurrentRule[]> { return latestRules(this.pool, limit); }
+  async history(key: string, limit: number): Promise<CurrentRule[]> {
+    return (await this.pool.query(`SELECT ${revision} FROM hia.detection_rule_settings WHERE rule_key = $1 ORDER BY created_at DESC, revision_id DESC LIMIT $2`, [key, limit])).rows as CurrentRule[];
+  }
   /** Adds a revision only if the caller saw the current one; null means someone changed it first. Equal settings add nothing. */
-  async update(baseRevisionId: string, input: RuleSettings): Promise<CurrentRule | null> {
-    const settings = ruleSettingsSchema.parse(input);
-    const client = await this.pool.connect();
+  async update(key: string, baseRevisionId: string, input: RuleSettings): Promise<CurrentRule | null> {
+    const settings = settingsSchemaFor(ruleByKey(key)!).parse(input), client = await this.pool.connect();
+    const current = async (): Promise<CurrentRule> => (await currentRules(client)).find((rule) => rule.key === key)!;
     try {
       await client.query('BEGIN');
       await client.query("SELECT pg_advisory_xact_lock(hashtext('hia_detection_settings'))");
-      const before = await currentRule(client);
+      const before = await current();
       let result: CurrentRule | null = null;
       if (before.revisionId === baseRevisionId) {
         const same = before.enabled === settings.enabled && before.threshold === settings.threshold && before.windowSeconds === settings.windowSeconds;
-        if (!same) await createRuleRevision(client, settings);
-        result = same ? before : await currentRule(client);
+        if (!same) await createRuleRevision(client, settings, key);
+        result = same ? before : await current();
       }
       await client.query('COMMIT');
       return result;

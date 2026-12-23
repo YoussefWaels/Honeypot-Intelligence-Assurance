@@ -56,8 +56,8 @@ The state of all 67 requirements of the Software Requirements Specification on 2
 | ID | Requirement | Priority | State | Evidence or what is missing |
 | --- | --- | --- | --- | --- |
 | AI-FR-01 | Statistics | Must | Done | [Overview](frontend.md#overview) |
-| AI-FR-02 | Detection rules | Must | Done | [Repeated failed logins](intelligence.md) |
-| AI-FR-03 | Configurable threshold and window | Must | Done | [Detection rule](frontend.md#detection-rule) |
+| AI-FR-02 | Detection rules | Must | Done | [30 rules](intelligence.md#the-rules), each can be switched on or off |
+| AI-FR-03 | Configurable threshold and window | Must | Done | For each rule, on the [detection rules page](frontend.md#detection-rules) |
 | AI-FR-04 | Correlate across honeypots | Must | Done | By source IP and time, on the [alert page](frontend.md#alerts) |
 | AI-FR-05 | Explained alerts with evidence | Must | Done | [Alert page](frontend.md#alerts) |
 | AI-FR-06 | Summaries for a source IP | Should | Partly | An alert shows its source's events by honeypot and type. There is no summary for an address without an alert, and none of services and times |

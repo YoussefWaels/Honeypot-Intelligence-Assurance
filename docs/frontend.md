@@ -19,7 +19,7 @@ docker compose -f infrastructure/compose.yaml --profile web up -d --no-deps --wa
 | --- | --- |
 | Overview | When attackers came, what needs a look, weekly numbers, events by honeypot, latest assessments and breakdowns |
 | Events | Explorer with all filters, list and timeline, event details, raw event and CSV export |
-| Alerts | List with filters, one page per alert, and the detection rule |
+| Alerts | List with filters, one page per alert, and the detection rules |
 | Honeypots | Activity, services and latest assessment of each honeypot, and a details page. View only |
 | Assurance | Latest result of each honeypot, requesting an assessment, history, full reports and comparison |
 | Report | Summary of one period to print or save as PDF |
@@ -38,7 +38,7 @@ Choose the last 24 hours, the last 7 days or all time. "Last 24 hours" is the cu
 - **Events by honeypot:** a period is zero only if a registered honeypot delivered something in it. Striped periods have no such record: it is not known whether they were quiet or not collected. **Show as table** gives the same numbers.
 - **Breakdowns:** the most frequent values. The rest is in one row, so the list adds up to the total.
 
-A failed login is Cowrie's failed login event, or any FTP or HTTP login attempt on OpenCanary, because OpenCanary never accepts one. The detection rule counts only Cowrie logins.
+A failed login is Cowrie's failed login event, or any FTP or HTTP login attempt on OpenCanary, because OpenCanary never accepts one. The rule for repeated failed logins counts only Cowrie logins.
 
 ### Event explorer
 
@@ -52,14 +52,16 @@ A failed login is Cowrie's failed login event, or any FTP or HTTP login attempt 
 
 ### Alerts
 
-- **List:** period or custom range, severity, honeypot, source IP and test activity, 25 per page, with the total. Each tick mark is one failed login; marks packed together came within a short time. Without alerts, the page says what would raise one under the current settings. The filters behave like those of the event explorer.
-- **Alert page:** **What was observed** holds only facts from the events. **What this may mean** holds only interpretation. Below them are the rule with the settings used at that time, the evidence in order with the user names tried, everything else from the same source IP, and related activity on other honeypots from an hour before to an hour after. Each event opens its details. Related activity is not proof of the same attacker.
+- **List:** period or custom range, severity, rule, honeypot, source IP and test activity, 25 per page, with the total. Each tick mark is one event of the alert; marks packed together came within a short time. Without alerts, the page says how many rules are switched on. The filters behave like those of the event explorer.
+- **Alert page:** **What was observed** holds only facts from the events. **What this may mean** holds only interpretation. Below them are the rule with the settings used at that time, the evidence in order with the user names tried or the commands sent, everything else from the same source IP, and related activity on other honeypots from an hour before to an hour after. Each event opens its details. Related activity is not proof of the same attacker.
 
 The interface offers no blocking, response or remediation.
 
-### Detection rule
+### Detection rules
 
-Open **Detection rule** from the Alerts page. It shows the current rule and its latest 50 revisions. You can change the threshold (2 to 100 failed logins) and the window (1 to 86,400 seconds). **Review changes** checks the values and shows what will change; nothing is saved before **Save settings**.
+Open **Detection rules** from the Alerts page. It lists the [30 rules](intelligence.md#the-rules) by category, with their severity and number of alerts. The switch turns a rule on or off at once.
+
+Open a rule to see what it looks for, what a match may mean and its latest 50 revisions. You can change its number and its time window (1 to 86,400 seconds). Some rules always need only one event, so only the time can be changed. **Save rule** checks the values and shows what will change; nothing is saved before **Change rule**.
 
 Changes affect new analysis only. Existing alerts keep their settings, and past events are not checked again. If someone else changed the settings after you reviewed them, your change is refused and your values are kept for another review.
 
@@ -107,7 +109,7 @@ Each status has a text label and its own icon, so it does not depend on color. G
 - **Before sign-in:** the application files can be read without a session. They contain no data. Every page then shows only the sign-in form until the API confirms a session.
 - **Session:** the session token stays in the `HttpOnly` cookie. The CSRF token is kept in memory and is fetched again after a reload. Nothing is written to browser storage.
 - **Expiry:** when the API refuses the session, or the idle or absolute limit passes, all loaded data is removed and the sign-in page explains why. The only timed requests follow a waiting or running assessment. They are marked so that the API does not extend the session, and an unattended page still signs out. Use **Refresh** for other new data.
-- **Addresses:** the browser address holds only the period, honeypot, severity, order, view, test setting and event, alert or assessment IDs. Source IPs, event types and services stay in the browser's history entry, which survives a reload and Back but does not follow a link into a new tab. The page then says which filters are missing. Browsers may save history entries on disk to restore tabs. Session IDs and user names are in neither: related activity is requested by event ID.
+- **Addresses:** the browser address holds only the period, honeypot, severity, rule, order, view, test setting and event, alert or assessment IDs. Source IPs, event types and services stay in the browser's history entry, which survives a reload and Back but does not follow a link into a new tab. The page then says which filters are missing. Browsers may save history entries on disk to restore tabs. Session IDs and user names are in neither: related activity is requested by event ID.
 - **Captured data:** `Captured` in `src/components/captured.tsx` shows it as plain text, never as HTML or a link. Invisible, control and text-direction characters are written out, such as `\u{202e}`. Use it for every value from a honeypot.
 
 ## Design
@@ -125,16 +127,16 @@ The design is a honeycomb: an empty cell is quiet, and a cell fills with honey w
 | Difference | Reason |
 | --- | --- |
 | Real names, such as "Cowrie laboratory", "Repeated failed authentication" and the 15 check titles | The mockup used sample names |
-| Only medium severity | No rule creates another one |
+| **Detection rules** lists 30 rules with switches, and alerts have a filter for the rule | Added later, on 23 December 2026 |
 | The period and test switches are above the honeycomb, with **All time** | They control the whole page |
 | **Show as table**, **By service**, **All others**, **All events**, newest or oldest first, and pages instead of "Show more" | Kept from the earlier version |
 | **Apply** for the source IP; **Clear filters** only when a filter is set | An address is searched only when complete |
 | **Request assessment** on each honeypot, and a honeypot filter | A request is for one honeypot |
 | Links to the full assessment, the history and the comparison. History and comparison have their own title | Kept from the earlier version |
 | Masked passwords are shown as `[masked]`, not as dots | The same text as everywhere else |
-| Alert evidence is the logins that raised the alert. The total is shown beside it | These are the stored evidence |
+| Alert evidence is the events that raised the alert. The total is shown beside it | These are the stored evidence |
 | The notes compare with the week before, but do not say how many addresses are new | Not calculated |
-| An alert does not say whether a login was accepted later | Not calculated |
+| An alert for failed logins does not say whether one was accepted later | Another rule raises an alert for that |
 | Without events, the panel says what will appear there instead of drawing an empty chart | Written instruction |
 | Exact times with seconds on alerts and in the report, custom range in the report | Needed for evidence |
 | The CSV file also has `session_id`, and uses the stored field names | Written instruction |
@@ -183,7 +185,7 @@ Screenshots are written to `frontend/test-results/screenshots`. Set `HIA_TEST_BR
 On 23 December 2026, for the redesign, CSV export and report, these passed: 422 backend tests, 83 component tests, both typechecks and builds, Compose validation, all 17 browser tests, the page checks with busy, little and no data, the speed test, and the API verifier on isolated PostgreSQL. `npm audit` reported no known vulnerabilities.
 
 - **Browser tests:** sign-in, every page at 1366×768 and 390×844, each filter and all together, reload and Back, paging, the timeline, a browser in the Cairo time zone against UTC, test activity, the raw event, hostile content, export, printing the report, empty and error states, session end and sign-out. Totals are compared with counts made directly in the isolated database.
-- **Workflow tests:** they raise an alert with failed logins and follow it to its evidence, change the settings despite a conflicting edit and show that detection uses them, take an assessment from request to report, interrupt one and expire one, and compare assessments. `e2e/lab.mjs` stands in for the honeypots, worker and runner.
+- **Workflow tests:** they raise an alert with failed logins and follow it to its evidence, change a rule despite a conflicting edit and show that detection uses it, switch a rule off, filter alerts by rule, take an assessment from request to report, interrupt one and expire one, and compare assessments. `e2e/lab.mjs` stands in for the honeypots, worker and runner.
 - **In every browser test:** it fails on a policy violation, a script error, a request to another host, sideways scrolling, or anything in browser storage. An automated accessibility check (axe, WCAG 2.1 A and AA) found no violations.
 - **Screenshots:** compared with the mockup for all three amounts of data. The [differences](#differences-from-the-approved-mockup) are listed above.
 

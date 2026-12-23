@@ -4,6 +4,7 @@ Uses synthetic data and a temporary user with a random password. It never contac
 With --look=busy, --look=little or --look=none it photographs every page with that much data instead.
 With --performance it adds 10,000 synthetic events and measures the API instead.
 Build first: docker compose -f infrastructure/compose.yaml --profile web build web-api
+To test code that the live services must not use yet, build images with other names and set HIA_TEST_WEB_IMAGE and HIA_TEST_BACKEND_IMAGE.
 """
 import os
 import pathlib
@@ -16,7 +17,7 @@ import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 COMPOSE = ["docker", "compose", "-f", str(ROOT / "infrastructure/phase75/compose.yaml")]
-NAME, LAB, IMAGE, PORT = "hia-web-browser-test", "hia-web-browser-lab", "hia-web:phase-10", 3197
+NAME, LAB, IMAGE, PORT = "hia-web-browser-test", "hia-web-browser-lab", os.environ.get("HIA_TEST_WEB_IMAGE", "hia-web:phase-10"), 3197
 URL = f"http://127.0.0.1:{PORT}"
 SECRETS = ("mkdir -p /run/postgres; "
            "printf phase75-synthetic-admin > /run/postgres/password; printf phase75-synthetic-app > /run/postgres/app-password; "
