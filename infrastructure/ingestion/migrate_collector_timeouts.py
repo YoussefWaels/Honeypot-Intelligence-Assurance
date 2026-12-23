@@ -1,4 +1,4 @@
-﻿"""Create separate collector output files with longer timeouts, retaining existing credentials."""
+﻿"""Create separate collector output files with longer timeouts and unlimited retries, retaining existing credentials."""
 import subprocess
 from generate_secrets import DIRECTORY, IMAGE
 
@@ -7,8 +7,8 @@ import os, re
 from pathlib import Path
 os.umask(0o027)
 directory = Path('/output')
-for source_name, target_name in [('http-output.conf', 'http-output-v2.conf'),
-                                 ('opencanary-http-output.conf', 'opencanary-http-output-v2.conf')]:
+for source_name, target_name in [('http-output.conf', 'http-output-v4.conf'),
+                                 ('opencanary-http-output.conf', 'opencanary-http-output-v4.conf')]:
     source, target = directory / source_name, directory / target_name
     if not source.exists():
         if source_name.startswith('opencanary-'):
@@ -19,6 +19,11 @@ for source_name, target_name in [('http-output.conf', 'http-output-v2.conf'),
                              r'\g<1>75s\2', original)
     if count != 1:
         raise SystemExit('Existing output timeout is unexpected; no credential was replaced')
+    # Ten retries end after about 30 seconds and the events are then lost.
+    updated, count = re.subn(r'(?m)^([ \t]*Retry_Limit[ \t]+)(?:10|no_limits)([ \t]*)$',
+                             r'\g<1>no_limits\2', updated)
+    if count != 1:
+        raise SystemExit('Existing retry limit is unexpected; no credential was replaced')
     if target.exists():
         if target.read_text(encoding='utf8') != updated:
             raise SystemExit('Existing migrated output differs; refusing to overwrite it')
@@ -35,4 +40,4 @@ if __name__ == '__main__':
                     '--tmpfs', '/cowrie/cowrie-git/etc:ro,size=1m', '--tmpfs', '/cowrie/cowrie-git/var:ro,size=1m',
                     '--mount', f'type=bind,source={DIRECTORY},target=/output', '--entrypoint', '/cowrie/cowrie-env/bin/python3',
                     IMAGE, '-'], input=SOURCE.encode(), check=True)
-    print('Separate 75-second collector configurations are ready; existing credential files were retained.')
+    print('Separate collector configurations with a 75-second timeout and unlimited retries are ready; existing credential files were retained.')

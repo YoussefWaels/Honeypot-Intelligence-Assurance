@@ -266,7 +266,7 @@ def bad_events():
     run("docker", "run", "--rm", "-i", "--network", "none", "--user", "0:0", "-v", f"{PROJECT}_cowrie_logs:/logs", "--entrypoint", PYTHON["cowrie"], CLIENT, "-c",
         "import sys;open('/logs/cowrie.json','a').write(sys.stdin.read())", data="\n".join(lines) + "\n")
     before = sql("SELECT count(*) AS n FROM hia.quarantined_messages")["n"]
-    script = ["-v", f"{HERE / 'bad_events.mjs'}:/bad_events.mjs:ro", "-v", f"{LAB / 'ingestion/secrets/http-output-v2.conf'}:/run/http-output.conf:ro",
+    script = ["-v", f"{HERE / 'bad_events.mjs'}:/bad_events.mjs:ro", "-v", f"{LAB / 'ingestion/secrets/http-output-v4.conf'}:/run/http-output.conf:ro",
               "-v", f"{LAB / 'ingestion/secrets/tls-v2/ca.pem'}:/run/ca.pem:ro", "-v", f"{LAB / 'rabbitmq/secrets/hia-app.password'}:/run/hia-app.password:ro"]
     helper = run("docker", "create", "--network", f"{PROJECT}_ingestion_lab", "--user", "0:0", *script, BACKEND, "node", "/bad_events.mjs", identity)
     run("docker", "network", "connect", f"{PROJECT}_messaging_lab", helper)
