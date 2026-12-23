@@ -165,6 +165,8 @@ Apply the migration before starting the new worker or web API, because both need
 
 Checking a new rule found one mistake, which was fixed: a login without any password counted as one with an empty password, and so as default credentials.
 
+The live laboratory was updated on 23 December 2026, after a backup: migration 11 was applied and the worker, web API and ingestion service were replaced. All 366 raw events, 359 normalized events and 3 alerts were kept, and all 30 rules are on. Afterwards both honeypots passed an assessment with 15 of 15 checks. The break-in was not run there.
+
 To repeat the PostgreSQL check after building, start the isolated project and run, from the repository root:
 
 ```powershell
