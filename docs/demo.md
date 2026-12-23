@@ -4,7 +4,19 @@ A demonstration of about 10 minutes on the running laboratory. It shows both hal
 
 **Step 3 stores real events.** The failed logins and their alert stay in the database and count as operational, because the platform cannot delete events. Use only this laboratory and the invented passwords.
 
-## Before the demo
+## The quick way
+
+Double-click `demo.cmd` in the repository folder, or run `python infrastructure/demo/present.py`. It needs the laboratory to be [installed](setup.md#install), and does the following:
+
+1. starts Docker Desktop and the laboratory if they are not running, and opens the website;
+2. carries out every assessment requested on the website while its window is open, so no second terminal is needed;
+3. shows a menu to send the demo attack, check that everything runs, open the website, or finish. It asks before it stops the laboratory.
+
+Expected: `Services: 9 of 9 running`, then the menu. Sign in, request an assessment of both honeypots on **Assurance**, and continue with [the demo](#the-demo). In step 3, choose **1** in the menu instead of typing the command. If a second attack would belong to the previous alert, the menu says how long to wait.
+
+The rest of this page also works without it.
+
+## Before the demo, by hand
 
 Start Docker Desktop. Open PowerShell in the repository folder. All commands are run from there.
 
@@ -44,7 +56,7 @@ python infrastructure/backup/backup.py create
 | --- | --- | --- | --- |
 | 1 | Open **Overview** | Activity of the last 7 days for both honeypots | Two different honeypots, Cowrie (SSH) and OpenCanary (web and FTP), in one place. The project's own tests are left out of these numbers |
 | 2 | Open **Alerts**, then **Detection rule** | The rule is on: 5 failed logins within 60 seconds, unless you changed it | The rule is simple and explainable. It can be changed, and every version is kept |
-| 3 | In a third terminal, run the [attack command](#the-attack-command) | Six lines ending in `refused, as expected` | An attacker guesses passwords. The command sends 6 failed SSH logins to Cowrie, which is reachable only on its isolated network |
+| 3 | Choose **1** in the menu, or run the [attack command](#the-attack-command) in a third terminal | Six lines ending in `refused, as expected` | An attacker guesses passwords. The command sends 6 failed SSH logins to Cowrie, which is reachable only on its isolated network |
 | 4 | Go back to **Alerts** and select **Refresh** | One new alert with medium severity, within seconds | Honeypot, collector, queue, database and detection all worked |
 | 5 | Open the alert | The title says that one address failed to log in 6 times. 5 evidence events are listed, because the fifth login raised the alert | "What was observed" holds facts, "What this may mean" holds interpretation |
 | 6 | Open one evidence event, then **Show original record** | Times, honeypot, source and user name. The password is masked until the original record is shown | The original event is kept unchanged. Each view of it is logged |
@@ -75,7 +87,7 @@ postgres: refused, as expected
 
 ## After the demo
 
-Stop the runner with Ctrl+C. To stop the laboratory and keep all data, run this in the first terminal:
+With the menu, choose **4**. By hand, stop the runner with Ctrl+C. To stop the laboratory and keep all data, run this in the first terminal:
 
 ```powershell
 docker compose --profile "*" stop
