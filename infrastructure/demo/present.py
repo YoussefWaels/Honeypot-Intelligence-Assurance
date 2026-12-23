@@ -26,11 +26,22 @@ GROUPS = [("Database and queue", ["postgres", "rabbitmq"]),
           ("Collectors", ["fluent-bit-ingestion", "fluent-bit-opencanary-ingestion"])]
 SERVICES = [service for _, group in GROUPS for service in group]
 ERRORS = (RuntimeError, ValueError, KeyError, OSError, subprocess.TimeoutExpired)
+# In the order in which an event passes through them.
+PARTS = {"cowrie": "Cowrie honeypot, a fake SSH server", "opencanary": "OpenCanary honeypot, a fake web and FTP server",
+         "fluent-bit-ingestion": "Collector that sends Cowrie's events", "fluent-bit-opencanary-ingestion": "Collector that sends OpenCanary's events",
+         "backend-ingestion": "Backend that receives the events", "rabbitmq": "Queue that keeps events until they are stored",
+         "raw-event-worker": "Worker that stores events and raises alerts", "postgres": "Database with all events and results",
+         "web-api": "Website"}
 MENU = """
-  1  Send the demo attack: 6 failed logins to Cowrie. Stored for good
+  1  Send the demo attack
+     Sends 6 failed SSH logins to Cowrie, like an attacker guessing passwords.
+     Then open Alerts on the website: a new alert appears. It is stored for good.
   2  Check that everything runs
+     Lists the 9 parts of the system and whether each one runs. Changes nothing.
   3  Open the website
+     Opens it in the browser again, for example after closing the tab.
   4  Finish
+     Stops carrying out assessments, then asks whether to stop the laboratory.
 """
 
 
@@ -75,8 +86,13 @@ def status():
             website = response.status == 200
     except OSError:
         website = False
-    print(f"Services: {len(SERVICES) - len(missing)} of {len(SERVICES)} running{'. Not running: ' + ', '.join(missing) if missing else ''}")
+    print()
+    for service, part in PARTS.items():
+        print(f"  {'NOT RUNNING' if service in missing else 'running':<13}{part}")
+    print(f"\nServices: {len(SERVICES) - len(missing)} of {len(SERVICES)} running")
     print(f"Website:  {'ready' if website else 'not available'} at {SITE}", flush=True)
+    if missing or not website:
+        print("Finish and start this program again: it starts whatever is missing.")
     return website and not missing
 
 
