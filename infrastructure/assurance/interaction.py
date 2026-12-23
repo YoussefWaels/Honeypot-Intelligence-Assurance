@@ -2,10 +2,12 @@
 
 SSH: one password login with the marker as user name, which the honeypot must reject. No session is opened.
 HTTP: one GET of the honeypot's page with the marker as user agent.
+FTP: one login with the marker as user name, which the honeypot must reject.
 Settings arrive on standard input; the result contains only addresses, times and whether the response was expected.
 """
 
 from datetime import datetime, timezone
+import ftplib
 import http.client
 import json
 import socket
@@ -30,6 +32,17 @@ def http_request(address, port, marker):
         return client, response.status == 200
     finally:
         connection.close()
+
+
+def ftp_login(address, port, marker):
+    with ftplib.FTP(timeout=TIMEOUT) as connection:
+        connection.connect(address, port)
+        client = connection.sock.getsockname()
+        try:
+            connection.login(marker, "synthetic-invalid")
+        except ftplib.error_perm as error:
+            return client, str(error).startswith("530")
+        return client, False
 
 
 def ssh_login(address, port, marker):
@@ -94,7 +107,7 @@ def main():
     settings = json.load(sys.stdin)
     address = socket.gethostbyname(settings["host"])
     sent = now()
-    client, expected = {"http": http_request, "ssh": ssh_login}[settings["service"]](address, settings["port"], settings["marker"])
+    client, expected = {"http": http_request, "ftp": ftp_login, "ssh": ssh_login}[settings["service"]](address, settings["port"], settings["marker"])
     print(json.dumps({"sentAt": sent, "endedAt": now(), "clientAddress": client[0], "clientPort": client[1],
                       "serverAddress": address, "serverPort": settings["port"], "expected": expected}))
 
@@ -102,6 +115,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, http.client.HTTPException, KeyError, ValueError):
+    except (OSError, EOFError, ftplib.Error, http.client.HTTPException, KeyError, ValueError):
         print("Controlled interaction failed.", file=sys.stderr)
         sys.exit(1)

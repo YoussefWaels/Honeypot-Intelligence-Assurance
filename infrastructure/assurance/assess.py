@@ -2,7 +2,7 @@
 
   python infrastructure/assurance/assess.py cowrie-lab
   python infrastructure/assurance/assess.py --process-requests
-  python infrastructure/assurance/assess.py --watch
+  python infrastructure/assurance/assess.py --watch      also starts, stops, creates and removes honeypots as requested
 
 Runs on the Docker host. It writes an allowlisted snapshot of container settings, then probes the honeypot and
 sends it one harmless marked interaction from short-lived containers on the honeypot's own network. Both are
@@ -12,7 +12,6 @@ instance ID; what is run, and against what, is defined here and in the registry.
 """
 
 import argparse
-from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
@@ -25,13 +24,17 @@ import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "infrastructure" / "honeypots"))
+import manage  # noqa: E402
+from manage import Lab, docker  # noqa: E402
+
 RUNTIME = Path(__file__).resolve().parent / "runtime"
-IMAGE = "hia-backend:phase-4"
+IMAGE = manage.BACKEND_IMAGE
 CLIENT_IMAGE = "cowrie/cowrie:3.1.12@sha256:c1eb55a0c1786fb7e29dad77b51974c50ddc8363c6fbcc876cdcfbd79bedf284"
-# The one service of each honeypot type that the controlled interaction uses.
-INTERACTION_SERVICE = {"cowrie": "ssh", "opencanary": "http"}
+# The controlled interaction uses the first of these that the honeypot offers.
+INTERACTION_SERVICES = ("ssh", "http", "ftp")
 MAX_GAP_HOURS = 168
-WATCH_SECONDS = 15
+WATCH_SECONDS = 3
 MAX_PROBE_BYTES = 64 * 1024
 # Environment variables, commands and labels are never requested from Docker.
 INSPECT = ('{"name":{{json .Name}},"state":{{json .State}},"restarts":{{.RestartCount}},"user":{{json .Config.User}},'
@@ -41,40 +44,17 @@ SYSTEM_PATHS = ("/etc", "/proc", "/sys", "/dev", "/boot", "/root", "/home", "/va
                 "c:/windows", "c:/users", "c:/program files", "c:/programdata")
 
 
-def docker(*arguments, data=None, timeout=60):
-    result = subprocess.run(["docker", *arguments], input=data, capture_output=True, timeout=timeout)
-    if result.returncode:
-        raise RuntimeError(f"docker {arguments[0]} failed")
-    return result.stdout
-
-
-@dataclass(frozen=True)
-class Lab:
-    project: str = "hia-cowrie-lab"
-    honeypots: dict = field(default_factory=lambda: {"cowrie-lab": ("cowrie", "fluent-bit-ingestion"),
-                                                     "opencanary-lab": ("opencanary", "fluent-bit-opencanary-ingestion")})
-    backend: str = "backend-ingestion"
-    worker: str = "raw-event-worker"
-
-    def command(self, *arguments, directory=None):
-        """Run the assurance command with the worker's restricted roles; its running container is not touched."""
-        mount = ["--volume", f"{directory}:/run/assurance:ro"] if directory else []
-        return subprocess.run(["docker", "compose", "-f", str(ROOT / "infrastructure" / "compose.yaml"), "--profile", "worker",
-                               "run", "--rm", "--no-deps", "-T", *mount, "--entrypoint", "node", self.worker,
-                               "dist/modules/assurance/cli.js", *arguments], stdin=subprocess.DEVNULL, capture_output=True, timeout=300)
-
-
 def now():
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def classify(source, destination):
+def classify(source, destination, root=ROOT):
     """Describe a bind mount without revealing host paths outside the repository."""
     path = source.replace("\\", "/")
     path = re.sub(r"^(?:/run/desktop/mnt/host|/host_mnt)/([a-zA-Z])(?=/|$)", r"\1:", path)
     if any(re.search(r"docker(\.sock|_engine)", value) for value in (path, destination)):
         return "docker-socket", None
-    root = ROOT.as_posix()
+    root = root.as_posix()
     if path.lower() == root.lower() or path.lower().startswith(root.lower() + "/"):
         return "repository", path[len(root) + 1:] or "."
     normalized = path.rstrip("/").lower()
@@ -83,8 +63,8 @@ def classify(source, destination):
     return "host", None
 
 
-def container(project, service):
-    ids = docker("ps", "-aq", "--filter", f"label=com.docker.compose.project={project}", "--filter",
+def container(lab, service):
+    ids = docker("ps", "-aq", "--filter", f"label=com.docker.compose.project={lab.project}", "--filter",
                  f"label=com.docker.compose.service={service}", "--filter", "label=com.docker.compose.oneoff=False").decode().split()
     if not ids:
         return None
@@ -97,7 +77,7 @@ def container(project, service):
         if mount["Type"] == "volume":
             kind, source = "volume", mount.get("Name")
         elif mount["Type"] == "bind":
-            kind, source = classify(mount["Source"], mount["Destination"])
+            kind, source = classify(mount["Source"], mount["Destination"], lab.infrastructure.parent)
         else:
             kind, source = "other", None
         mounts.append({"type": mount["Type"], "destination": mount["Destination"], "writable": mount["RW"], "kind": kind, "source": source})
@@ -129,8 +109,8 @@ def ask(details, source):
 
 def snapshot(lab, instance_id):
     captured = now()
-    honeypot, collector = lab.honeypots[instance_id]
-    found = {role: container(lab.project, service) for role, service in (
+    honeypot, collector = lab.services(instance_id)
+    found = {role: container(lab, service) for role, service in (
         ("honeypot", honeypot), ("collector", collector), ("backend", lab.backend), ("worker", lab.worker),
         ("postgres", "postgres"), ("rabbitmq", "rabbitmq"))}
     networks = {}
@@ -165,7 +145,7 @@ def command(lab, *arguments):
 def probe(lab, instance, assessment_id):
     """Check ports from a container on the honeypot's network. It connects only after its address is labelled."""
     network = f"{lab.project}_{instance['connection']['network']}"
-    process = subprocess.Popen(["docker", *isolated(network, IMAGE, "--entrypoint", "node", ["dist/modules/assurance/probe.js"])],
+    process = subprocess.Popen(["docker", *isolated(network, lab.image, "--entrypoint", "node", ["dist/modules/assurance/probe.js"])],
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     timer = threading.Timer(90, process.kill)
     timer.start()
@@ -190,10 +170,10 @@ def probe(lab, instance, assessment_id):
 
 def interact(lab, instance, activity):
     """Send the one marked interaction; its label is already stored."""
-    name = INTERACTION_SERVICE[instance["honeypotType"]]
-    port = next(s["port"] for s in instance["expectedServices"] if s["name"] == name)
+    ports = {service["name"]: service["port"] for service in instance["expectedServices"]}
+    name = next(name for name in INTERACTION_SERVICES if name in ports)
     script = Path(__file__).resolve().parent / "interaction.py"
-    settings = {"service": name, "host": instance["connection"]["host"], "port": port, "marker": activity["marker"]}
+    settings = {"service": name, "host": instance["connection"]["host"], "port": ports[name], "marker": activity["marker"]}
     return json.loads(docker(*isolated(
         f"{lab.project}_{instance['connection']['network']}", CLIENT_IMAGE, "--mount", f"type=bind,source={script},target=/lab/interaction.py,readonly",
         # The image declares these as volumes; empty read-only mounts avoid leaving anonymous ones behind.
@@ -202,7 +182,7 @@ def interact(lab, instance, activity):
         data=json.dumps(settings).encode(), timeout=60))
 
 
-def honeypot_log(instance, containers, marker, since):
+def honeypot_log(lab, instance, containers, marker, since):
     """Hash the honeypot's log and the collector's undelivered records, using the collector's own read access."""
     honeypot, collector = containers["honeypot"], containers["collector"]
     if not honeypot or not collector:
@@ -212,7 +192,7 @@ def honeypot_log(instance, containers, marker, since):
     state = next(m["source"] for m in collector["mounts"] if m["kind"] == "volume" and m["destination"] == "/home/nonroot")
     request = {"honeypotType": instance["honeypotType"], "from": since, "marker": marker}
     return json.loads(docker(*isolated(
-        "none", IMAGE, "--group-add", "999", "--group-add", "65534", "--mount", f"type=volume,source={logs},target=/logs,readonly,volume-nocopy",
+        "none", lab.image, "--group-add", "999", "--group-add", "65534", "--mount", f"type=volume,source={logs},target=/logs,readonly,volume-nocopy",
         "--mount", f"type=volume,source={state},target=/state,readonly,volume-nocopy", "--entrypoint", "node", ["dist/modules/assurance/log-reader.js"],
         memory="256m", user="65532:65532"), data=json.dumps(request).encode(), timeout=120))
 
@@ -241,7 +221,7 @@ def collection(lab, instance, assessment_id, containers, hours):
     # Nothing is sent unless its label is stored.
     sent = attempt("controlled interaction", lambda: interact(lab, instance, activity)) if activity else None
     since = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-    log = attempt("honeypot log", lambda: honeypot_log(instance, containers, activity["marker"] if sent else None, since))
+    log = attempt("honeypot log", lambda: honeypot_log(lab, instance, containers, activity["marker"] if sent else None, since))
     delivered = attempt("collector log", lambda: deliveries(containers["collector"], sent["sentAt"])) if sent else None
     return {"version": 1, "instanceId": instance["instanceId"], "assessmentId": assessment_id, "endedAt": now(),
             "activityId": activity["activityId"] if activity else None, "interaction": sent, "log": log, "deliveries": delivered}
@@ -282,7 +262,7 @@ def perform(lab, started, hours, collected=lambda directory: None):
 
 
 def assess(lab, instance_id, hours=6, collected=lambda directory: None):
-    if instance_id not in lab.honeypots:
+    if instance_id not in lab.everything():
         raise RuntimeError("Instance is not part of this laboratory deployment")
     started = lab.command("begin", instance_id)
     if started.returncode:
@@ -292,9 +272,9 @@ def assess(lab, instance_id, hours=6, collected=lambda directory: None):
 
 
 def process_requests(lab, hours):
-    """Run every request that can be claimed now. Returns the number completed and the number that failed."""
+    """Run every assessment that can be claimed now. Returns the number completed and the number that failed."""
     completed = failed = 0
-    while started := command(lab, "claim", *lab.honeypots):
+    while started := command(lab, "claim", *lab.everything()):
         print(f"{started['instanceId']}: assessing request {started['requestId']}", flush=True)
         try:
             report = perform(lab, started, hours)
@@ -308,12 +288,21 @@ def process_requests(lab, hours):
     return completed, failed
 
 
+def carry_out(lab, hours):
+    """Do what was requested on the website: first changes to honeypots, then assessments."""
+    operations, assessments = manage.waiting(lab)
+    if operations:
+        manage.process_operations(lab)
+    if assessments:
+        process_requests(lab, hours)
+
+
 def watch(lab, hours):
-    print(f"Waiting for assessment requests every {WATCH_SECONDS} seconds. Press Ctrl+C to stop.", flush=True)
+    print("Carrying out what is requested on the website. Press Ctrl+C to stop.", flush=True)
     available = True
     while True:
         try:
-            process_requests(lab, hours)
+            carry_out(lab, hours)
             available = True
         except (RuntimeError, ValueError, KeyError, OSError, subprocess.TimeoutExpired):
             if available:

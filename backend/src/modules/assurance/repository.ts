@@ -32,15 +32,22 @@ export class AssuranceRepository {
     if (!isDeepStrictEqual(await this.find(i.instanceId), i)) {
       throw new AssuranceError('Instance ID or source identity is already registered with a different definition');
     }
-    return 'unchanged';
+    // Registering a removed honeypot again brings it back.
+    const returned = await this.db.query('UPDATE hia.honeypot_instances SET removed_at = NULL WHERE instance_id = $1 AND removed_at IS NOT NULL', [i.instanceId]);
+    return returned.rowCount ? 'registered' : 'unchanged';
   }
+  /** Without removed honeypots. `find` still knows them, because their assessments stay readable. */
   async list(): Promise<HoneypotInstance[]> {
-    return (await this.db.query(`SELECT ${instanceColumns} FROM hia.honeypot_instances ORDER BY instance_id`)).rows
+    return (await this.db.query(`SELECT ${instanceColumns} FROM hia.honeypot_instances WHERE removed_at IS NULL ORDER BY instance_id`)).rows
       .map((row) => instanceSchema.parse(row));
   }
   async find(instanceId: string): Promise<HoneypotInstance | null> {
     const result = await this.db.query(`SELECT ${instanceColumns} FROM hia.honeypot_instances WHERE instance_id = $1`, [instanceId]);
     return result.rowCount ? instanceSchema.parse(result.rows[0]) : null;
+  }
+
+  async isRemoved(instanceId: string): Promise<boolean> {
+    return !!(await this.db.query('SELECT 1 FROM hia.honeypot_instances WHERE instance_id = $1 AND removed_at IS NOT NULL', [instanceId])).rowCount;
   }
 
   /** Refuses a second assessment of the same instance. The expiry releases one whose process died without recording it. */

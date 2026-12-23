@@ -23,10 +23,11 @@ test('alert filters work together, survive a reload and stay out of the address'
   first.unmount(); calls.length = 0;
   const second = open(entry);
   await waitFor(() => { expect(asked(calls)).toEqual(all); });
-  second.unmount();
+  second.unmount(); calls.length = 0;
   // A link opened in a new tab says what is missing.
   open('/alerts?with=sourceIp&severity=nonsense&rule=%3Cb%3E');
   expect(await screen.findByText(/Missing: source IP/)).toBeInTheDocument();
+  await waitFor(() => { expect(asked(calls)).toMatchObject({ limit: '25' }); });
   expect(asked(calls)).not.toHaveProperty('severity');
   expect(asked(calls)).not.toHaveProperty('rule');
 });

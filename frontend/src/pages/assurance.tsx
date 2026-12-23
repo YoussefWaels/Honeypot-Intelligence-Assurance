@@ -11,7 +11,7 @@ import { Mark } from '@/components/honeypot';
 import { PageHeader, Tabs } from '@/components/page';
 import { byArea, CheckEvidence, CountList, Notes } from '@/components/report';
 import { EmptyState, QueryView } from '@/components/states';
-import { checkStatus, StatusBadge, StatusText, verdict } from '@/components/status';
+import { checkStatus, StatusBadge, StatusIcon, StatusText, verdict } from '@/components/status';
 import { Time } from '@/components/time';
 import { Card, CardTitle, DisplayTitle } from '@/components/ui/card';
 import type { CheckCell } from '@/lib/checks';
@@ -48,9 +48,10 @@ export function AssurancePage(): ReactNode {
       <AllChecks key={instanceId} honeypots={shown} picked={picked === undefined ? address.get('check') ?? undefined : picked} onPick={setPicked} /></>
       : <Card><EmptyState title={all.length ? 'No honeypot matches' : 'No honeypots registered'}>{all.length > 0 && 'Choose another honeypot.'}</EmptyState></Card>}</QueryView></>;
 }
-function Latest({ honeypot: { instanceId, name }, onPick }: { honeypot: Honeypot; onPick: (checkId: string) => void }): ReactNode {
+function Latest({ honeypot: { instanceId, name, status, statusAsOf }, onPick }: { honeypot: Honeypot; onPick: (checkId: string) => void }): ReactNode {
   const query = useLatestReport(instanceId), report = query.data?.report ?? null;
   return <Card aria-label={name} className="flex flex-col gap-[18px]"><div className="flex items-center justify-between gap-3"><DisplayTitle><Link to={`/honeypots/${encodeURIComponent(instanceId)}`} className="rounded hover:underline">{name}</Link></DisplayTitle>{query.data && !query.isError && <StatusBadge {...verdict(report)} />}</div>
+    {status === 'stopped' && <p className="flex items-start gap-2.5"><StatusIcon tone="unknown" className="mt-0.5 size-4.5" /><span>Stopped since <Time value={statusAsOf} short />. The results below may be from before that.</span></p>}
     <QueryView query={query} loading="h-48">{() => <><div className="flex flex-wrap items-center gap-x-7 gap-y-5"><CheckComb name={name} cells={cellsOf(report)} onPick={onPick} className="max-w-[270px] flex-[1_1_230px]" />{report && <CountList value={report.counts} className="flex-[1_1_130px]" />}</div>
       {report ? <div className="grid gap-1 text-sm text-text-muted"><p>Assessed <Time value={report.completedAt} short />.</p><p className="flex flex-wrap items-baseline gap-x-5 gap-y-1"><Link to={reportPath(report.assessmentId)} aria-label={`Full report of ${name}`} className="link">Full report</Link><ComparePrevious assessment={report} name={name} /><Link to={historyPath(instanceId)} aria-label={`History of ${name}`} className="link">History</Link></p></div>
         : <EmptyState title="No completed assessment">The state of this honeypot is unknown until an assessment is completed.</EmptyState>}</>}</QueryView>

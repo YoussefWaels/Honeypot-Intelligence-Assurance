@@ -1,5 +1,5 @@
 import { notifyManager, useQueryClient, useIsFetching } from '@tanstack/react-query';
-import { Bell, FileText, LayoutDashboard, List, LogOut, RefreshCw, Server, ShieldCheck, type LucideIcon } from 'lucide-react';
+import { Bell, FileText, LayoutDashboard, List, LogOut, RefreshCw, Server, Settings, ShieldCheck, type LucideIcon } from 'lucide-react';
 import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router';
 import { errorMessage } from '@/api/client';
@@ -22,7 +22,8 @@ function Navigation(): ReactNode {
   const groups: Array<[string | null, Item[]]> = [[null, [{ to: '/', label: 'Overview', icon: LayoutDashboard }]],
     ['Attack intelligence', [{ to: '/events', label: 'Events', icon: List }, { to: '/alerts', label: 'Alerts', icon: Bell, count: { value: raised, name: `${raised.toLocaleString()} ${raised === 1 ? 'alert' : 'alerts'} in the last 7 days` } }]],
     ['Honeypot assurance', [{ to: '/honeypots', label: 'Honeypots', icon: Server }, { to: '/assurance', label: 'Assurance', icon: ShieldCheck, count: { value: review, name: `${review} ${review === 1 ? 'check' : 'checks'} to review` } }]],
-    ['Reporting', [{ to: '/report', label: 'Report', icon: FileText }]]];
+    ['Reporting', [{ to: '/report', label: 'Report', icon: FileText }]],
+    ['System', [{ to: '/settings', label: 'Settings', icon: Settings }]]];
   return <nav aria-label="Main" className="flex flex-col gap-0.5 max-nav:flex-row max-nav:flex-wrap">{groups.map(([group, items]) => <div key={group} role={group ? 'group' : undefined} aria-label={group ?? undefined} className="contents">
     {group && <p aria-hidden className="px-3 pt-[18px] pb-1.5 text-xs text-text-muted max-nav:hidden">{group}</p>}
     {items.map(({ to, label, icon: Icon, count }) => <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => cn('flex min-h-11 items-center gap-3 rounded-control px-3 max-nav:gap-2 max-nav:px-2.5', isActive ? 'bg-selected font-semibold text-white' : 'text-subtle hover:bg-panel')}>
@@ -32,7 +33,7 @@ function Navigation(): ReactNode {
 /** When the data on this page last arrived. Repeated background questions do not count. */
 function useUpdated(): number {
   const cache = useQueryClient().getQueryCache();
-  return useSyncExternalStore((changed) => cache.subscribe(notifyManager.batchCalls(changed)), () => Math.max(0, ...cache.getAll().filter((query) => query.isActive() && query.queryKey[0] !== 'assessment-request').map(({ state }) => state.dataUpdatedAt)));
+  return useSyncExternalStore((changed) => cache.subscribe(notifyManager.batchCalls(changed)), () => Math.max(0, ...cache.getAll().filter((query) => query.isActive() && query.queryKey[0] !== 'assessment-request' && query.queryKey[0] !== 'honeypot-operations').map(({ state }) => state.dataUpdatedAt)));
 }
 function TopBar(): ReactNode {
   const { zone, setZone } = useZone(), queries = useQueryClient(), busy = useIsFetching() > 0, updated = useUpdated();

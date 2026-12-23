@@ -9,7 +9,7 @@ const RECORDING_MARGIN_MS = 60_000;
 export const COLLECTION_MS = 300_000;
 
 export class AssuranceService {
-  constructor(private readonly repository: Pick<AssuranceRepository, 'find' | 'start' | 'record' | 'complete' | 'interrupt' | 'get'>,
+  constructor(private readonly repository: Pick<AssuranceRepository, 'find' | 'isRemoved' | 'start' | 'record' | 'complete' | 'interrupt' | 'get'>,
     private readonly checks: readonly AssuranceCheck[]) { validateChecks(checks); }
 
   async getAssessment(assessmentId: string): Promise<Assessment> {
@@ -22,6 +22,7 @@ export class AssuranceService {
   async begin(instanceId: string, collectionMs = 0): Promise<{ assessmentId: string; instance: HoneypotInstance }> {
     const instance = identifierSchema.safeParse(instanceId).success ? await this.repository.find(instanceId) : null;
     if (!instance) throw new AssuranceError('Instance is not registered');
+    if (await this.repository.isRemoved(instanceId)) throw new AssuranceError('This honeypot was removed');
     return { instance, assessmentId: await this.repository.start(instance.instanceId, this.maximumMs(collectionMs)) };
   }
   /** The longest an assessment can take before it counts as interrupted. */

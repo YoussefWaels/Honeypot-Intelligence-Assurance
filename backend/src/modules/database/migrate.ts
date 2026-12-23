@@ -280,8 +280,73 @@ async function migrate(): Promise<void> {
         ADD COLUMN step smallint NOT NULL DEFAULT 2 CHECK (step IN (1, 2)), ADD COLUMN value_sha256 bytea CHECK (length(value_sha256) = 32);
       INSERT INTO hia.schema_migrations(version) VALUES (11);`);
     }
+    const management = await client.query('SELECT 1 FROM hia.schema_migrations WHERE version = 12');
+    if (!management.rowCount) {
+      await client.query(`ALTER TABLE hia.honeypot_instances ADD COLUMN template text CHECK (template ~ '^[a-z][a-z-]{2,30}$'), ADD COLUMN removed_at timestamptz;
+      CREATE TABLE hia.honeypot_operations (
+        operation_id uuid PRIMARY KEY,
+        instance_id text NOT NULL CHECK (instance_id ~ '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$'),
+        action text NOT NULL CHECK (action IN ('create', 'start', 'stop', 'restart', 'remove')),
+        template text CHECK (template ~ '^[a-z][a-z-]{2,30}$'),
+        name text CHECK (name ~ '^[a-zA-Z0-9][a-zA-Z0-9 ._()-]{0,59}$'),
+        requested_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        expires_at timestamptz NOT NULL,
+        claimed_at timestamptz, finished_at timestamptz,
+        state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'running', 'succeeded', 'failed', 'expired')),
+        reason text CHECK (reason ~ '^[a-z_]{3,40}$'),
+        CHECK (expires_at > requested_at),
+        CHECK ((action = 'create') = (template IS NOT NULL) AND (action = 'create') = (name IS NOT NULL)),
+        CHECK ((state IN ('running', 'succeeded', 'failed')) = (claimed_at IS NOT NULL)),
+        CHECK ((state IN ('succeeded', 'failed')) = (finished_at IS NOT NULL)),
+        CHECK ((state = 'failed') = (reason IS NOT NULL))
+      );
+      CREATE UNIQUE INDEX honeypot_operations_one_pending_idx ON hia.honeypot_operations (instance_id) WHERE state = 'pending';
+      CREATE UNIQUE INDEX honeypot_operations_one_running_idx ON hia.honeypot_operations ((true)) WHERE state = 'running';
+      CREATE INDEX honeypot_operations_requested_idx ON hia.honeypot_operations (instance_id, requested_at DESC);
+      CREATE TABLE hia.retention_settings (
+        revision_id uuid PRIMARY KEY,
+        keep_days integer CHECK (keep_days IN (30, 90, 180, 365)),
+        created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+      );
+      INSERT INTO hia.retention_settings (revision_id, keep_days) VALUES ('00000000-0000-4000-8000-000000000002', NULL);
+      CREATE TABLE hia.retention_runs (
+        run_id uuid PRIMARY KEY,
+        revision_id uuid NOT NULL REFERENCES hia.retention_settings(revision_id),
+        keep_days integer NOT NULL,
+        started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        finished_at timestamptz,
+        deleted_count integer NOT NULL DEFAULT 0 CHECK (deleted_count >= 0)
+      );
+      CREATE INDEX detection_alert_evidence_event_idx ON hia.detection_alert_evidence (raw_event_id);
+      INSERT INTO hia.schema_migrations(version) VALUES (12);`);
+    }
+    // The only way to delete an event. It reads the setting itself and keeps events that support an alert or still wait for analysis,
+    // so that neither the worker nor the website can choose which events disappear. The lock keeps an event from becoming evidence meanwhile.
+    await client.query(`CREATE OR REPLACE FUNCTION hia.delete_old_events(batch integer) RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+      DECLARE days integer; old uuid[];
+      BEGIN
+        IF batch IS NULL OR batch NOT BETWEEN 1 AND 5000 THEN RAISE EXCEPTION 'Invalid batch'; END IF;
+        PERFORM pg_advisory_xact_lock(hashtext('hia_automatic_analysis'));
+        SELECT keep_days INTO days FROM hia.retention_settings ORDER BY created_at DESC, revision_id DESC LIMIT 1;
+        IF days IS NULL THEN RETURN 0; END IF;
+        SELECT array_agg(id) INTO old FROM (SELECT r.publication_id AS id FROM hia.raw_events r WHERE r.received_at < clock_timestamp() - make_interval(days => days)
+          AND NOT EXISTS (SELECT 1 FROM hia.detection_alert_evidence e WHERE e.raw_event_id = r.publication_id)
+          AND NOT EXISTS (SELECT 1 FROM hia.normalized_events n WHERE n.raw_event_id = r.publication_id AND n.analysis_pending) ORDER BY r.received_at LIMIT batch) x;
+        IF old IS NULL THEN RETURN 0; END IF;
+        DELETE FROM hia.analysis_events WHERE raw_event_id = ANY(old);
+        DELETE FROM hia.normalization_failures WHERE raw_event_id = ANY(old);
+        DELETE FROM hia.normalized_events WHERE raw_event_id = ANY(old);
+        DELETE FROM hia.raw_events WHERE publication_id = ANY(old);
+        RETURN cardinality(old);
+      END $$;
+      REVOKE ALL ON FUNCTION hia.delete_old_events(integer) FROM PUBLIC;
+      GRANT EXECUTE ON FUNCTION hia.delete_old_events(integer) TO hia_app;
+      GRANT SELECT ON hia.retention_settings TO hia_app;
+      GRANT SELECT, INSERT (run_id, revision_id, keep_days), UPDATE (finished_at, deleted_count) ON hia.retention_runs TO hia_app;
+      GRANT SELECT, UPDATE (state, claimed_at, finished_at, reason) ON hia.honeypot_operations TO hia_app;
+      GRANT UPDATE (removed_at) ON hia.honeypot_instances TO hia_app`);
     await addMissingRules(client);
-    // The web role reads results, records requests and rule revisions, and manages sessions. It cannot add or change users,
+    // The web role reads results, records requests, rule revisions and the deletion setting, and manages sessions. It cannot add or change users,
     // events, alerts or assessments, and the ingestion and worker role cannot read users or sessions.
     await client.query(`ALTER ROLE hia_web CONNECTION LIMIT 6;
       ALTER ROLE hia_web SET statement_timeout = '10s';
@@ -289,6 +354,9 @@ async function migrate(): Promise<void> {
         hia.honeypot_instances, hia.assessments, hia.assessment_check_results, hia.assessment_requests, hia.web_users, hia.web_sessions TO hia_web;
       GRANT INSERT (revision_id, rule_key, enabled, threshold, window_seconds) ON hia.detection_rule_settings TO hia_web;
       GRANT INSERT (request_id, instance_id, expires_at), UPDATE (state) ON hia.assessment_requests TO hia_web;
+      GRANT SELECT, INSERT (operation_id, instance_id, action, template, name, expires_at), UPDATE (state) ON hia.honeypot_operations TO hia_web;
+      GRANT SELECT, INSERT (revision_id, keep_days) ON hia.retention_settings TO hia_web;
+      GRANT SELECT ON hia.retention_runs TO hia_web;
       GRANT INSERT (token_sha256, user_id, expires_at), UPDATE (last_seen_at), DELETE ON hia.web_sessions TO hia_web`);
     await client.query('COMMIT');
     console.log('Database migrations complete.');

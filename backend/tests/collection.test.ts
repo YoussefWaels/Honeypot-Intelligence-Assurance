@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runCheck } from '../src/modules/assurance/checks.js';
 import { createCollectionChecks, evaluateGaps, evaluateTrace, type CollectionDependencies, type GapInput, type StoredEvents, type TracedEvent } from '../src/modules/assurance/collection-checks.js';
 import { collectionSchema, type CollectionEvidence } from '../src/modules/assurance/input.js';
+import { instanceFrom, templateByKey } from '../src/modules/honeypots/templates.js';
 import { labInstances } from '../src/modules/assurance/lab.js';
 import { bufferedHashes, observeLog, readLog } from '../src/modules/assurance/log-reader.js';
 import { TestActivityRepository, type TestActivity } from '../src/modules/intelligence/test-activity.js';
@@ -50,6 +51,14 @@ describe('test event tracing', () => {
       protocol: 'http', destinationPort: 8080, sessionId: null, message: null });
     expect(evaluateTrace(canary, input, [row], 0).status).toBe('Passed');
     expect(evaluateTrace(canary, input, [{ ...row, protocol: null }], 0).evidence.findings).toEqual(['Failed: missing fields: protocol']);
+  });
+  it('expects a login from a honeypot that is only a file server', () => {
+    const files = instanceFrom(templateByKey('file-server')!, 'file-server-0001', 'Files'), event = { logtype: 2000, logdata: { USERNAME: MARKER, PASSWORD: 'x' } }, text = JSON.stringify(event);
+    const input = collected({ log: log({ marked: { count: 1, sha256: sha(text), time: at(500), buffered: false } }) });
+    input.interaction!.serverPort = 2121;
+    const row = stored({ sourceId: files.sourceId, honeypotType: 'opencanary', rawEvent: text, attributes: event, originalEventType: '2000', category: 'authentication', protocol: 'ftp', destinationPort: 2121, sessionId: null, message: null });
+    expect(evaluateTrace(files, input, [row], 0).status).toBe('Passed');
+    expect(evaluateTrace(files, input, [{ ...row, originalEventType: '3000' }], 0).evidence.findings).toEqual(['Failed: incorrect fields: originalEventType']);
   });
   it.each<[string, Partial<CollectionEvidence>, string, string]>([
     ['not recorded', { log: log({ marked: null }) }, 'test event sent', 'honeypot log does not contain'],

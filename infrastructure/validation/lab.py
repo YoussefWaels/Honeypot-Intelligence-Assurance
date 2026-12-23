@@ -53,6 +53,12 @@ def name(service):
     return f"{PROJECT}-{service}-1"
 
 
+def docker_names(kind, part):
+    """The copy's containers, volumes or networks whose name contains `part`."""
+    listing = ["ps", "-a", "--format", "{{.Names}}"] if kind == "ps" else [kind, "ls", "--format", "{{.Name}}"]
+    return [found for found in run("docker", *listing, "--filter", f"label=com.docker.compose.project={PROJECT}").split() if part in found]
+
+
 def sql(query):
     return json.loads(run("docker", "exec", "-i", name("postgres"), "psql", "-U", "hia_admin", "-d", "hia", "-qAt", "-v", "ON_ERROR_STOP=1",
                           data=f"SELECT row_to_json(x) FROM ({query}) x;"))
@@ -61,7 +67,7 @@ def sql(query):
 def up():
     if WORK.exists():
         raise SystemExit("The validation copy exists already. Remove it with: lab.py down")
-    shutil.copytree(ROOT / "infrastructure", LAB, ignore=shutil.ignore_patterns("secrets", "runtime", "logs", "state", "buffer", "__pycache__"))
+    shutil.copytree(ROOT / "infrastructure", LAB, ignore=shutil.ignore_patterns("secrets", "runtime", "logs", "state", "buffer", "instances", "__pycache__"))
     for script in ("postgres/generate_secrets", "postgres/generate_app_secret", "postgres/generate_web_secret", "rabbitmq/generate_secrets",
                    "rabbitmq/generate_consumer", "ingestion/generate_secrets", "ingestion/generate_opencanary_credentials", "ingestion/migrate_collector_timeouts"):
         run(sys.executable, str(LAB / f"{script}.py"))

@@ -16,6 +16,7 @@ function memory(instances: readonly HoneypotInstance[] = [lab]) {
   const id = '3d6f0a52-0b7c-4b7e-9d53-2f0f5b1c7a10';
   const repository = {
     list: vi.fn(async () => [...instances]),
+    isRemoved: vi.fn(async (_instanceId: string) => false),
     find: vi.fn(async (wanted: string) => instances.find((i) => i.instanceId === wanted) ?? null),
     start: vi.fn(async (instanceId: string, _maximumMs: number) => {
       stored.set(id, { assessmentId: id, instanceId, startedAt: 'start', completedAt: null, state: 'running', overallResult: null, checks: [] });
@@ -46,6 +47,7 @@ describe('instance registry', () => {
   });
   it('registers once, repeats without change and refuses a different definition', async () => {
     const rows: HoneypotInstance[] = [];
+    let removed = false;
     const query = vi.fn(async (sql: string, values: unknown[]) => {
       if (sql.startsWith('INSERT')) {
         if (rows.some((r) => r.instanceId === values[0] || r.sourceId === values[4])) return { rowCount: 0, rows: [] };
@@ -53,10 +55,14 @@ describe('instance registry', () => {
           connection: JSON.parse(values[5] as string), expectedServices: JSON.parse(values[6] as string) } as HoneypotInstance);
         return { rowCount: 1, rows: [{}] };
       }
+      if (sql.startsWith('UPDATE')) { const returned = removed; removed = false; return { rowCount: returned ? 1 : 0, rows: [] }; }
       const found = rows.filter((r) => r.instanceId === values[0]);
       return { rowCount: found.length, rows: found };
     });
     const repository = new AssuranceRepository({ query } as unknown as Pick<pg.Pool, 'query'>);
+    expect(await repository.register(lab)).toBe('registered');
+    expect(await repository.register(lab)).toBe('unchanged');
+    removed = true;
     expect(await repository.register(lab)).toBe('registered');
     expect(await repository.register(lab)).toBe('unchanged');
     await expect(repository.register({ ...lab, name: 'Changed' })).rejects.toThrow('different definition');

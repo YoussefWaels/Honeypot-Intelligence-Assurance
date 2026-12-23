@@ -110,4 +110,10 @@ The web API is a third process from the same codebase, beside ingestion and the 
 
 The same process serves the built React application from memory, so the browser uses one origin and no CORS. The build adds it to a separate image target; the images of ingestion and the worker do not contain it. The interface has no access of its own: all data comes through the signed-in API. See the [web interface guide](frontend.md).
 
-Controlled experiments and honeypot registration, editing and removal through the interface are outside the MVP and postponed; see [future work](srs-checklist.md#future-work).
+Controlled experiments, and registering and editing honeypots that run elsewhere, are outside the MVP and postponed; see [future work](srs-checklist.md#future-work).
+
+## Honeypot management and automatic deletion
+
+The `honeypots` module records requests to start, stop, restart, create or remove a honeypot. The host-side runner claims them, as it does assessments, so the website still has no Docker access. New honeypots come from four fixed templates and get their own isolated network, collector, credentials and volumes in the laboratory's Compose project. See [managing honeypots](honeypot-management.md).
+
+The `retention` module keeps the setting for old events. The worker applies it once a day through one database function that decides itself what may be deleted. No application role can delete from the event tables. See [automatic deletion](retention.md).

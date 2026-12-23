@@ -6,6 +6,7 @@ import { createReport } from '../src/modules/assurance/management.js';
 import { AssuranceError, type CheckStatus } from '../src/modules/assurance/model.js';
 import { hashPassword } from '../src/modules/auth/password.js';
 import { csrfToken, type Session } from '../src/modules/auth/repository.js';
+import { HoneypotError } from '../src/modules/honeypots/operations.js';
 import { SignInLimiter } from '../src/modules/auth/sign-in-limiter.js';
 import { SelectionTooLargeError } from '../src/modules/intelligence/correlation.js';
 import { createWebApp } from '../src/modules/web/app.js';
@@ -19,6 +20,7 @@ const ID = '11111111-1111-4111-8111-111111111111', OTHER = '22222222-2222-4222-8
 const lab = labInstances[0]!;
 const report = (completedAt: string, container: CheckStatus = 'Passed', services: CheckStatus = 'Passed') => createReport({ assessmentId: ID, instanceId: lab.instanceId, startedAt: completedAt, completedAt, state: 'completed', overallResult: 'Passed',
   checks: ([['health.honeypot-container', container], ['health.expected-services', services]] as const).map(([checkId, status]) => ({ checkId, category: 'health', status, startedAt: completedAt, endedAt: completedAt, evidence: { a: 1 }, recommendation: null })) }, lab);
+const operation = { operationId: ID, instanceId: 'cowrie-lab', action: 'stop', template: null, name: null, requestedAt: '2026-12-22T11:00:00.000Z', startedAt: null, finishedAt: null, state: 'pending', reason: null };
 const event = { eventId: ID, time: '2026-12-22T10:00:00.123456Z', message: '<script>alert(1)</script>' };
 
 let passwordHash = '';
@@ -45,6 +47,12 @@ function setup(role = 'administrator') {
       getLatestRequest: vi.fn(async (): Promise<object | null> => ({ requestId: OTHER, state: 'pending' })), getRequest: vi.fn(async () => ({ requestId: OTHER, state: 'pending' })), getReport: vi.fn(async () => report('2026-12-22T11:00:00.000Z')),
       getLatestReport: vi.fn(async (id: string) => id === lab.instanceId ? report('2026-12-22T11:00:00.000Z') : null), listHistory: vi.fn(async () => [{ assessmentId: ID }, { assessmentId: OTHER }]),
       compare: vi.fn(async (a: string, b: string) => { if (a === b) throw new AssuranceError('x', 'conflict'); return { instanceId: lab.instanceId, checks: [] }; }) },
+    operations: { list: vi.fn(async () => [operation]), registered: vi.fn(async () => [{ instanceId: 'cowrie-lab', template: null, removedAt: null, last: null, latest: null, name: lab.name, honeypotType: 'cowrie' }, { instanceId: 'opencanary-lab', template: null, removedAt: null, last: { ...operation, instanceId: 'opencanary-lab', action: 'stop', state: 'succeeded', finishedAt: '2026-12-22T10:00:00.000Z' }, latest: null, name: 'OpenCanary laboratory', honeypotType: 'opencanary' },
+        { instanceId: 'file-server-0001', template: 'file-server', removedAt: '2026-12-22T09:00:00.000Z', last: null, latest: null, name: 'Old files', honeypotType: 'opencanary' }]),
+      create: vi.fn(async (_template: string, name: string) => { if (name === 'Taken') throw new HoneypotError('name_in_use'); return { ...operation, action: 'create' }; }),
+      request: vi.fn(async (instanceId: string, action: string) => { if (instanceId === 'unknown') throw new HoneypotError('not_found'); if (action === 'restart') throw new HoneypotError('operation_in_progress'); return { ...operation, action }; }) },
+    retention: { current: vi.fn(async () => ({ revisionId: ID, keepDays: null, createdAt: 'x' })), preview: vi.fn(async () => ({ stored: 100, protected: 4, options: [{ keepDays: 30, events: 60 }] })), lastRun: vi.fn(async () => null),
+      update: vi.fn(async (base: string, keepDays: number | null) => base === ID ? { revisionId: OTHER, keepDays, createdAt: 'y' } : null) },
   };
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const user = { userId: OTHER, username: 'tester', role };
@@ -119,7 +127,7 @@ const protectedRoutes: Array<[method: 'get' | 'put' | 'post' | 'delete', path: s
   ['get', '/auth/session'], ['post', '/auth/sign-out'], ['get', '/overview'], ['get', '/overview/week'], ['get', '/events'], ['get', '/events/activity'], ['post', '/events/export'], ['get', `/alerts/${ID}/source`], ['get', '/report?from=2026-12-21T00:00:00Z'], ['get', '/event-filters'], ['get', `/events/${ID}`], ['get', `/events/${ID}/raw`], ['get', '/alerts'], ['get', `/alerts/${ID}`],
   ['get', `/alerts/${ID}/correlations`], ['get', '/correlations?from=2026-12-21T00:00:00Z&to=2026-12-22T00:00:00Z'], ['get', '/detection-rules'], ['get', `/detection-rules/${RULE}/revisions`], ['put', `/detection-rules/${RULE}`], ['get', '/honeypots'], ['get', '/honeypots/cowrie-lab'],
   ['post', '/honeypots/cowrie-lab/assessment-requests'], ['get', '/honeypots/cowrie-lab/assessment-requests/latest'], ['get', `/assessment-requests/${ID}`], ['get', '/honeypots/cowrie-lab/assessments'], ['get', '/honeypots/cowrie-lab/assessments/latest'],
-  ['get', `/assessments/${ID}`], ['get', `/assessments/comparison?first=${ID}&second=${OTHER}`], ['get', '/does-not-exist'], ['delete', '/events'],
+  ['get', `/assessments/${ID}`], ['get', `/assessments/comparison?first=${ID}&second=${OTHER}`], ['post', '/honeypots'], ['post', '/honeypots/cowrie-lab/operations'], ['get', '/honeypot-templates'], ['get', '/honeypot-operations'], ['get', '/retention'], ['put', '/retention'], ['get', '/does-not-exist'], ['delete', '/events'],
 ];
 describe('protected operations', () => {
   it('covers every registered route', async () => {
@@ -147,7 +155,7 @@ describe('protected operations', () => {
     }
     expect(services.settings.update).not.toHaveBeenCalled();
     expect(services.events.ids).not.toHaveBeenCalled();
-    expect(services.assurance.requestAssessment).not.toHaveBeenCalled();
+    for (const change of [services.assurance.requestAssessment, services.operations.create, services.operations.request, services.retention.update]) expect(change).not.toHaveBeenCalled();
   });
   it('refuses other origins and host names', async () => {
     const { app } = setup(), c = await client(app);
@@ -190,7 +198,7 @@ describe('responses', () => {
     const { app, services } = setup(), c = await client(app);
     const { body } = await get(app, '/api/v1/overview?from=2026-12-21T00:00:00Z', c).expect(200);
     expect(body).toMatchObject({ totals: { events: 12, uniqueSourceIps: 2, honeypots: 2, alerts: 0 }, activity: { bucket: 'hour' }, breakdown: { services: [{ value: 'http', count: 9 }, { value: 'ftp', count: 3 }] } });
-    expect(body.honeypots.map((h: { status: string; statusReason: string }) => [h.status, h.statusReason])).toEqual([['available', 'assessed'], ['unknown', 'never_assessed']]);
+    expect(body.honeypots.map((h: { status: string; statusReason: string }) => [h.status, h.statusReason])).toEqual([['available', 'assessed'], ['stopped', 'operation']]);
     await get(app, '/api/v1/overview', c).expect(200);
     expect(services.statistics.activity).toHaveBeenLastCalledWith(expect.anything(), 'day', 'UTC');
     await get(app, '/api/v1/overview?timeZone=Asia/Kolkata', c).expect(200);
@@ -405,5 +413,49 @@ describe('web configuration', () => {
     expect(webConfigSchema.parse(base)).toMatchObject({ HOST: '127.0.0.1', PORT: 3100, WEB_ORIGINS: [ORIGIN, 'http://localhost:3100'] });
     for (const user of ['hia_app', 'hia_admin']) expect(webConfigSchema.safeParse({ ...base, DATABASE_USER: user }).success).toBe(false);
     for (const origin of ['*', 'null', 'http://example.com', 'http://127.0.0.1:3100/', 'ftp://localhost', '']) expect(webConfigSchema.safeParse({ ...base, WEB_ORIGINS: origin }).success).toBe(false);
+  });
+});
+
+describe('managing honeypots', () => {
+  const send = async (app: Express, method: 'post' | 'put', path: string, body: object) => { const c = await client(app); return request(app)[method](`/api/v1${path}`).set('Host', HOST).set('Cookie', c.cookie).set('X-CSRF-Token', c.csrf).send(body); };
+  it('shows what can be controlled, and keeps the names of removed honeypots', async () => {
+    const { app } = setup(), c = await client(app), { body } = await get(app, '/api/v1/honeypots', c).expect(200);
+    expect(body.items.map((h: { instanceId: string; template: string | null; operation: object | null }) => [h.instanceId, h.template, h.operation])).toEqual([['cowrie-lab', null, null], ['opencanary-lab', null, null]]);
+    expect(body.removed).toEqual([{ instanceId: 'file-server-0001', name: 'Old files', honeypotType: 'opencanary', removedAt: '2026-12-22T09:00:00.000Z' }]);
+    const templates = (await get(app, '/api/v1/honeypot-templates', c).expect(200)).body;
+    expect(templates).toMatchObject({ limit: 2, used: 0 });
+    expect(templates.items.map(({ key }: { key: string }) => key)).toEqual(['ssh-server', 'web-server', 'file-server', 'web-and-file-server']);
+  });
+  it('records a request for the runner and audits it, but carries out nothing itself', async () => {
+    const { app, services, log } = setup();
+    const created = await send(app, 'post', '/honeypots', { template: 'ssh-server', name: 'Reception' });
+    expect(created.status).toBe(202);
+    expect(services.operations.create).toHaveBeenCalledExactlyOnceWith('ssh-server', 'Reception');
+    expect((await send(app, 'post', '/honeypots/cowrie-lab/operations', { action: 'stop' })).body).toMatchObject({ action: 'stop', state: 'pending' });
+    expect(services.operations.request).toHaveBeenCalledExactlyOnceWith('cowrie-lab', 'stop');
+    expect(log.info.mock.calls.map((call) => call[1])).toEqual(expect.arrayContaining(['honeypot creation requested', 'honeypot stop requested']));
+  });
+  it('refuses unknown templates, names, actions and extra settings', async () => {
+    const { app, services } = setup();
+    for (const body of [{}, { template: 'ssh-server' }, { template: 'windows', name: 'A' }, { template: 'ssh-server', name: '' }, { template: 'ssh-server', name: '<b>' }, { template: 'ssh-server', name: 'x'.repeat(61) }, { template: 'ssh-server', name: 'A', image: 'evil' }])
+      expect((await send(app, 'post', '/honeypots', body)).status, JSON.stringify(body)).toBe(400);
+    for (const body of [{}, { action: 'create' }, { action: 'exec' }, { action: 'stop', command: 'x' }]) expect((await send(app, 'post', '/honeypots/cowrie-lab/operations', body)).status).toBe(400);
+    expect(services.operations.create).not.toHaveBeenCalled(); expect(services.operations.request).not.toHaveBeenCalled();
+  });
+  it('explains a conflict with its own code', async () => {
+    const { app } = setup();
+    expect(await send(app, 'post', '/honeypots', { template: 'ssh-server', name: 'Taken' })).toMatchObject({ status: 409, body: { error: 'name_in_use' } });
+    expect(await send(app, 'post', '/honeypots/cowrie-lab/operations', { action: 'restart' })).toMatchObject({ status: 409, body: { error: 'operation_in_progress' } });
+    expect(await send(app, 'post', '/honeypots/unknown/operations', { action: 'stop' })).toMatchObject({ status: 404, body: { error: 'not_found' } });
+  });
+  it('shows what a deletion setting would delete, and changes it only from the current one', async () => {
+    const { app, services, log } = setup(), c = await client(app);
+    expect((await get(app, '/api/v1/retention', c).expect(200)).body).toEqual({ current: { revisionId: ID, keepDays: null, createdAt: 'x' }, stored: 100, protected: 4, options: [{ keepDays: 30, events: 60 }], lastRun: null });
+    expect(await send(app, 'put', '/retention', { baseRevisionId: ID, keepDays: 90 })).toMatchObject({ status: 200, body: { keepDays: 90 } });
+    expect(log.info).toHaveBeenCalledWith(expect.objectContaining({ keepDays: '90' }), 'automatic deletion changed');
+    expect(await send(app, 'put', '/retention', { baseRevisionId: OTHER, keepDays: null })).toMatchObject({ status: 409, body: { error: 'settings_changed' } });
+    services.retention.update.mockClear();
+    for (const keepDays of [0, 1, 29, 31, -30, '30', undefined]) expect((await send(app, 'put', '/retention', { baseRevisionId: ID, keepDays })).status).toBe(400);
+    expect(services.retention.update).not.toHaveBeenCalled();
   });
 });

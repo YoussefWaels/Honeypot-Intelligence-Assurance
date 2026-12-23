@@ -20,7 +20,7 @@ The command runs on the Docker host and:
 4. hashes the honeypot's log and counts the collector's delivery messages;
 5. runs the checks and stores the results, then deletes the temporary files.
 
-It starts, stops and changes no laboratory service. Only one assessment of an instance can run at a time; a second one is refused.
+An assessment starts, stops and changes no laboratory service. Only one assessment of an instance can run at a time; a second one is refused.
 
 ## Requested assessments
 
@@ -40,14 +40,16 @@ Assessments started from the [web interface](frontend.md#assurance) wait until t
 python infrastructure/assurance/assess.py --watch
 ```
 
-Leave the terminal open. The runner looks for requests every 15 seconds, prints each one it takes and its result, and stops with Ctrl+C. It needs Python 3, Docker running, the laboratory started and the `hia-backend:phase-4` image. The web API has no Docker access, so it cannot start the runner.
+Leave the terminal open. The runner looks for requests every 3 seconds, prints each one it takes and its result, and stops with Ctrl+C. It needs Python 3, Docker running, the laboratory started and the `hia-backend:phase-4` image. The web API has no Docker access, so it cannot start the runner.
 
 ```powershell
 python infrastructure/assurance/assess.py --process-requests   # process pending requests, then exit
-python infrastructure/assurance/assess.py --watch              # keep checking every 15 seconds until Ctrl+C
+python infrastructure/assurance/assess.py --watch              # keep checking every 3 seconds until Ctrl+C
 ```
 
-- **Contents.** A request holds only a registered instance ID. The script decides what runs, and assesses only instances in its own fixed list, so a request cannot supply a command, address or option.
+It also carries out what is requested on the Honeypots page; see [managing honeypots](honeypot-management.md).
+
+- **Contents.** A request holds only a registered instance ID. The script decides what runs, and assesses only the laboratory honeypots and those it created itself, so a request cannot supply a command, address or option.
 - **No runner.** The request stays `pending`, and nothing starts a runner automatically. Its status shows when it was requested and when it expires.
 - **Duplicates.** An instance has at most one pending request. Asking again returns the same one. A request made during an assessment waits for it to finish.
 - **Claiming.** One database statement claims the request and creates its assessment, so two runners cannot take the same request. Unique indexes allow one pending request and one running assessment per instance.
@@ -198,7 +200,7 @@ Output is JSON, except for `register-lab` and `report`. Exit code 0 means the co
 | `instanceId` | Unique ID |
 | `name` | Display name |
 | `honeypotType` | `cowrie` or `opencanary` |
-| `managementMode` | `managed` if this project holds its deployment configuration, `external` if it is operated elsewhere. `managed` does not mean the platform can start or stop it |
+| `managementMode` | `managed` if this project holds its deployment configuration, `external` if it is operated elsewhere. Only a managed honeypot can be [started, stopped or removed](honeypot-management.md) on the website |
 | `sourceId` | The authenticated ingestion source ID, unique per instance |
 | `connection` | Host name or IP address, and optional network name |
 | `expectedServices` | Name, protocol and port of each service that should be available |
@@ -207,7 +209,7 @@ Unknown fields are rejected, and every value has a narrow format. URLs, user nam
 
 `sourceId` matches `source_id` on stored events. Source identities are defined only in the backend's secret registry file, not in the database, so there is no foreign key and registration does not confirm that the identity is configured. The `configuration.source-identity` check does. Registration reads and changes no events.
 
-Registering the same definition again changes nothing. Reusing an instance ID or source ID with a different definition is refused, and there is no update or delete command yet.
+Registering the same definition again changes nothing. Reusing an instance ID or source ID with a different definition is refused, and there is no update command. Removed honeypots stay in the table, because their events and assessments refer to them; registering a laboratory honeypot again brings it back.
 
 ## Assessments and results
 

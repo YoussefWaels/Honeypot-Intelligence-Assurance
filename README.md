@@ -8,6 +8,8 @@ A university cybersecurity project for honeypot integration, attack intelligence
 | --- | --- |
 | [Setup guide](docs/setup.md) | Install, start, stop, update and maintain the whole laboratory |
 | [Demo guide](docs/demo.md) | A 10-minute demonstration |
+| [Managing honeypots](docs/honeypot-management.md) | Start, stop, create and remove honeypots on the website |
+| [Automatic deletion](docs/retention.md) | How long events are kept |
 | [SRS checklist](docs/srs-checklist.md) | The state of all 67 requirements |
 | [Validation](docs/validation.md) | Results of the performance, recovery and isolation tests |
 | [Backup and restore](docs/backup.md) | Save the data and rebuild it elsewhere |
@@ -197,10 +199,12 @@ Stage 10.1 adds the web API with administrator sign-in, on `http://127.0.0.1:310
 
 Stages 10.2 to 10.4 add the web interface at the same address: sign-in, an overview, honeypot status and details, an event explorer with a timeline, alerts with their evidence, detection settings, and assessments with reports, history and comparison. See the [web interface guide](docs/frontend.md). The redesign adds a CSV export of the filtered events and an activity report to print or save as PDF.
 
-An assessment started in the interface waits for the assessment runner. Start it in the project folder on the Docker host and leave it open:
+Honeypots can be started, stopped, created from templates and removed [on the website](docs/honeypot-management.md), and old events can be [deleted automatically](docs/retention.md).
+
+What is requested in the interface, such as an assessment or a new honeypot, waits for the runner. The demo launcher includes it. Otherwise start it in the project folder on the Docker host and leave it open:
 
 ```powershell
 python infrastructure/assurance/assess.py --watch
 ```
 
-**MVP scope.** The MVP covers attack intelligence and honeypot assurance. Controlled experiments (Phase 9) and registering, editing and removing honeypots through the interface are postponed SRS functions and are not implemented. They are listed as [future work](docs/srs-checklist.md#future-work).
+**MVP scope.** The MVP covers attack intelligence and honeypot assurance. Controlled experiments (Phase 9), and registering and editing honeypots that run elsewhere, are postponed SRS functions and are not implemented. They are listed as [future work](docs/srs-checklist.md#future-work).

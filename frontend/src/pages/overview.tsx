@@ -27,7 +27,7 @@ export function OverviewPage(): ReactNode {
   const [address, setAddress] = useSearchParams(), { zone } = useZone(), named = address.get('period') ?? '', period: Range = Object.hasOwn(RANGES, named) ? named as Range : '7d', includeTestActivity = address.get('test') === '1', timeZone = zoneName(zone);
   const change = (next: { period: Range; test: boolean }): void => { setAddress({ ...next.period !== '7d' && { period: next.period }, ...next.test && { test: '1' } }); };
   const query = useOverview({ from: periodStart(period, Date.now(), zone), timeZone, includeTestActivity }), week = useWeek({ timeZone, includeTestActivity }), honeypots = useHoneypots(), selection = { period, includeTestActivity };
-  const typeOf = (instanceId: string): string | undefined => honeypots.data?.items.find((honeypot) => honeypot.sourceId === instanceId || honeypot.instanceId === instanceId)?.honeypotType;
+  const typeOf = (instanceId: string): string | undefined => honeypots.data?.items.find((honeypot) => honeypot.sourceId === instanceId || honeypot.instanceId === instanceId)?.honeypotType ?? honeypots.data?.removed.find((honeypot) => honeypot.instanceId === instanceId)?.honeypotType;
   const { title, subtitle } = useHeadline(week.isError ? undefined : week.data, honeypots.isError ? undefined : honeypots.data?.items);
   return <><PageHeader title={title} name="Overview" subtitle={subtitle} />
     <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2"><div className="flex items-center gap-3"><span aria-hidden className="text-text-muted">Period</span><Choice label="Period" value={period} options={RANGES} onChange={(value) => { change({ period: value, test: includeTestActivity }); }} /></div>
@@ -67,7 +67,7 @@ function LookRow({ icon, title, note, link }: { icon: ReactNode; title: ReactNod
   return <li className="row items-start"><span className="mt-0.5">{icon}</span><div className="min-w-0 flex-1"><Link {...link} className="row-link font-semibold [overflow-wrap:anywhere]">{title}</Link><p className="mt-0.5 text-sm text-text-muted [overflow-wrap:anywhere]">{note}</p></div><ChevronRight aria-hidden className="mt-1 size-4 shrink-0 text-text-muted" /></li>;
 }
 const LOOK = 3;
-/** Failed checks first, then the newest alerts, then what is not known or has a warning. */
+/** Failed checks first, then the newest alerts, then what is stopped, not known or has a warning. */
 function WorthALook({ alerts, honeypots, failed }: { alerts: Alert[] | undefined; honeypots: Honeypot[] | undefined; failed: boolean }): ReactNode {
   const reports = useLatestReports(honeypots?.map(({ instanceId }) => instanceId) ?? []);
   if (failed || reports.some(({ isError }) => isError)) return <p className="px-5 pb-6">Alerts and check results could not be loaded, so it is not known whether something needs you. Use Refresh to try again.</p>;
@@ -78,10 +78,12 @@ function WorthALook({ alerts, honeypots, failed }: { alerts: Alert[] | undefined
   const rows = [...group(['Failed'], 'danger', (count, name) => `${name} failed ${count === 1 ? 'a check' : `${count} checks`}`),
     ...alerts.map((alert) => <LookRow key={alert.alertId} icon={<SeverityIcon value={alert.severity} className="size-4.5" />} title={`${countsLogins(alert.rule) ? capital(counted(alert)) : alert.rule.title} on ${TYPES[alert.honeypotType]?.name ?? alert.honeypotType}`} link={{ to: `/alerts/${encodeURIComponent(alert.alertId)}` }}
       note={<>{severityName(alert.severity)} severity, <Time value={alert.detectedAt} short />{', '}<Captured value={alert.sourceIp} />{alert.includesTestActivity && <> <TestLabel /></>}</>} />),
+    ...all.filter(({ status }) => status === 'stopped').map(({ instanceId, name }) => <LookRow key={`stopped ${instanceId}`} icon={<StatusIcon tone="unknown" className="size-4.5" />} title={`${name} is stopped`} note="It records nothing until it is started again." link={{ to: `/honeypots/${encodeURIComponent(instanceId)}` }} />),
     ...group(['Warning'], 'warning', (count, name) => `${name} has ${count === 1 ? 'a warning' : `${count} warnings`}`),
     ...unassessed.length < all.length ? unassessed.map(({ instanceId, name }) => <LookRow key={`none ${instanceId}`} icon={<StatusIcon tone="unknown" className="size-4.5" />} title={`${name} has not been assessed`} note="It is not known whether it works." link={about(instanceId)} />) : [],
     ...group(['Not Assessed'], 'unknown', (count, name) => `${units(count, 'check')} of ${name} not assessed`),
-    ...all.filter(({ checks, statusReason }) => checks && statusReason === 'outdated').map(({ instanceId, name }) => <LookRow key={`old ${instanceId}`} icon={<StatusIcon tone="unknown" className="size-4.5" />} title={`${name} was last assessed more than 24 hours ago`} note="Its current status is not known." link={about(instanceId)} />)];
+    ...all.filter(({ checks, statusReason }) => checks && statusReason === 'outdated').map(({ instanceId, name }) => <LookRow key={`old ${instanceId}`} icon={<StatusIcon tone="unknown" className="size-4.5" />} title={`${name} was last assessed more than 24 hours ago`} note="Its current status is not known." link={about(instanceId)} />),
+    ...all.filter(({ checks, status, statusReason }) => checks && status === 'available' && statusReason === 'operation').map(({ instanceId, name }) => <LookRow key={`started ${instanceId}`} icon={<StatusIcon tone="unknown" className="size-4.5" />} title={`${name} has not been assessed since it started`} note="It answered when it was started." link={about(instanceId)} />)];
   if (rows.length) return <ul>{rows.slice(0, LOOK)}</ul>;
   const unknown = unassessed.length === all.length;
   return <div className="px-5 pt-2 pb-6"><p className="flex items-center gap-2.5 font-semibold">{unknown ? <StatusIcon tone="unknown" className="size-4.5" /> : <Check aria-hidden strokeWidth={1.8} className="size-4.5 text-passed" />}{unknown ? 'Not checked yet' : 'Nothing needs you'}</p>
@@ -110,9 +112,9 @@ function Numbers({ data: { totals, from }, week, selection }: { data: Overview; 
 }
 /** An old result is not shown as if it were current. A failure stays visible until a newer assessment replaces it. */
 function Trust({ honeypot }: { honeypot: Honeypot }): ReactNode {
-  const { instanceId, name, latestAssessment, statusReason } = honeypot, outdated = statusReason === 'outdated';
+  const { instanceId, name, latestAssessment, statusReason } = honeypot, outdated = statusReason === 'outdated' || statusReason === 'operation';
   return <div className="row gap-3.5"><QueryView query={useLatestReport(instanceId)} loading="h-16">{({ report }) => { const cells = cellsOf(report), result = verdict(report ?? latestAssessment); return <><CheckComb name={name} cells={cells} className="w-[116px] shrink-0" />
-    <div className="min-w-0"><Link to={{ pathname: '/assurance', search: new URLSearchParams({ honeypot: instanceId }).toString() }} className="row-link font-semibold [overflow-wrap:anywhere]">{name}</Link><p className="mt-1"><StatusText {...outdated && result.tone === 'success' ? honeypotHealth(honeypot) : result} /></p><p className="mt-1 text-sm text-text-muted">{report ? score(cells) : 'No assessment yet'}{report && outdated && <>. Assessed <Time value={report.completedAt} short />.</>}</p></div></>; }}</QueryView></div>;
+    <div className="min-w-0"><Link to={{ pathname: '/assurance', search: new URLSearchParams({ honeypot: instanceId }).toString() }} className="row-link font-semibold [overflow-wrap:anywhere]">{name}</Link><p className="mt-1"><StatusText {...(outdated && result.tone === 'success') || honeypot.status === 'stopped' ? honeypotHealth(honeypot) : result} /></p><p className="mt-1 text-sm text-text-muted">{report ? score(cells) : 'No assessment yet'}{report && outdated && <>. Assessed <Time value={report.completedAt} short />.</>}</p></div></>; }}</QueryView></div>;
 }
 
 const SHOWN = 5, MAX_FILTER_LENGTH = 200;

@@ -44,16 +44,16 @@ test('the overview shows the API numbers and counts only healthy honeypots', asy
   // One was never assessed, so the page must not say that everything passed.
   expect(screen.getByText(/OpenCanary laboratory has not been assessed\./)).toBeInTheDocument();
   expect(screen.queryByText(/passed every check/)).toBeNull();
-  expect(within(screen.getByRole('navigation', { name: 'Main' })).getAllByRole('link').map((link) => link.textContent)).toEqual(['Overview', 'Events', 'Alerts1, 1 alert in the last 7 days', 'Honeypots', 'Assurance', 'Report']);
+  expect(within(screen.getByRole('navigation', { name: 'Main' })).getAllByRole('link').map((link) => link.textContent)).toEqual(['Overview', 'Events', 'Alerts1, 1 alert in the last 7 days', 'Honeypots', 'Assurance', 'Report', 'Settings']);
 });
 test('an old assessment does not look like a current one', async () => {
   const passed = { 'GET /overview': { body: overview([honeypot()], { recentAlerts: [] }) }, 'GET /honeypots/cowrie-lab/assessments/latest': { body: { report: report([check('one', 'Passed')]) } } };
-  signedIn({ ...passed, 'GET /honeypots': { body: { items: [honeypot()] } } });
+  signedIn({ ...passed, 'GET /honeypots': { body: { items: [honeypot()], removed: [] } } });
   const { unmount } = open();
   expect(await screen.findByText('Nothing needs you')).toBeInTheDocument();
   expect(await screen.findByText('All passed')).toBeInTheDocument();
   unmount();
-  signedIn({ ...passed, 'GET /honeypots': { body: { items: [honeypot({ status: 'unknown', statusReason: 'outdated' })] } } });
+  signedIn({ ...passed, 'GET /honeypots': { body: { items: [honeypot({ status: 'unknown', statusReason: 'outdated' })], removed: [] } } });
   open();
   expect(await screen.findByRole('link', { name: 'Cowrie laboratory was last assessed more than 24 hours ago' })).toBeInTheDocument();
   expect(await screen.findByText('Outdated')).toBeInTheDocument();
@@ -61,7 +61,7 @@ test('an old assessment does not look like a current one', async () => {
   expect(screen.queryByText('All passed')).toBeNull();
 });
 test('empty data gives explanations, not an empty chart', async () => {
-  signedIn({ 'GET /overview': { body: overview([], { totals: { events: 0, uniqueSourceIps: 0, failedLogins: 0, honeypots: 0, alerts: 0 }, activity: { bucket: 'day', points: [] }, breakdown: { instances: [], categories: [], services: [], eventTypes: [], sources: [] }, recentAlerts: [] }) }, 'GET /honeypots': { body: { items: [] } }, 'GET /event-filters': { body: { instances: [], eventTypes: [], services: [] } }, 'GET /overview/week': { body: week({ hours: [], totals: { events: 0, uniqueSourceIps: 0, failedLogins: 0, alerts: 0 } }) } });
+  signedIn({ 'GET /overview': { body: overview([], { totals: { events: 0, uniqueSourceIps: 0, failedLogins: 0, honeypots: 0, alerts: 0 }, activity: { bucket: 'day', points: [] }, breakdown: { instances: [], categories: [], services: [], eventTypes: [], sources: [] }, recentAlerts: [] }) }, 'GET /honeypots': { body: { items: [], removed: [] } }, 'GET /event-filters': { body: { instances: [], eventTypes: [], services: [] } }, 'GET /overview/week': { body: week({ hours: [], totals: { events: 0, uniqueSourceIps: 0, failedLogins: 0, alerts: 0 } }) } });
   open();
   expect(await screen.findByText('No events in this period')).toBeInTheDocument();
   expect(await screen.findByRole('heading', { level: 1, name: 'Nothing caught yet' })).toBeInTheDocument();

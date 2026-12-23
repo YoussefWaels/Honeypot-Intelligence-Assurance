@@ -1,10 +1,15 @@
 import type { ReactNode } from 'react';
 import { useHoneypotName } from '@/api/queries';
+import type { Honeypot } from '@/api/types';
 import { cn } from '@/lib/utils';
 
-export const TYPES: Readonly<Record<string, { name: string; role: string }>> = {
-  cowrie: { name: 'Cowrie', role: 'Pretends to be a Linux server' }, opencanary: { name: 'OpenCanary', role: 'Pretends to be a web and file server' },
-};
+export const TYPES: Readonly<Record<string, { name: string }>> = { cowrie: { name: 'Cowrie' }, opencanary: { name: 'OpenCanary' } };
+/** An OpenCanary honeypot offers a website, a file server or both. */
+export function honeypotRole({ honeypotType, expectedServices }: Pick<Honeypot, 'honeypotType' | 'expectedServices'>): string {
+  if (honeypotType !== 'opencanary') return honeypotType === 'cowrie' ? 'Pretends to be a Linux server' : honeypotType;
+  const offers = (service: string): boolean => expectedServices.some(({ name }) => name.toLowerCase() === service);
+  return offers('http') && !offers('ftp') ? 'Pretends to be a website with a login page' : offers('ftp') && !offers('http') ? 'Pretends to be a file server' : 'Pretends to be a web and file server';
+}
 /** Blue is Cowrie and pink is OpenCanary on every page, whatever the filter. */
 export const honeypotColor = (type: string | undefined): string => type === 'cowrie' ? '#3f97e0' : type === 'opencanary' ? '#d9629b' : '#a9bfc1';
 export function Mark({ type, className }: { type: string | undefined; className?: string }): ReactNode {

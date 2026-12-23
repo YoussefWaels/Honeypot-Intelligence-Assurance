@@ -1,17 +1,19 @@
-import type { ReactNode } from 'react';
+import { Plus } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
-import { useEvents, useHoneypot, useHoneypots, useLatestReport, useWeek } from '@/api/queries';
+import { useEvents, useHoneypot, useHoneypotName, useHoneypots, useLatestReport, useWeek } from '@/api/queries';
 import { ApiError } from '@/api/client';
-import type { Honeypot, Week } from '@/api/types';
+import type { Honeypot, RemovedHoneypot, Week } from '@/api/types';
 import { CheckComb, cellsOf, score } from '@/components/check-comb';
 import { EventType, Service } from '@/components/event-details';
-import { honeypotColor, TYPES } from '@/components/honeypot';
+import { honeypotColor, honeypotRole, Mark, TYPES } from '@/components/honeypot';
+import { HoneypotControls, NewHoneypot, OtherOperations, useOperations, type Operations } from '@/components/honeypot-operations';
 import { BackLink, Facts, PageHeader } from '@/components/page';
 import { ReportView } from '@/components/report';
 import { EmptyState, LoadingState, QueryView } from '@/components/states';
 import { honeypotHealth, operationalStatus, StatusBadge, StatusText, verdict } from '@/components/status';
 import { Time, useZone } from '@/components/time';
-import { buttonVariants } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardTitle } from '@/components/ui/card';
 import { serviceName } from '@/lib/event-types';
 import { alertsLink, eventsLink } from '@/lib/search';
@@ -22,15 +24,23 @@ const assurance = (instanceId: string) => ({ pathname: '/assurance', search: new
 const useCurrentWeek = () => { const { zone } = useZone(); return useWeek({ timeZone: zoneName(zone), includeTestActivity: false }); };
 
 export function HoneypotsPage(): ReactNode {
-  return <><PageHeader title="Honeypots" subtitle="Each honeypot pretends to be a real server and records whoever connects. This page is view only." />
-    <QueryView query={useHoneypots()} loading="h-[36rem]">{({ items }) => items.length ? <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,420px),1fr))] gap-5">{items.map((honeypot) => <Panel key={honeypot.instanceId} honeypot={honeypot} />)}</div>
-      : <Card><EmptyState title="No honeypots registered">Registered honeypots are shown here with their activity and checks.</EmptyState></Card>}</QueryView></>;
+  const query = useHoneypots(), operations = useOperations(), [adding, setAdding] = useState(false);
+  return <><PageHeader title="Honeypots" subtitle="Each honeypot pretends to be a real server and records whoever connects." actions={<Button aria-expanded={adding} onClick={() => { setAdding(!adding); }}><Plus aria-hidden />New honeypot</Button>} />
+    {adding && <NewHoneypot onClose={() => { setAdding(false); }} />}
+    <OtherOperations operations={operations} removed={query.data?.removed ?? []} />
+    <QueryView query={query} loading="h-[36rem]">{({ items, removed }) => <>{items.length ? <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,420px),1fr))] gap-5">{items.map((honeypot) => <Panel key={honeypot.instanceId} honeypot={honeypot} operations={operations} />)}</div>
+      : <Card><EmptyState title="No honeypots registered">Registered honeypots are shown here with their activity and checks.</EmptyState></Card>}{removed.length > 0 && <Removed honeypots={removed} />}</>}</QueryView></>;
+}
+function Removed({ honeypots }: { honeypots: RemovedHoneypot[] }): ReactNode {
+  return <Card className="overflow-hidden p-0"><CardTitle className="p-5 pb-3.5">Removed honeypots</CardTitle><ul aria-label="Removed honeypots">{honeypots.map(({ instanceId, name, honeypotType, removedAt }) => <li key={instanceId} className="flex flex-wrap items-center gap-x-[22px] gap-y-1 border-t px-5 py-[13px]"><span className="inline-flex min-w-0 flex-[2_1_220px] items-center gap-2 [overflow-wrap:anywhere]"><Mark type={honeypotType} />{name}</span>
+    <span className="flex-[1_1_180px] text-sm text-text-muted">Removed <Time value={removedAt} short /></span><Link {...eventsLink({ instanceId, period: 'all' })} aria-label={`Events of ${name}`} className="link">Events</Link></li>)}</ul></Card>;
 }
 /** Whether it is running and whether it passed its checks are two different results. */
-function Panel({ honeypot }: { honeypot: Honeypot }): ReactNode {
+function Panel({ honeypot, operations }: { honeypot: Honeypot; operations: Operations }): ReactNode {
   const { instanceId, name, honeypotType } = honeypot, week = useCurrentWeek();
   return <Card className="overflow-hidden p-0"><div aria-hidden className="h-[5px]" style={{ background: honeypotColor(honeypotType) }} /><div className="grid gap-[22px] p-5">
-    <div className="flex items-start justify-between gap-4"><div className="min-w-0"><h2 className="font-display text-[26px] leading-tight font-[650] [overflow-wrap:anywhere]"><Link to={`/honeypots/${encodeURIComponent(instanceId)}`} className="rounded hover:underline">{name}</Link></h2><p className="mt-1 text-text-muted">{TYPES[honeypotType]?.role ?? honeypotType}</p></div><StatusBadge {...operationalStatus(honeypot)} /></div>
+    <div className="flex items-start justify-between gap-4"><div className="min-w-0"><h2 className="font-display text-[26px] leading-tight font-[650] [overflow-wrap:anywhere]"><Link to={`/honeypots/${encodeURIComponent(instanceId)}`} className="rounded hover:underline">{name}</Link></h2><p className="mt-1 text-text-muted">{honeypotRole(honeypot)}</p></div><StatusBadge {...operationalStatus(honeypot)} /></div>
+    <HoneypotControls honeypot={honeypot} operations={operations} />
     <QueryView query={week} loading="h-72">{(data) => <Activity week={data} instanceId={instanceId} type={honeypotType} />}</QueryView>
     <Checks instanceId={instanceId} name={name} /><LastEvent instanceId={instanceId} /></div></Card>;
 }
@@ -55,18 +65,19 @@ function LastEvent({ instanceId }: { instanceId: string }): ReactNode {
 }
 
 export function HoneypotPage(): ReactNode {
-  const { instanceId = '' } = useParams(), query = useHoneypot(instanceId);
+  const { instanceId = '' } = useParams(), query = useHoneypot(instanceId), name = useHoneypotName()(instanceId), removed = useHoneypots().data?.removed.some((honeypot) => honeypot.instanceId === instanceId), operations = useOperations();
+  if (removed) return <><PageHeader key="removed" title={`${name} was removed`} subtitle="It records nothing any more. Its events, alerts and assessments stay." /><Link {...eventsLink({ instanceId, period: 'all' })} className="link justify-self-start">See its events</Link><BackLink to="/honeypots">All honeypots</BackLink></>;
   if (query.error instanceof ApiError && query.error.status === 404) return <><PageHeader title="Honeypot not found" subtitle="No honeypot has this address." /><BackLink to="/honeypots">All honeypots</BackLink></>;
   // The title is only known once the honeypot is loaded, so the header is mounted with it.
   if (!query.data || query.isError) return <><PageHeader key="waiting" title="Honeypot" /><Card>{query.isError ? <QueryView query={query}>{() => null}</QueryView> : <LoadingState className="h-96" />}</Card></>;
   const honeypot = query.data, health = honeypotHealth(honeypot), { honeypotType } = honeypot;
   return <><BackLink to="/honeypots">All honeypots</BackLink>
-    <PageHeader key="loaded" title={honeypot.name} subtitle={TYPES[honeypotType]?.role} actions={<StatusBadge {...operationalStatus(honeypot)} />} />
-    <div className="flex flex-wrap items-start gap-5"><Card className="flex-[1_1_420px] overflow-hidden p-0"><div aria-hidden className="h-[5px]" style={{ background: honeypotColor(honeypotType) }} /><div className="grid gap-[22px] p-5"><CurrentActivity honeypot={honeypot} /><LastEvent instanceId={instanceId} /></div></Card>
+    <PageHeader key="loaded" title={honeypot.name} subtitle={honeypotRole(honeypot)} actions={<StatusBadge {...operationalStatus(honeypot)} />} />
+    <div className="flex flex-wrap items-start gap-5"><Card className="flex-[1_1_420px] overflow-hidden p-0"><div aria-hidden className="h-[5px]" style={{ background: honeypotColor(honeypotType) }} /><div className="grid gap-[22px] p-5"><HoneypotControls honeypot={honeypot} operations={operations} />{operations.error}<CurrentActivity honeypot={honeypot} /><LastEvent instanceId={instanceId} /></div></Card>
       <Card className="flex-[1_1_420px]"><CardTitle className="mb-2">Details</CardTitle><Facts items={[
         ['Status', <><StatusText {...health} /><span className="block text-sm text-text-muted">{health.detail}</span></>], ['Instance ID', honeypot.instanceId], ['Type', TYPES[honeypotType]?.name ?? honeypotType], ['Expected services', services(honeypot)],
         ['Address', honeypot.connection.host], ['Network', honeypot.connection.network ?? 'Not available'],
-        ['Management', honeypot.managementMode === 'managed' ? 'Managed by this project' : 'External'], ['Event source', honeypot.sourceId], ['Last assessed', honeypot.statusAsOf ? <Time value={honeypot.statusAsOf} both /> : 'Never']]} /></Card></div>
+        ['Management', honeypot.managementMode === 'managed' ? 'Managed by this project' : 'External'], ['Event source', honeypot.sourceId], ['Last assessed', honeypot.latestAssessment?.completedAt ? <Time value={honeypot.latestAssessment.completedAt} both /> : 'Never']]} /></Card></div>
     <Card><div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1"><CardTitle>Latest assessment</CardTitle><Link to={assurance(instanceId)} className="link">Open in assurance</Link></div><LatestReport instanceId={instanceId} /></Card></>;
 }
 function CurrentActivity({ honeypot: { instanceId, honeypotType } }: { honeypot: Honeypot }): ReactNode {

@@ -1,4 +1,4 @@
-import type { ActivityReport, AlertDetails, AlertPage, AssessmentRequest, Comparison, Correlations, DetectionRule, EventActivity, EventDetails, EventFilters, EventPage, Honeypot, Overview, PastAssessment, RawEvent, Report, RuleRevision, Session, SourceActivity, Week } from './types';
+import type { ActivityReport, AlertDetails, AlertPage, AssessmentRequest, Comparison, Correlations, DetectionRule, EventActivity, EventDetails, EventFilters, EventPage, Honeypot, HoneypotAction, HoneypotList, HoneypotOperation, HoneypotTemplates, Overview, PastAssessment, RawEvent, Report, Retention, RetentionSetting, RuleRevision, Session, SourceActivity, Week } from './types';
 
 /** `code` is the API's fixed error code, or `unreachable` if there was no usable answer. */
 export class ApiError extends Error {
@@ -93,8 +93,14 @@ export class ApiClient {
   /** Refused with `settings_changed` if `baseRevisionId` is no longer in use. */
   saveRule(key: string, settings: Pick<RuleRevision, 'enabled' | 'threshold' | 'windowSeconds'> & { baseRevisionId: string }): Promise<Omit<DetectionRule, 'alerts'>> { return this.request('PUT', `/detection-rules/${id(key)}`, settings); }
 
-  honeypots(background = false): Promise<{ items: Honeypot[] }> { return this.get('/honeypots', {}, background); }
-  honeypot(instanceId: string): Promise<Honeypot> { return this.get(`/honeypots/${id(instanceId)}`); }
+  honeypots(background = false): Promise<HoneypotList> { return this.get('/honeypots', {}, background); }
+  honeypot(instanceId: string, background = false): Promise<Honeypot> { return this.get(`/honeypots/${id(instanceId)}`, {}, background); }
+  honeypotTemplates(): Promise<HoneypotTemplates> { return this.get('/honeypot-templates'); }
+  /** The latest for all honeypots, including one that is still being created. */
+  honeypotOperations(): Promise<{ items: HoneypotOperation[] }> { return this.get('/honeypot-operations', {}, true); }
+  /** These two record what is wanted. The runner on the Docker host carries it out. */
+  createHoneypot(template: string, name: string): Promise<HoneypotOperation> { return this.request('POST', '/honeypots', { template, name }); }
+  requestOperation(instanceId: string, action: HoneypotAction): Promise<HoneypotOperation> { return this.request('POST', `/honeypots/${id(instanceId)}/operations`, { action }); }
   latestReport(instanceId: string, background = false): Promise<{ report: Report | null }> { return this.get(`/honeypots/${id(instanceId)}/assessments/latest`, {}, background); }
   assessments(instanceId: string, query: Query, background = false): Promise<{ items: PastAssessment[]; nextBefore: string | null }> { return this.get(`/honeypots/${id(instanceId)}/assessments`, query, background); }
   report(assessmentId: string): Promise<Report> { return this.get(`/assessments/${id(assessmentId)}`); }
@@ -102,6 +108,10 @@ export class ApiClient {
   /** Records that an assessment is wanted. It does not start one. */
   requestAssessment(instanceId: string): Promise<AssessmentRequest> { return this.request('POST', `/honeypots/${id(instanceId)}/assessment-requests`); }
   latestRequest(instanceId: string): Promise<{ request: AssessmentRequest | null }> { return this.get(`/honeypots/${id(instanceId)}/assessment-requests/latest`, {}, true); }
+
+  retention(): Promise<Retention> { return this.get('/retention'); }
+  /** Refused with `settings_changed` if `baseRevisionId` is no longer in use. */
+  saveRetention(baseRevisionId: string, keepDays: number | null): Promise<RetentionSetting> { return this.request('PUT', '/retention', { baseRevisionId, keepDays }); }
 }
 export const api = new ApiClient();
 
@@ -115,6 +125,9 @@ const MESSAGES: Readonly<Record<string, string>> = {
   export_too_large: 'More than 10,000 events match. Narrow the filters, then try again.',
   nothing_to_export: 'No event matches any more.',
   export_in_progress: 'Another export is running. Wait until it is finished, then try again.',
+  operation_in_progress: 'Another change to this honeypot is not finished yet. Wait for it, then try again.',
+  honeypot_limit_reached: 'No more honeypots can be added. Remove one of the added ones first.',
+  name_in_use: 'Another honeypot already has this name.',
   forbidden: 'Your account is not allowed to see this.',
 };
 export const errorMessage = (error: unknown): string => MESSAGES[error instanceof ApiError ? error.code : ''] ?? 'The server could not complete the request. Try again.';

@@ -10,9 +10,11 @@ import { RULES, ruleByKey, settingsSchemaFor, type Rule } from '../intelligence/
 import { MAX_COUNT, type EventRepository, type EventSearch } from '../intelligence/events.js';
 import type { AnalysisFilter } from '../intelligence/filters.js';
 import type { IntelligenceRepository } from '../intelligence/repository.js';
-import { listHoneypots } from './honeypots.js';
-import { alertCorrelationsQuery, alertsQuery, ApiError, comparisonQuery, correlationsQuery, emptyQuery, encodeCursor, eventActivityQuery, eventsQuery, exportBody, historyQuery, idSchema, MAX_REPORT_MS,
-  overviewQuery, parse, reportQuery, ruleSettingsBody, toFilter, weekQuery } from './validation.js';
+import { MAX_ADDED_HONEYPOTS, TEMPLATES } from '../honeypots/templates.js';
+import type { RetentionRepository } from '../retention/repository.js';
+import { listHoneypots, type HoneypotOperations } from './honeypots.js';
+import { alertCorrelationsQuery, alertsQuery, ApiError, comparisonQuery, correlationsQuery, emptyQuery, encodeCursor, eventActivityQuery, eventsQuery, exportBody, historyQuery, honeypotActionBody, idSchema, MAX_REPORT_MS, newHoneypotBody,
+  overviewQuery, parse, reportQuery, retentionBody, ruleSettingsBody, toFilter, weekQuery } from './validation.js';
 
 export interface WebServices {
   statistics: Pick<IntelligenceRepository, 'statistics' | 'activity'>;
@@ -23,15 +25,17 @@ export interface WebServices {
   correlation: Pick<CorrelationRepository, 'correlate'>;
   settings: Pick<DetectionSettingsRepository, 'current' | 'history' | 'update'>;
   assurance: Pick<AssuranceManagement, 'listInstances' | 'requestAssessment' | 'getRequest' | 'getLatestRequest' | 'getReport' | 'getLatestReport' | 'listHistory' | 'compare'>;
+  operations: HoneypotOperations;
+  retention: Pick<RetentionRepository, 'current' | 'preview' | 'lastRun' | 'update'>;
 }
 export type Audit = (response: Response, action: string, details: Record<string, string>) => void;
 
 const HOURLY_RANGE_MS = 3 * 86_400_000, HOUR_MS = 3_600_000, STRIP_HOURLY_MS = 8 * 86_400_000;
 export const MAX_EXPORT_ROWS = 10_000;
-const RECENT_ALERTS = 5, MAX_BREAKDOWN = 20, MAX_EVIDENCE = 100, MAX_REVISIONS = 50;
+const RECENT_ALERTS = 5, MAX_BREAKDOWN = 20, MAX_EVIDENCE = 100, MAX_REVISIONS = 50, MAX_OPERATIONS = 20;
 
 /** Every route here is mounted behind authentication, the role check and CSRF protection. */
-export function createRoutes({ statistics, events, insights, reports, alerts, correlation, settings, assurance }: WebServices, audit: Audit, now: () => number): Router {
+export function createRoutes({ statistics, events, insights, reports, alerts, correlation, settings, assurance, operations, retention }: WebServices, audit: Audit, now: () => number): Router {
   const router = Router();
   const found = <T>(value: T | null): T => { if (value === null) throw new ApiError(404, 'not_found'); return value; };
 
@@ -54,7 +58,7 @@ export function createRoutes({ statistics, events, insights, reports, alerts, co
     const bucket = hourly ? 'hour' : 'day';
     const period = { from: query.from, to: query.to, includeTestActivity: query.includeTestActivity };
     const totals = await statistics.statistics(filter), points = await statistics.activity(filter, bucket, query.timeZone), { failedLogins, sources } = await insights.highlights(filter);
-    const recent = await alerts.list(period, RECENT_ALERTS), honeypots = await listHoneypots(assurance, now());
+    const recent = await alerts.list(period, RECENT_ALERTS), honeypots = await listHoneypots(assurance, await operations.registered(), now());
     const breakdown = (kind: string): Array<{ value: string | null; count: number }> => totals.breakdown.filter((b) => b.kind === kind)
       .map(({ value, count }) => ({ value, count: Number(count) })).sort((a, b) => b.count - a.count).slice(0, MAX_BREAKDOWN);
     response.json({ from: query.from ?? null, to: query.to ?? null, includesTestActivity: query.includeTestActivity,
@@ -183,11 +187,46 @@ export function createRoutes({ statistics, events, insights, reports, alerts, co
 
   router.get('/honeypots', async (request, response) => {
     parse(emptyQuery, request.query);
-    response.json({ items: await listHoneypots(assurance, now()) });
+    const registered = await operations.registered();
+    // Events of a removed honeypot stay, so its name is still needed.
+    response.json({ items: await listHoneypots(assurance, registered, now()), removed: registered.filter(({ removedAt }) => removedAt !== null).map(({ instanceId, name, honeypotType, removedAt }) => ({ instanceId, name, honeypotType, removedAt })) });
+  });
+  /** Both of these only record what is wanted. The runner on the Docker host carries it out, because the website has no access to Docker. */
+  router.post('/honeypots', async (request, response) => {
+    parse(emptyQuery, request.query);
+    const { template, name } = parse(newHoneypotBody, request.body), operation = await operations.create(template, name);
+    audit(response, 'honeypot creation requested', { operationId: operation.operationId, instanceId: operation.instanceId, template });
+    response.status(202).json(operation);
+  });
+  router.post('/honeypots/:id/operations', async (request, response) => {
+    parse(emptyQuery, request.query);
+    const { action } = parse(honeypotActionBody, request.body), operation = await operations.request(request.params.id, action);
+    audit(response, `honeypot ${action} requested`, { operationId: operation.operationId, instanceId: operation.instanceId });
+    response.status(202).json(operation);
+  });
+  router.get('/honeypot-templates', async (request, response) => {
+    parse(emptyQuery, request.query);
+    response.json({ items: TEMPLATES, limit: MAX_ADDED_HONEYPOTS, used: (await operations.registered()).filter(({ template, removedAt }) => template !== null && removedAt === null).length });
+  });
+  /** The latest requests for all honeypots, including one that is still being created. */
+  router.get('/honeypot-operations', async (request, response) => {
+    parse(emptyQuery, request.query);
+    response.json({ items: await operations.list(MAX_OPERATIONS) });
+  });
+  router.get('/retention', async (request, response) => {
+    parse(emptyQuery, request.query);
+    response.json({ current: await retention.current(), ...await retention.preview(), lastRun: await retention.lastRun() });
+  });
+  router.put('/retention', async (request, response) => {
+    parse(emptyQuery, request.query);
+    const { baseRevisionId, keepDays } = parse(retentionBody, request.body), updated = await retention.update(baseRevisionId, keepDays);
+    if (!updated) throw new ApiError(409, 'settings_changed');
+    if (updated.revisionId !== baseRevisionId) audit(response, 'automatic deletion changed', { revisionId: updated.revisionId, keepDays: String(updated.keepDays ?? 'forever') });
+    response.json(updated);
   });
   router.get('/honeypots/:id', async (request, response) => {
     parse(emptyQuery, request.query);
-    response.json(found((await listHoneypots(assurance, now())).find((honeypot) => honeypot.instanceId === request.params.id) ?? null));
+    response.json(found((await listHoneypots(assurance, await operations.registered(), now())).find((honeypot) => honeypot.instanceId === request.params.id) ?? null));
   });
 
   router.post('/honeypots/:id/assessment-requests', async (request, response) => {

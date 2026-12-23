@@ -2,7 +2,8 @@
 
   python infrastructure/demo/present.py
 
-It starts the laboratory, opens the website and carries out the assessments requested there, like assess.py --watch.
+It starts the laboratory, opens the website and carries out what is requested there, like assess.py --watch: assessments, and starting,
+stopping, creating and removing honeypots. A honeypot that was stopped on the website stays stopped.
 The menu can send the demo attack. Nothing is attacked or stopped unless you choose it. See docs/demo.md.
 """
 import os
@@ -17,14 +18,10 @@ import webbrowser
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "infrastructure" / "assurance"))
 import assess  # noqa: E402
+manage = assess.manage
 
 SITE = "http://127.0.0.1:3100"
-COMPOSE = ["docker", "compose", "-f", "infrastructure/compose.yaml", "-f", "infrastructure/compose.dual.yaml", "--profile", "*"]
-# In this order, so that the collectors start when everything they need is ready.
-GROUPS = [("Database and queue", ["postgres", "rabbitmq"]),
-          ("Backend, website and honeypots", ["backend-ingestion", "raw-event-worker", "web-api", "cowrie", "opencanary"]),
-          ("Collectors", ["fluent-bit-ingestion", "fluent-bit-opencanary-ingestion"])]
-SERVICES = [service for _, group in GROUPS for service in group]
+LAB = assess.Lab()
 ERRORS = (RuntimeError, ValueError, KeyError, OSError, subprocess.TimeoutExpired)
 # In the order in which an event passes through them.
 PARTS = {"cowrie": "Cowrie honeypot, a fake SSH server", "opencanary": "OpenCanary honeypot, a fake web and FTP server",
@@ -33,7 +30,7 @@ PARTS = {"cowrie": "Cowrie honeypot, a fake SSH server", "opencanary": "OpenCana
          "raw-event-worker": "Worker that stores events and raises alerts", "postgres": "Database with all events and results",
          "web-api": "Website"}
 AREAS = {"health": "Does the honeypot work?", "network": "Is it isolated?", "configuration": "Is it locked down?", "pipeline": "Are its events collected?"}
-# One assessment at a time, whether it was requested on the website or here.
+# One assessment or change to a honeypot at a time, whether it was requested on the website or here.
 ASSESSING = threading.Lock()
 MENU = """
   1  Send the password attack
@@ -44,12 +41,12 @@ MENU = """
      Different rules raise 7 alerts, 4 of them with high severity.
      Cowrie only simulates a system, so nothing is really downloaded or run.
   3  Run the live tests, about 1 minute
-     Lists the parts of the system, then tests both honeypots with 15 checks each.
+     Lists the parts of the system, then tests each running honeypot with 15 checks.
      Follows a real test event from the honeypot to the database and times it.
   4  Open the website
      Opens it in the browser again, for example after closing the tab.
   5  Finish
-     Stops carrying out assessments, then asks whether to stop the laboratory.
+     Stops carrying out requests from the website, then asks whether to stop the laboratory.
 """
 
 
@@ -76,28 +73,47 @@ def start_docker():
         raise RuntimeError("Docker is not running. Open Docker Desktop, wait until it is ready, then try again.")
 
 
+def bring_up(title, services):
+    print(f"{title} ... ", end="", flush=True)
+    try:
+        LAB.compose("up", "-d", "--no-deps", "--no-build", "--wait", *services)
+    except RuntimeError:
+        print("failed")
+        raise
+    print("ready")
+
+
 def start():
-    for title, services in GROUPS:
-        print(f"{title} ... ", end="", flush=True)
-        result = run(*COMPOSE, "up", "-d", "--no-deps", "--no-build", "--wait", *services)
-        if result.returncode:
-            print("failed")
-            raise RuntimeError(result.stderr.strip()[-600:] or "Docker Compose failed.")
-        print("ready")
+    """In this order, because the database knows which honeypots should run, and so that the collectors start when everything they need is ready."""
+    bring_up("Database and queue", ["postgres", "rabbitmq"])
+    wanted, _ = manage.wanted(LAB)
+    honeypots = [honeypot for honeypot, _ in LAB.everything().values() if honeypot in wanted]
+    bring_up("Backend, website and honeypots", ["backend-ingestion", "raw-event-worker", "web-api", *honeypots])
+    if collectors := [service for service in wanted if service not in honeypots]:
+        bring_up("Collectors", collectors)
 
 
 def status():
-    running = run(*COMPOSE, "ps", "--status", "running", "--services").stdout.split()
-    missing = [service for service in SERVICES if service not in running]
+    running = LAB.compose("ps", "--status", "running", "--services").decode().split()
+    wanted, idle = manage.wanted(LAB)
+    parts = dict(PARTS)
+    names = {honeypot["instanceId"]: honeypot["name"] for honeypot in manage.command(LAB, "list")}
+    for instance_id in LAB.added():
+        honeypot, collector = LAB.services(instance_id)
+        parts.update({honeypot: f"Honeypot '{names.get(instance_id, instance_id)}', added on the website", collector: f"Collector that sends the events of '{names.get(instance_id, instance_id)}'"})
+    services = [service for service in parts if service not in idle]
+    missing = [service for service in services if service not in running]
     try:
         with urllib.request.urlopen(urllib.request.Request(SITE, headers={"Accept": "text/html"}), timeout=10) as response:
             website = response.status == 200
     except OSError:
         website = False
     print()
-    for service, part in PARTS.items():
-        print(f"  {'NOT RUNNING' if service in missing else 'running':<13}{part}")
-    print(f"\nServices: {len(SERVICES) - len(missing)} of {len(SERVICES)} running")
+    for service, part in parts.items():
+        print(f"  {'NOT RUNNING' if service in missing else 'running' if service in running else 'stopped':<13}{part}")
+    print(f"\nServices: {len(services) - len(missing)} of {len(services)} running")
+    if idle:
+        print("The stopped ones were stopped or removed on the website.")
     print(f"Website:  {'ready' if website else 'not available'} at {SITE}", flush=True)
     if missing or not website:
         print("Finish and start this program again: it starts whatever is missing.")
@@ -105,16 +121,16 @@ def status():
 
 
 def carry_out_requests(finished):
-    """Look for assessments requested on the website until finished is set. One that has begun is completed first."""
-    lab, available = assess.Lab(), True
+    """Do what is requested on the website until finished is set. Something that has begun is completed first."""
+    available = True
     while not finished.is_set():
         try:
             with ASSESSING:
-                assess.process_requests(lab, 6)
+                assess.carry_out(LAB, 6)
             available = True
         except ERRORS:
             if available:
-                print("Assessment requests cannot be read; trying again.", flush=True)
+                print("Requests from the website cannot be read or carried out; trying again.", flush=True)
             available = False
         finished.wait(assess.WATCH_SECONDS)
 
@@ -149,12 +165,13 @@ def live_tests():
     print("The parts of the system")
     if not status():
         return
-    lab = assess.Lab()
-    for number, instance_id in enumerate(lab.honeypots, 1):
-        print(f"\n{'=' * 70}\nTest {number} of {len(lab.honeypots)}: {PARTS[lab.honeypots[instance_id][0]]}\nTesting, about 30 seconds ...", flush=True)
+    wanted, _ = manage.wanted(LAB)
+    honeypots = [(instance_id, honeypot) for instance_id, (honeypot, _) in LAB.everything().items() if honeypot in wanted]
+    for number, (instance_id, service) in enumerate(honeypots, 1):
+        print(f"\n{'=' * 70}\nTest {number} of {len(honeypots)}: {PARTS.get(service, instance_id)}\nTesting, about 30 seconds ...", flush=True)
         try:
             with ASSESSING:
-                report = assess.assess(lab, instance_id)
+                report = assess.assess(LAB, instance_id)
         except ERRORS as error:
             print(f"The test did not finish: {error if isinstance(error, RuntimeError) else type(error).__name__}")
             continue
@@ -166,6 +183,9 @@ def attack(script, expected):
     """Returns when the attack ended, or None if it failed."""
     # An assessment that started now could label the attack as a test.
     with ASSESSING:
+        if manage.state(LAB, "cowrie") != "running":
+            print("The attack needs the Cowrie laboratory honeypot, which is stopped. Start it on the website's Honeypots page.")
+            return None
         result = subprocess.run([sys.executable, str(ROOT / "infrastructure" / "demo" / script)], cwd=ROOT)
     if result.returncode:
         print("The attack did not finish. Finish and start this program again.")
@@ -215,7 +235,7 @@ def main():
     runner.start()
     try:
         webbrowser.open(SITE)
-        print("\nReady. Sign in on the website. Assessments requested there are carried out while this window is open.")
+        print("\nReady. Sign in on the website. What is requested there, such as assessments, is carried out while this window is open.")
         menu()
         stop = input("Stop the laboratory too? All data is kept. [y/N] ").strip().lower() == "y"
     except (EOFError, KeyboardInterrupt):
@@ -227,8 +247,7 @@ def main():
         runner.join()
     if stop:
         print("Stopping the laboratory ...", flush=True)
-        if run(*COMPOSE, "stop", "--timeout", "30").returncode:
-            raise RuntimeError("The laboratory could not be stopped.")
+        LAB.compose("stop", "--timeout", "30")
     print("The laboratory is stopped." if stop else "The laboratory is still running.")
 
 

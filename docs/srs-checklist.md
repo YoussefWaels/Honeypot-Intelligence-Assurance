@@ -9,12 +9,12 @@ The state of all 67 requirements of the Software Requirements Specification on 2
 
 | Priority | Total | Done | Partly | Postponed | Not done |
 | --- | --- | --- | --- | --- | --- |
-| Must Have | 48 | 39 | 3 | 6 | 0 |
-| Should Have | 17 | 8 | 3 | 3 | 3 |
-| Could Have | 2 | 0 | 0 | 0 | 2 |
-| **Total** | 67 | 47 | 6 | 9 | 5 |
+| Must Have | 48 | 40 | 3 | 5 | 0 |
+| Should Have | 17 | 10 | 3 | 3 | 1 |
+| Could Have | 2 | 1 | 0 | 0 | 1 |
+| **Total** | 67 | 51 | 6 | 8 | 2 |
 
-**The main gap.** Six Must Have requirements are postponed: registering and removing honeypots, and all of the experiment management. The SRS counts them as required for the MVP, so the reduced scope needs the agreement of whoever accepts the project.
+**The main gap.** Five Must Have requirements are postponed: registering honeypots that run elsewhere, and the four for experiment management. The SRS counts them as required for the MVP, so the reduced scope needs the agreement of whoever accepts the project.
 
 ## 1. Platform access
 
@@ -27,15 +27,15 @@ The state of all 67 requirements of the Software Requirements Specification on 2
 
 | ID | Requirement | Priority | State | Evidence or what is missing |
 | --- | --- | --- | --- | --- |
-| HM-FR-01 | Register existing instances | Must | Postponed | Only the two laboratory honeypots can be registered, with the [`register-lab` command](assurance.md#registry-and-stored-results) |
+| HM-FR-01 | Register existing instances | Must | Postponed | Honeypots created from a template are registered automatically. Of the existing ones, only the two of the laboratory can be registered, with the [`register-lab` command](assurance.md#registry-and-stored-results) |
 | HM-FR-02 | Validate configuration and test connectivity | Must | Done | [Assessment](assurance.md#checks). An unreachable honeypot is shown as unavailable |
 | HM-FR-03 | List of all instances | Must | Done | [Honeypots page](frontend.md#pages) |
 | HM-FR-04 | Details without secrets | Must | Done | Type, address, management mode, status and last assessment. Secrets cannot be entered in the registry |
 | HM-FR-05 | Operational status | Must | Done | [Healthy, warnings, unavailable and unknown](frontend.md#what-the-statuses-mean), updated by each assessment |
 | HM-FR-06 | Update integration settings | Should | Postponed | |
-| HM-FR-07 | Start, stop and restart managed instances | Should | Not done | Done with [Docker commands](setup.md#start). The website has no access to Docker on purpose |
-| HM-FR-08 | Deploy from templates | Could | Not done | |
-| HM-FR-09 | Remove a registration | Must | Postponed | |
+| HM-FR-07 | Start, stop and restart managed instances | Should | Done | [On the website](honeypot-management.md#actions). It has no access to Docker; the runner on the host carries it out |
+| HM-FR-08 | Deploy from templates | Could | Done | [Four templates](honeypot-management.md#templates), at most 2 added honeypots |
+| HM-FR-09 | Remove a registration | Must | Done | [On the website](honeypot-management.md#actions). Events, alerts and assessments stay |
 
 ## 3. Integration and data collection
 
@@ -108,15 +108,15 @@ The state of all 67 requirements of the Software Requirements Specification on 2
 | NFR-SEC-02 | Isolate the honeypots | Must | Done | [Tested](validation.md#results) |
 | NFR-SEC-03 | Encrypted communication | Must | Done | Collectors use HTTPS and reject untrusted certificates. The website uses plain HTTP and is reachable only from this computer |
 | NFR-SEC-04 | Untrusted data is only data | Must | Done | Hostile event content was tested in the API and in a real browser |
-| NFR-SEC-05 | Audit records | Should | Partly | Sign-ins, raw views, exports, settings changes and assessment requests are logged with time and user ID, but only in the container log, which is rotated |
+| NFR-SEC-05 | Audit records | Should | Partly | Sign-ins, raw views, exports, settings changes and requests are logged with time and user ID, but only in the container log, which is rotated |
 | NFR-PERF-01 | 10 events per second, 95% stored within 5 seconds | Must | Done | [100% within 1.01 seconds](validation.md#results) |
 | NFR-PERF-02 | 95% of requests within 3 seconds | Should | Done | [100% within 2.52 seconds](validation.md#website-speed-nfr-perf-02) |
 | NFR-REL-01 | One honeypot fails | Must | Done | [Tested](validation.md#results) |
 | NFR-REL-02 | Resume after connection failures | Must | Done | [Nothing lost in outages of up to 2 minutes](validation.md#stopped-services-nfr-rel-02). Longer ones were not tested. Assessments report gaps |
 | NFR-REL-03 | Backup and restore | Should | Done | [Tested](backup.md#tested-on-23-december-2026) on a clean copy |
-| NFR-DATA-01 | Traceable, unchanged records | Must | Done | The application cannot change or delete stored raw events, and each normalized event points to its own |
+| NFR-DATA-01 | Traceable, unchanged records | Must | Done | The application cannot change stored raw events, and each normalized event points to its own. Only [automatic deletion](retention.md) removes old ones, and never those that support an alert |
 | NFR-DATA-02 | Consistent time | Must | Done | Stored in UTC, with the original timestamp kept |
-| NFR-DATA-03 | Retention periods | Should | Not done | Events are kept forever |
+| NFR-DATA-03 | Retention periods | Should | Done | [Automatic deletion](retention.md) after 30 to 365 days. Off until someone chooses a period |
 | NFR-USE-01 | Consistent interface for the main workflows | Must | Partly | Reviewing events and assessments work on the website. Registering is a [setup command](setup.md#install), for the laboratory's honeypots only |
 | NFR-USE-02 | Clear error messages | Should | Done | [Website](frontend.md) and [setup guide](setup.md#problems) |
 | NFR-MAINT-01 | Independent adapters | Must | Done | [Common interface](event-normalization.md) with separate tests |
@@ -129,8 +129,7 @@ The postponed requirements. Phase 9 was skipped, so none of this exists in the c
 
 | Priority | Requirement | What exists already |
 | --- | --- | --- |
-| Must | HM-FR-01 Register existing honeypots | A setup command for the two laboratory honeypots only |
-| Must | HM-FR-09 Remove a registration and keep its events | Nothing |
+| Must | HM-FR-01 Register existing honeypots | A setup command for the two laboratory honeypots, and the registration of honeypots created from a template |
 | Must | EM-FR-01 Create and update experiments | Nothing |
 | Must | EM-FR-02 Select registered honeypots for an experiment | Nothing |
 | Must | EM-FR-03 Record an experiment's status and time period | Nothing |
@@ -139,4 +138,4 @@ The postponed requirements. Phase 9 was skipped, so none of this exists in the c
 | Should | EM-FR-05 Experiment notes and manual links | Nothing |
 | Should | EM-FR-06 Compare experiments | Nothing |
 
-All of them need a database migration and new permissions for the website's database role. Registering a honeypot also needs a safe way to issue its collector's credentials, which are now created on the host and are out of the website's reach.
+All of them need a database migration and new permissions for the website's database role. Registering a honeypot that runs elsewhere also needs a safe way to hand over its collector's credentials.
