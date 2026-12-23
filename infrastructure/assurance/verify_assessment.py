@@ -45,11 +45,14 @@ class IsolatedLab(Lab):
     honeypots: dict = field(default_factory=lambda: {"cowrie-lab": ("cowrie", "fluent-bit-ingestion")})
     worker: str = "worker"
 
-    def command(self, *arguments, directory=None):
+    def added(self):
+        return []
+
+    def command(self, *arguments, directory=None, module="assurance"):
         if directory:
             docker("exec", CLI, "rm", "-rf", "/run/assurance")
             docker("cp", f"{directory}/.", f"{CLI}:/run/assurance")
-        return subprocess.run(["docker", "exec", CLI, "node", "dist/modules/assurance/cli.js", *arguments], capture_output=True, timeout=120)
+        return subprocess.run(["docker", "exec", CLI, "node", f"dist/modules/{module}/cli.js", *arguments], capture_output=True, timeout=120)
 
 
 def labelled(service):

@@ -37,7 +37,8 @@ else:
     os.replace(temporary, credential)
 expected = existing + [{'id': 'opencanary-lab', 'type': 'opencanary', 'tokenSha256': hashlib.sha256(token.encode()).hexdigest()}]
 if registry.exists():
-    if json.loads(registry.read_text()) != expected:
+    # Honeypots that were added on the website come after these.
+    if json.loads(registry.read_text())[:len(expected)] != expected:
         raise SystemExit('Existing dual source registry does not match credentials')
 else:
     temporary = directory / 'sources-dual.json.tmp'
