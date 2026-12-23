@@ -20,9 +20,10 @@ docker compose -f infrastructure/compose.yaml --profile web up -d --no-deps --wa
 | Overview | When attackers came, what needs a look, weekly numbers, events by honeypot, latest assessments and breakdowns |
 | Events | Explorer with all filters, list and timeline, event details, raw event and CSV export |
 | Alerts | List with filters, one page per alert, and the detection rules |
-| Honeypots | Activity, services and latest assessment of each honeypot, and a details page. View only |
+| Honeypots | Activity, services and latest assessment of each honeypot, and a details page. Start, stop, restart, create and remove honeypots |
 | Assurance | Latest result of each honeypot, requesting an assessment, history, full reports and comparison |
 | Report | Summary of one period to print or save as PDF |
+| Settings | How long events are kept |
 
 Test activity is left out unless you include it. A notice is then shown, and test events are labelled **Test**. Missing values are shown as "Not available". Times are shown in local time; the switch in the top bar changes to UTC. Hours and days follow the same choice.
 
@@ -65,6 +66,16 @@ Open a rule to see what it looks for, what a match may mean and its latest 50 re
 
 Changes affect new analysis only. Existing alerts keep their settings, and past events are not checked again. If someone else changed the settings after you reviewed them, your change is refused and your values are kept for another review.
 
+### Honeypots
+
+Each honeypot can be started, stopped, restarted and removed, and **New honeypot** creates one from a template. Stopping and removing ask first. The page only records a request, so the runner must be active; while a request waits, the page shows the command that starts it. The page then follows the request by itself, every 3 seconds while it is open and visible, and says how it ended. [Managing honeypots](honeypot-management.md) explains the actions, templates and limits.
+
+Removed honeypots are listed below the others with a link to their events.
+
+### Settings
+
+Shows how many events each choice would delete. Nothing is deleted before **Delete old events**. See [automatic deletion](retention.md).
+
 ### Assurance
 
 Each honeypot shows its latest completed assessment: one cell per check, and the number of checks with each of the four statuses. **All checks** lists them by area for all honeypots side by side; open a row for its findings, evidence and recommendation. Checks that were not assessed are named, whatever the overall result.
@@ -100,6 +111,8 @@ Each status has a text label and its own icon, so it does not depend on color. G
 | Healthy | Assessed in the last 24 hours, available, and every check passed |
 | Warnings / Checks failed | Available, but the latest assessment had warnings or failures |
 | Unavailable | The honeypot or an expected service was not available |
+| Stopped | Stopped on the website. It records nothing until it is started again |
+| Not assessed since it started | It answered when it was started, but its checks have not run since |
 | Partly assessed | Available, but some checks could not be completed |
 | Outdated, Unknown, Not assessed | The current status is not known. Shown in grey with a dashed outline |
 
@@ -108,7 +121,7 @@ Each status has a text label and its own icon, so it does not depend on color. G
 - **Pages:** `default-src 'none'`, with scripts, styles, images, fonts and requests allowed only from the same server. There are no inline scripts or styles, and nothing loads from the internet. The three fonts are part of the build. The files are read into memory at start, so a request cannot reach other files.
 - **Before sign-in:** the application files can be read without a session. They contain no data. Every page then shows only the sign-in form until the API confirms a session.
 - **Session:** the session token stays in the `HttpOnly` cookie. The CSRF token is kept in memory and is fetched again after a reload. Nothing is written to browser storage.
-- **Expiry:** when the API refuses the session, or the idle or absolute limit passes, all loaded data is removed and the sign-in page explains why. The only timed requests follow a waiting or running assessment. They are marked so that the API does not extend the session, and an unattended page still signs out. Use **Refresh** for other new data.
+- **Expiry:** when the API refuses the session, or the idle or absolute limit passes, all loaded data is removed and the sign-in page explains why. The only timed requests follow a waiting or running assessment or change to a honeypot. They are marked so that the API does not extend the session, and an unattended page still signs out. Use **Refresh** for other new data.
 - **Addresses:** the browser address holds only the period, honeypot, severity, rule, order, view, test setting and event, alert or assessment IDs. Source IPs, event types and services stay in the browser's history entry, which survives a reload and Back but does not follow a link into a new tab. The page then says which filters are missing. Browsers may save history entries on disk to restore tabs. Session IDs and user names are in neither: related activity is requested by event ID.
 - **Captured data:** `Captured` in `src/components/captured.tsx` shows it as plain text, never as HTML or a link. Invisible, control and text-direction characters are written out, such as `\u{202e}`. Use it for every value from a honeypot.
 

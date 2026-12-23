@@ -2,22 +2,22 @@
 
 A demonstration of about 10 minutes on the running laboratory. It shows both halves of the project: **attack intelligence** (what did attackers do?) and **honeypot assurance** (can we trust the honeypots and the data?).
 
-**Step 3 stores real events.** The attacks and their alerts stay in the database and count as operational, because the platform cannot delete events. Use only this laboratory and the invented passwords.
+**Step 3 stores real events.** The attacks and their alerts stay in the database and count as operational, because only [old events](retention.md) can be deleted. Use only this laboratory and the invented passwords.
 
 ## The quick way
 
 Double-click `demo.cmd` in the repository folder, or run `python infrastructure/demo/present.py`. It needs the laboratory to be [installed](setup.md#install), and does the following:
 
 1. starts Docker Desktop and the laboratory if they are not running, and opens the website;
-2. carries out every assessment requested on the website while its window is open, so no second terminal is needed;
+2. carries out what is requested on the website while its window is open, such as assessments and [starting or creating honeypots](honeypot-management.md), so no second terminal is needed;
 3. shows a menu:
    - **1** sends the password attack;
    - **2** sends the break-in attack;
-   - **3** runs the live tests: it lists the parts of the system, assesses both honeypots and prints every check, the journey of a test event with its time, and a comparison of the honeypot's log with the database;
+   - **3** runs the live tests: it lists the parts of the system, assesses every running honeypot and prints every check, the journey of a test event with its time, and a comparison of the honeypot's log with the database;
    - **4** opens the website;
    - **5** finishes, and asks before it stops the laboratory.
 
-Expected: `Services: 9 of 9 running`, then the menu. Choose **3** and expect 15 of 15 checks passed for both honeypots. Sign in on the website, and continue with [the demo](#the-demo). In steps 3 and 7, choose **1** and **2** in the menu instead of typing the commands. If an attack would belong to the previous alerts, the menu says how long to wait.
+Expected: `Services: 9 of 9 running`, then the menu. Each honeypot added on the website counts two more, and a honeypot that was stopped there stays stopped. Choose **3** and expect 15 of 15 checks passed for each honeypot. Sign in on the website, and continue with [the demo](#the-demo). In steps 3 and 7, choose **1** and **2** in the menu instead of typing the commands. If an attack would belong to the previous alerts, the menu says how long to wait.
 
 The rest of this page also works without it.
 
@@ -37,13 +37,13 @@ docker compose --profile "*" ps
 
 Expected: the last command lists nine running services.
 
-**2. Start the assessment runner** in a second terminal in the same folder, and leave it open:
+**2. Start the runner** in a second terminal in the same folder, and leave it open:
 
 ```powershell
 python infrastructure/assurance/assess.py --watch
 ```
 
-Expected: `Waiting for assessment requests every 15 seconds. Press Ctrl+C to stop.`
+Expected: `Carrying out what is requested on the website. Press Ctrl+C to stop.`
 
 **3. Sign in** at <http://127.0.0.1:3100>. An unused session ends after 30 minutes.
 
@@ -71,7 +71,9 @@ python infrastructure/backup/backup.py create
 | 10 | Open **Assurance** and select **Request assessment** for Cowrie | "Waiting for the assessment runner", then "Assessment is running", then "Assessment finished", usually in about a minute | The website only records the request. The runner on the host carries it out, so the website needs no control over Docker |
 | 11 | Open **Full report** | 15 checks, all passed | Services, isolation, privileges, and one test event followed through every step. "Not assessed" is never shown as passed |
 | 12 | Go back and select **Compare with previous** | The checks of both assessments side by side | It shows what changed since the last time |
-| 13 | Open **Report**, choose 24 hours, **Print or save as PDF** | One document with the new alerts, counted by rule, and the state of both honeypots | Attack activity and assurance for one period |
+| 13 | Open **Honeypots**, select **New honeypot**, choose **Web server**, enter a name and create it | "Waiting for the runner", then "Creating", then "Created" after about 40 seconds. The new honeypot is listed as running | Honeypots come from prepared templates, each in its own closed network. The website only asks; the runner decides what is run |
+| 14 | Select **Stop**, then **Remove** on the new honeypot | Each asks first. The honeypot is then under **Removed honeypots** | Its events would stay. It is removed only after all of them were delivered |
+| 15 | Open **Report**, choose 24 hours, **Print or save as PDF** | One document with the new alerts, counted by rule, and the state of both honeypots | Attack activity and assurance for one period |
 
 Wait more than a minute before repeating the password attack, and more than 10 minutes before repeating the break-in. Activity that continues without a break belongs to the same alerts. After 20 failed logins within an hour, **Slow password guessing** raises an alert too. That is correct.
 
@@ -134,7 +136,8 @@ Never add `-v` to a Compose command, because it deletes the data.
 - **Can an attacker reach the database from a honeypot?** No connection from either honeypot succeeded in the tests, by name or address.
 - **Does a passed assessment mean the honeypot is secure?** No. It covers only the listed checks, and the report says so.
 - **Is this machine learning?** No. The rules are fixed and explainable, so every alert can be traced to its events. Machine learning is outside the scope of the requirements.
-- **What is missing?** Experiments, and registering and removing honeypots on the website. They are [future work](srs-checklist.md#future-work).
+- **How long are events kept?** Forever, unless **Settings** says otherwise. Events that support an alert are never deleted automatically.
+- **What is missing?** Experiments, and registering honeypots that run elsewhere. They are [future work](srs-checklist.md#future-work).
 
 ## If something goes wrong
 
@@ -143,6 +146,6 @@ Never add `-v` to a Compose command, because it deletes the data.
 | `no configuration file provided` | Run the `$env:COMPOSE_FILE` line again in this terminal |
 | `Cowrie did not answer` | Start the laboratory again |
 | No alert after an attack | Check the lines that the command printed, and that the rules are switched on under **Detection rules** |
-| Assessment keeps waiting | The runner is not active. Start it again |
+| A request keeps waiting | The runner is not active. Start it again |
 | Signed out | Sign in again. Filters in the address are kept |
 | Anything else | [Problems](setup.md#problems) in the setup guide |

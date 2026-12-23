@@ -72,7 +72,13 @@ docker compose up -d --no-deps --wait fluent-bit-ingestion fluent-bit-opencanary
 
 Open <http://127.0.0.1:3100> and sign in. The website is reachable only from this computer.
 
-To run assessments requested on the website, leave the runner open in a second terminal:
+If honeypots were [added on the website](honeypot-management.md), start them too. It leaves out those that were stopped there:
+
+```powershell
+python infrastructure/honeypots/manage.py up
+```
+
+To carry out what is requested on the website, such as assessments and starting or stopping honeypots, leave the runner open in a second terminal:
 
 ```powershell
 python infrastructure/assurance/assess.py --watch
@@ -86,15 +92,18 @@ python infrastructure/assurance/assess.py cowrie-lab
 python infrastructure/assurance/assess.py opencanary-lab
 ```
 
-Nine services are running. Each assessment takes about half a minute, sends one labelled test event through the whole pipeline, and should end with 15 passed checks.
+Nine services are running, and two more for each added honeypot. Each assessment takes about half a minute, sends one labelled test event through the whole pipeline, and should end with 15 passed checks.
 
 ## Stop
 
 ```powershell
+python infrastructure/honeypots/manage.py stop
 docker compose --profile "*" stop
 ```
 
-All data is kept. Never add `-v` to a Compose command, because it deletes the volumes with all data.
+The first command stops the honeypots that were added on the website.
+
+All data is kept. Never add `-v` to a Compose command, because it deletes the volumes with all data. Never add `--remove-orphans` either: it deletes the containers of added honeypots.
 
 ## Update
 
@@ -122,7 +131,11 @@ To renew it, keep the old folder under another name, create a new certificate, a
 Rename-Item infrastructure/ingestion/secrets/tls-v2 "tls-until-$(Get-Date -Format yyyyMMdd-HHmmss)"
 python infrastructure/ingestion/generate_secrets.py --tls-only
 docker compose up -d --no-deps --force-recreate backend-ingestion fluent-bit-ingestion fluent-bit-opencanary-ingestion
+python infrastructure/honeypots/manage.py stop
+python infrastructure/honeypots/manage.py up
 ```
+
+The last two commands restart the collectors of honeypots that were added on the website, so that they read the new certificate. Without such honeypots they do nothing.
 
 Then run an assessment to confirm that events arrive.
 
@@ -135,7 +148,8 @@ Then run an assessment to confirm that events arrive.
 | A service is not running | `docker compose logs --tail 50 <service>` |
 | Port 3100 is in use | Stop the other program that uses it |
 | Website answers, but shows errors | Check that `postgres` is running and healthy |
-| Requested assessment keeps waiting | Start the runner with `assess.py --watch` |
+| A request on the website keeps waiting | Start the runner with `assess.py --watch`, or use the demo launcher |
+| A honeypot could not be started or created | The runner's window shows why. Check that Docker is running and has free memory |
 | No new events | Run an assessment. It names the last step that worked. Check the certificate's date |
 | Forgotten password | `docker compose run --rm --no-deps web-user set-password <user-name>` |
 
@@ -145,7 +159,9 @@ Then run an assessment to confirm that events arrive.
 | --- | --- |
 | Services, networks, limits, published port | `infrastructure/compose.yaml`, `compose.dual.yaml` |
 | Honeypots | `infrastructure/cowrie/`, `infrastructure/opencanary/` |
+| Added honeypots | `infrastructure/honeypots/instances/`, written when they are created |
 | Collectors | `infrastructure/fluent-bit/` |
 | Passwords and certificates | `secrets` folders in `infrastructure/postgres`, `rabbitmq` and `ingestion` |
 | Detection rules | On the website: Alerts, then **Detection rules** |
+| Automatic deletion of old events | On the website: [Settings](retention.md) |
 | Development environment | [README](../README.md#environment-configuration) |

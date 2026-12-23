@@ -71,8 +71,34 @@ For NFR-PERF-02, build the website image as `hia-web:phase-10` and run `python i
 | Live collectors after the correction | Same credentials, volumes and offsets; nothing was read again |
 | Live event collection | OpenCanary events stored; a labelled Cowrie test event stored and normalized in 0.8 s; the Cowrie assessment passed all 15 checks |
 
+## Honeypots from the website and automatic deletion
+
+Added on 24 December 2026 and tested on a new copy of the pipeline, beside the live system.
+
+| Requirement | Test | Result | |
+| --- | --- | --- | --- |
+| HM-FR-07 Start, stop, restart | Each action requested on the website's API and carried out by the runner | The honeypot stopped answering and answered again, the other one was not affected, and a stopped honeypot stayed stopped after a restart of the laboratory | Pass |
+| HM-FR-08 Templates | One honeypot from each of the 4 templates | Each has its own isolated network, the limits of the laboratory honeypots, and passed all 15 assessment checks | Pass |
+| No events lost | 1,500 events written to a laboratory honeypot's log while honeypots were created and removed | 1,500 stored, 0 missing, 0 duplicates. The latest was stored after 2.6 s | Pass |
+| HM-FR-09 Remove | Removal of added and laboratory honeypots, with the backend running and stopped | Nothing remained but the events. Removal was refused while events were not delivered. The laboratory honeypot could be brought back | Pass |
+| Failed creation | A honeypot that never answers, and an interrupted creation | Everything it had made was deleted | Pass |
+| NFR-DATA-03 Deletion | On an isolated database, as the restricted roles | Only old events went. Alert evidence, alerts, assessments and events waiting for analysis stayed. Neither the website nor the worker could delete directly | Pass |
+
+Creating took 35 to 50 seconds and removing 26 to 40 seconds. When the laptop was busy with other tests, they took up to 134 and 85 seconds.
+
+```powershell
+python infrastructure/validation/lab.py up
+python infrastructure/validation/manage_honeypots.py stop
+python infrastructure/validation/manage_honeypots.py create
+python infrastructure/validation/manage_honeypots.py failures
+python infrastructure/validation/lab.py down
+```
+
+The backend has 536 tests, the frontend 118 and the browser 20. All passed.
+
 ## Not tested
 
+- Automatic deletion of a large number of events, and a deletion that runs for real after 30 days.
 - Outages longer than 2 minutes, abrupt kills, a full 32 MB buffer (which discards the oldest events) and log rotation during an outage.
 - A request that the backend refuses permanently, such as one above 8 MiB, is still not retried; see [event ingestion](event-ingestion.md).
 - Load with several honeypot sources above 10 events per second.

@@ -7,9 +7,9 @@ The web API serves the administrator interface: attack intelligence and honeypot
 The MVP covers attack intelligence and honeypot assurance. The following SRS functions are **postponed and not implemented**:
 
 - controlled experiments, planned as Phase 9;
-- registering, editing and removing honeypots through the interface.
+- registering and editing honeypots that run elsewhere.
 
-They are listed as [future work](srs-checklist.md#future-work). The honeypot list is therefore view only. The two laboratory honeypots are registered with the `register-lab` command in the [assurance guide](assurance.md#registry-and-stored-results).
+They are listed as [future work](srs-checklist.md#future-work). Honeypots can be [created from templates, started, stopped and removed](honeypot-management.md). The two laboratory honeypots are registered with the `register-lab` command in the [assurance guide](assurance.md#registry-and-stored-results).
 
 | Phase 10 stage | Content | State |
 | --- | --- | --- |
@@ -58,11 +58,11 @@ Every user has the one role, `administrator`. There is no command to remove a us
 | Rate limit | 5 failed sign-ins per user name and 30 in total within 15 minutes, counted before the password is checked |
 | Host name | Only `127.0.0.1:3100` and `localhost:3100` are answered, so another site cannot point its own name at this API |
 | Access | Everything under `/api/v1` except sign-in needs a session with the administrator role, including unknown paths |
-| Logs | User ID and action for sign-in, sign-out, raw event views, exports (with the number of rows), settings changes and assessment requests. No passwords, tokens, entered user names or captured data |
+| Logs | User ID and action for sign-in, sign-out, raw event views, exports (with the number of rows), settings changes, and requests for assessments and changes to honeypots. No passwords, tokens, entered user names or captured data |
 
 **Network.** Docker publishes port 3100 on `127.0.0.1` only, so other computers cannot connect. The container is on its own `web_lab` network and on `database_lab`. Honeypots and collectors are on neither. It has no broker credentials, ingestion secrets or Docker access.
 
-**Database role.** `hia_web` can read events, alerts, settings, honeypots and assessments. It can add assessment requests and settings revisions, and manage sessions. It cannot add or change users, events, alerts or results, or read quarantined messages. The ingestion and worker role cannot read users or sessions.
+**Database role.** `hia_web` can read events, alerts, settings, honeypots and assessments. It can add settings revisions and requests for assessments and changes to honeypots, and manage sessions. It cannot delete events, and it cannot add or change users, events, alerts or results, or read quarantined messages. The ingestion and worker role cannot read users or sessions.
 
 **Resources.** 128 MiB of memory for the container, 0.5 CPU, at most 3 database connections and a 10-second query limit. `MALLOC_MMAP_THRESHOLD_` in the image returns the memory of each password hash to the system. Without it, up to four threads each kept about 20 MiB after sign-ins, which could exceed the limit.
 
@@ -109,6 +109,8 @@ Operational data is the default. `includeTestActivity=true` adds [known test act
 | 403 | `forbidden`, `invalid_csrf_token`, `forbidden_origin` | Wrong role, missing CSRF token, or another origin |
 | 404 | `not_found` | No such item or path |
 | 409 | `settings_changed` | Someone changed the settings first. Load them again |
+| 409 | `operation_in_progress` | This honeypot is still being changed, or another one is being created |
+| 409 | `honeypot_limit_reached`, `name_in_use` | 2 honeypots were already added, or the name is taken |
 | 409 | `assessment_conflict` | For example, comparing an unfinished assessment |
 | 409 | `export_in_progress` | Another export is being written. Try again when it is finished |
 | 413, 415 | `request_too_large`, `unsupported_media_type` | Body too large or not JSON |
@@ -141,7 +143,12 @@ Operational data is the default. `includeTestActivity=true` adds [known test act
 | `GET /detection-rules` | All rules with their texts, limits, current settings and number of alerts |
 | `GET /detection-rules/{key}/revisions` | The latest 50 revisions of one rule, newest first. The first one is in use. `truncated` shows when there are more |
 | `PUT /detection-rules/{key}` | Switch a rule on or off or change its numbers. See below |
-| `GET /honeypots`, `GET /honeypots/{id}` | Registered honeypots and their status |
+| `GET /honeypots`, `GET /honeypots/{id}` | Registered honeypots and their status. The list also has `removed`, the honeypots whose events are still stored |
+| `GET /honeypot-templates` | The templates, `limit` and how many are `used` |
+| `POST /honeypots` | Request a new honeypot (202) with `template` and `name` |
+| `POST /honeypots/{id}/operations` | Request an `action` (202): `start`, `stop`, `restart` or `remove` |
+| `GET /honeypot-operations` | The latest 20 of these requests with their state |
+| `GET /retention`, `PUT /retention` | How long events are kept, how many each choice would delete, and the last deletion |
 | `POST /honeypots/{id}/assessment-requests` | Request an assessment (202), with no body |
 | `GET /honeypots/{id}/assessment-requests/latest` | `{ "request": … }`: the most recent request in any state, or `null` |
 | `GET /assessment-requests/{id}` | Follow a request |
@@ -165,9 +172,11 @@ Operational data is the default. `includeTestActivity=true` adds [known test act
 - **Event totals:** `total` counts all matching events, not only the page. Counting stops at 100,000; `totalIsMinimum` is then true.
 - **Related events:** `relatedTo` is an event ID and `relation` is `source` (same source IP) or `session` (same session on the same honeypot). The server looks up the shared value, so it never appears in an address. Other filters still apply. The answer is 404 if the event does not exist or has no such value. A relation does not prove one attacker.
 - **Breakdowns:** the 20 most frequent values of each kind, and the 5 most frequent source IPs.
-- **Honeypot status:** taken from the availability checks of the latest completed assessment. `available` or `unavailable` applies as of `statusAsOf`, not now. It is `unknown` if the honeypot was never assessed (`never_assessed`), the assessment is more than 24 hours old (`outdated`), or those checks could not run (`not_assessed`). Show `latestAssessment.overallResult` separately: an available honeypot can still have failed other checks.
+- **Honeypot status:** taken from the availability checks of the latest completed assessment. `available` or `unavailable` applies as of `statusAsOf`, not now. It is `unknown` if the honeypot was never assessed (`never_assessed`), the assessment is more than 24 hours old (`outdated`), or those checks could not run (`not_assessed`). After a start or stop on the website, `statusReason` is `operation` and the status is `available` or `stopped`, until a newer assessment replaces it. Show `latestAssessment.overallResult` separately: an available honeypot can still have failed other checks.
 - **Repeated requests:** a page that repeats a `GET` by itself must send `X-Background: 1`. The session is checked as usual, but its idle time is not extended.
 - **Assessment requests:** a request stays `pending` until [`assess.py`](assurance.md#requested-assessments) runs on the Docker host. The API cannot start it.
+- **Changes to honeypots:** a request is `pending`, then `running`, and ends as `succeeded`, `failed` with a `reason`, or `expired` after 10 minutes. The reasons are `start_failed`, `not_ready`, `stop_failed`, `events_waiting`, `interrupted` and `failed`. See [managing honeypots](honeypot-management.md).
+- **Retention:** `keepDays` is 30, 90, 180, 365 or `null` for forever. Send the `revisionId` you loaded as `baseRevisionId`. See [automatic deletion](retention.md).
 - **Detection rules:** send the `revisionId` you loaded as `baseRevisionId`. A change adds a revision and applies to later events; counting starts again. Earlier alerts keep their settings. Sending equal values changes nothing.
 - **Correlation:** a shared source IP suggests a relation but does not prove one actor. At most 100 evidence events are returned per group, and `evidenceTruncated` shows when there are more.
 
@@ -363,7 +372,7 @@ All values are invented.
 }
 ```
 
-`GET /honeypots` returns `items` with the overview's honeypot fields plus `managementMode`, `sourceId`, `connection` and `expectedServices`. History returns `items` like `latestAssessment`, each with `instanceId` and `results`, the status of every check by its ID.
+`GET /honeypots` returns `items` with the overview's honeypot fields plus `managementMode`, `sourceId`, `connection`, `expectedServices`, `template` (`null` for the laboratory honeypots) and `operation`, the latest requested change or `null`. History returns `items` like `latestAssessment`, each with `instanceId` and `results`, the status of every check by its ID.
 
 `GET /assessments/{id}`. The [assurance guide](assurance.md#backend-operations) explains reports and comparisons.
 
@@ -429,6 +438,6 @@ The first live container was stopped for exceeding its memory limit. A diagnosti
 - Browsers do not separate cookies by port, so another program serving pages on `127.0.0.1` could receive the session cookie if its path starts with `/api`.
 - Docker needs a network with outside access to publish a port, so this container can open outbound connections. No name resolution for outside hosts is configured.
 - The sign-in limit is kept in memory. A restart clears it, and anyone using this computer can block new sign-ins for up to 15 minutes. Existing sessions continue.
-- Settings changes and assessment requests are attributed to a user only in the container log, which is rotated.
+- Settings changes and requests are attributed to a user only in the container log, which is rotated.
 - Event queries scan the matching events, which is fine for laboratory volumes but would need indexes for much larger ones.
 - There is no multi-factor authentication, user list, user removal or password change in the interface.
