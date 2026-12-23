@@ -160,7 +160,10 @@ def live_tests():
 
 def attack():
     """Returns when the attack ended, or None if it failed."""
-    if subprocess.run([sys.executable, str(ROOT / "infrastructure" / "demo" / "failed_logins.py")], cwd=ROOT).returncode:
+    # An assessment that started now could label the attack as a test.
+    with ASSESSING:
+        result = subprocess.run([sys.executable, str(ROOT / "infrastructure" / "demo" / "failed_logins.py")], cwd=ROOT)
+    if result.returncode:
         print("The attack did not finish. Finish and start this program again.")
         return None
     print("\nNow open Alerts on the website and select Refresh. A new alert appears within seconds.")

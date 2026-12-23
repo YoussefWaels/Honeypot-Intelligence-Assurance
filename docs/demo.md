@@ -72,6 +72,8 @@ python infrastructure/backup/backup.py create
 
 If steps 3 to 5 are repeated, wait more than a minute first. Logins that continue without a break belong to the same alert.
 
+The attack waits up to a minute and a half if Cowrie has just been assessed. An assessment labels its client's address as test activity for 90 seconds, and Docker can give the attack the same address, so an earlier attack would count as a test and raise no alert. To avoid the pause, run the live tests first and show the website before the attack.
+
 ### The attack command
 
 ```powershell
