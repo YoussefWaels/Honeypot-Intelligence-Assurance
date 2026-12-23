@@ -32,12 +32,16 @@ PARTS = {"cowrie": "Cowrie honeypot, a fake SSH server", "opencanary": "OpenCana
          "backend-ingestion": "Backend that receives the events", "rabbitmq": "Queue that keeps events until they are stored",
          "raw-event-worker": "Worker that stores events and raises alerts", "postgres": "Database with all events and results",
          "web-api": "Website"}
+AREAS = {"health": "Does the honeypot work?", "network": "Is it isolated?", "configuration": "Is it locked down?", "pipeline": "Are its events collected?"}
+# One assessment at a time, whether it was requested on the website or here.
+ASSESSING = threading.Lock()
 MENU = """
   1  Send the demo attack
      Sends 6 failed SSH logins to Cowrie, like an attacker guessing passwords.
      Then open Alerts on the website: a new alert appears. It is stored for good.
-  2  Check that everything runs
-     Lists the 9 parts of the system and whether each one runs. Changes nothing.
+  2  Run the live tests, about 1 minute
+     Lists the parts of the system, then tests both honeypots with 15 checks each.
+     Follows a real test event from the honeypot to the database and times it.
   3  Open the website
      Opens it in the browser again, for example after closing the tab.
   4  Finish
@@ -101,7 +105,8 @@ def carry_out_requests(finished):
     lab, available = assess.Lab(), True
     while not finished.is_set():
         try:
-            assess.process_requests(lab, 6)
+            with ASSESSING:
+                assess.process_requests(lab, 6)
             available = True
         except ERRORS:
             if available:
@@ -110,10 +115,53 @@ def carry_out_requests(finished):
         finished.wait(assess.WATCH_SECONDS)
 
 
+def show(report):
+    """Print the checks of one honeypot, and what the last two of them measured."""
+    checks = {check["checkId"]: check for check in report["checks"]}
+    for area, title in AREAS.items():
+        print(f"\n  {title}")
+        for check in checks.values():
+            if check["category"] == area:
+                print(f"    {check['status'].upper():<13}{check['explanation']}")
+                for finding in check["findings"]:
+                    print(f"{'':17}{finding}")
+    event = checks.get("pipeline.event-collection", {}).get("evidence", {})
+    if event.get("steps"):
+        print("\n  The journey of the test event")
+        for step in event["steps"]:
+            print(f"    {step}")
+        if event.get("normalizedAfterMs") is not None:
+            print(f"    Ready to view {event['normalizedAfterMs'] / 1000:.1f} seconds after it was sent. Stored copies: {event['storedCopies']}")
+    gaps = checks.get("pipeline.collection-gaps", {}).get("evidence", {})
+    if gaps.get("loggedEvents") is not None:
+        print("\n  The honeypot's own log compared with the database, last 6 hours")
+        print(f"    Events in the log: {gaps['loggedEvents']}, found in the database: {gaps['matchedEvents']}, "
+              f"possibly missing: {gaps['possiblyMissing']}, stored twice: {gaps['duplicates']}")
+    passed = sum(check["status"] == "Passed" for check in checks.values())
+    print(f"\n  Result: {report['overallResult'] or report['state']}, {passed} of {len(checks)} checks passed", flush=True)
+
+
+def live_tests():
+    print("The parts of the system")
+    if not status():
+        return
+    lab = assess.Lab()
+    for number, instance_id in enumerate(lab.honeypots, 1):
+        print(f"\n{'=' * 70}\nTest {number} of {len(lab.honeypots)}: {PARTS[lab.honeypots[instance_id][0]]}\nTesting, about 30 seconds ...", flush=True)
+        try:
+            with ASSESSING:
+                report = assess.assess(lab, instance_id)
+        except ERRORS as error:
+            print(f"The test did not finish: {error if isinstance(error, RuntimeError) else type(error).__name__}")
+            continue
+        show(report)
+    print("\nThe full reports are on the website under Assurance. The test events are labelled, so they do not count as attacks.")
+
+
 def attack():
     """Returns when the attack ended, or None if it failed."""
     if subprocess.run([sys.executable, str(ROOT / "infrastructure" / "demo" / "failed_logins.py")], cwd=ROOT).returncode:
-        print("The attack did not finish. Choose 2 to see what is not running.")
+        print("The attack did not finish. Finish and start this program again.")
         return None
     print("\nNow open Alerts on the website and select Refresh. A new alert appears within seconds.")
     return time.monotonic()
@@ -132,7 +180,7 @@ def menu():
             else:
                 last = attack() or last
         elif choice == "2":
-            status()
+            live_tests()
         elif choice == "3":
             webbrowser.open(SITE)
         elif choice == "4":

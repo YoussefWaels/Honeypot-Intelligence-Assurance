@@ -10,9 +10,13 @@ Double-click `demo.cmd` in the repository folder, or run `python infrastructure/
 
 1. starts Docker Desktop and the laboratory if they are not running, and opens the website;
 2. carries out every assessment requested on the website while its window is open, so no second terminal is needed;
-3. shows a menu to send the demo attack, check that everything runs, open the website, or finish. It asks before it stops the laboratory.
+3. shows a menu:
+   - **1** sends the demo attack;
+   - **2** runs the live tests: it lists the parts of the system, assesses both honeypots and prints every check, the journey of a test event with its time, and a comparison of the honeypot's log with the database;
+   - **3** opens the website;
+   - **4** finishes, and asks before it stops the laboratory.
 
-Expected: `Services: 9 of 9 running`, then the menu. Sign in, request an assessment of both honeypots on **Assurance**, and continue with [the demo](#the-demo). In step 3, choose **1** in the menu instead of typing the command. If a second attack would belong to the previous alert, the menu says how long to wait.
+Expected: `Services: 9 of 9 running`, then the menu. Choose **2** and expect 15 of 15 checks passed for both honeypots. Sign in on the website, and continue with [the demo](#the-demo). In step 3, choose **1** in the menu instead of typing the command. If a second attack would belong to the previous alert, the menu says how long to wait.
 
 The rest of this page also works without it.
 
