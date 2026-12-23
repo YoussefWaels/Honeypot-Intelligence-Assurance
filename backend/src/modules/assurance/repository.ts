@@ -4,10 +4,10 @@ import type pg from 'pg';
 import { EXPECTED_CHECKS } from './check-catalog.js';
 import type { AssessmentSummary } from './management.js';
 import { AssuranceError, CHECK_STATUSES, instanceSchema, type Assessment, type CheckResult, type CheckStatus, type HoneypotInstance } from './model.js';
+import { millis } from '../database/sql.js';
 
 const instanceColumns = `instance_id AS "instanceId", name, honeypot_type AS "honeypotType", management_mode AS "managementMode",
   source_id AS "sourceId", connection, expected_services AS "expectedServices"`;
-export const utc = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 
 /** An assessment whose process died stays stored as running until something needs its place. */
 export const notInterrupted = (table: string): string => `CASE WHEN ${table}.state = 'running' AND clock_timestamp() >= ${table}.expires_at THEN 'interrupted' ELSE ${table}.state END`;
@@ -78,11 +78,11 @@ export class AssuranceRepository {
   }
   async get(assessmentId: string): Promise<Assessment | null> {
     const result = await this.db.query(`SELECT assessment_id::text AS "assessmentId", instance_id AS "instanceId",
-      ${utc('started_at')} AS "startedAt", ${utc('completed_at')} AS "completedAt",
+      ${millis('started_at')} AS "startedAt", ${millis('completed_at')} AS "completedAt",
       ${notInterrupted('assessments')} AS state, overall_result AS "overallResult" FROM hia.assessments WHERE assessment_id = $1`, [assessmentId]);
     if (!result.rowCount) return null;
-    const checks = await this.db.query(`SELECT check_id AS "checkId", category, status, ${utc('started_at')} AS "startedAt",
-      ${utc('ended_at')} AS "endedAt", evidence, recommendation
+    const checks = await this.db.query(`SELECT check_id AS "checkId", category, status, ${millis('started_at')} AS "startedAt",
+      ${millis('ended_at')} AS "endedAt", evidence, recommendation
       FROM hia.assessment_check_results WHERE assessment_id = $1 ORDER BY started_at, check_id`, [assessmentId]);
     return { ...result.rows[0], checks: checks.rows } as Assessment;
   }
@@ -93,8 +93,8 @@ export class AssuranceRepository {
   }
   async history(instanceId: string, limit: number, before: string | null): Promise<AssessmentSummary[]> {
     const count = (status: CheckStatus): string => `'${status}', (count(c.check_id) FILTER (WHERE c.status = '${status}'))::int`;
-    const result = await this.db.query(`SELECT a.assessment_id::text AS "assessmentId", a.instance_id AS "instanceId", ${utc('a.started_at')} AS "startedAt",
-        ${utc('a.completed_at')} AS "completedAt", ${notInterrupted('a')} AS state, ${shownResult('a')} AS "overallResult",
+    const result = await this.db.query(`SELECT a.assessment_id::text AS "assessmentId", a.instance_id AS "instanceId", ${millis('a.started_at')} AS "startedAt",
+        ${millis('a.completed_at')} AS "completedAt", ${notInterrupted('a')} AS state, ${shownResult('a')} AS "overallResult",
         jsonb_build_object(${CHECK_STATUSES.map(count).join(', ')}) AS counts
       FROM hia.assessments a LEFT JOIN hia.assessment_check_results c USING (assessment_id)
       WHERE a.instance_id = $1 AND ($3::uuid IS NULL OR (a.started_at, a.assessment_id) <

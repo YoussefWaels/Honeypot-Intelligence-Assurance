@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
-import { utc } from '../assurance/repository.js';
+import { millis } from '../database/sql.js';
 
 /** Null keeps events forever. */
 export const KEEP_DAYS = [30, 90, 180, 365] as const;
@@ -18,7 +18,7 @@ export interface RetentionRun { keepDays: number; startedAt: string; finishedAt:
 export class RetentionRepository {
   constructor(private readonly pool: Pick<pg.Pool, 'connect' | 'query'>) {}
   private async read(db: Pick<pg.Pool, 'query'>): Promise<RetentionSetting> {
-    return (await db.query(`SELECT revision_id::text AS "revisionId", keep_days AS "keepDays", ${utc('created_at')} AS "createdAt" FROM hia.retention_settings ORDER BY created_at DESC, revision_id DESC LIMIT 1`)).rows[0] as RetentionSetting;
+    return (await db.query(`SELECT revision_id::text AS "revisionId", keep_days AS "keepDays", ${millis('created_at')} AS "createdAt" FROM hia.retention_settings ORDER BY created_at DESC, revision_id DESC LIMIT 1`)).rows[0] as RetentionSetting;
   }
   current(): Promise<RetentionSetting> { return this.read(this.pool); }
   /** Uses the same conditions as the database function hia.delete_old_events. */
@@ -31,7 +31,7 @@ export class RetentionRepository {
     return { stored: counts.stored!, protected: counts.protected!, options: KEEP_DAYS.map((keepDays) => ({ keepDays, events: counts[keepDays]! })) };
   }
   async lastRun(): Promise<RetentionRun | null> {
-    return ((await this.pool.query(`SELECT keep_days AS "keepDays", ${utc('started_at')} AS "startedAt", ${utc('finished_at')} AS "finishedAt", deleted_count AS deleted
+    return ((await this.pool.query(`SELECT keep_days AS "keepDays", ${millis('started_at')} AS "startedAt", ${millis('finished_at')} AS "finishedAt", deleted_count AS deleted
       FROM hia.retention_runs WHERE finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1`)).rows[0] as RetentionRun | undefined) ?? null;
   }
   /** Adds a revision only if the caller saw the current one; null means someone changed it first. */

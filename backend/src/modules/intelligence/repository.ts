@@ -1,6 +1,7 @@
 import type pg from 'pg';
 import { analysisFilterSchema, type AnalysisFilter } from './filters.js';
 import { selectedEventsSql, selectionParameters } from './selection.js';
+import { seconds } from '../database/sql.js';
 
 const MAX_POINTS = 1000;
 export interface ActivityPoint { start: string; count: number; /** By source ID. */ instances: Record<string, number> }
@@ -48,7 +49,7 @@ export class IntelligenceRepository {
           AND ($2::timestamptz IS NULL OR r.received_at < $2) AND r.source_id IN (SELECT source_id FROM hia.honeypot_instances)
       ), buckets AS (
         SELECT start, COALESCE(count, 0) AS count, COALESCE(instances, '{}'::jsonb) AS instances FROM counted FULL JOIN covered USING (start) ORDER BY start DESC LIMIT $13)
-      SELECT to_char(start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS start, count, instances FROM buckets ORDER BY buckets.start`,
+      SELECT ${seconds('start')} AS start, count, instances FROM buckets ORDER BY buckets.start`,
     [...selectionParameters(analysisFilterSchema.parse(input)), bucket, MAX_POINTS, timeZone]);
     return result.rows as ActivityPoint[];
   }

@@ -3,6 +3,7 @@ import type pg from 'pg';
 import { currentRules, describeAlert, type CurrentRule } from './detection.js';
 import { RULES, settingsSchemaFor, type Rule, type RuleMatch } from './rules.js';
 import { selectedEventsSql, selectionParameters } from './selection.js';
+import { micros } from '../database/sql.js';
 
 /** A source clock further ahead than this is not trusted; receipt time is used so it cannot silence its stream. */
 export const MAX_FUTURE_SKEW_SECONDS = 300;
@@ -30,7 +31,7 @@ export async function processOneInTransaction(client: Client): Promise<boolean> 
   const settings = new Map((await currentRules(client)).map((rule) => [rule.key, rule]));
   const selection = await client.query(`WITH eligible AS (${selectedEventsSql})
       SELECT e.raw_event_id::text AS id, e.source_id AS "sourceId", e.honeypot_type AS "honeypotType", host(e.source_ip) AS ip, e.original_event_type AS type, n.attributes,
-        to_char(t.at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS time, (extract(epoch FROM t.at)*1000000)::bigint::text AS micros
+        ${micros('t.at')} AS time, (extract(epoch FROM t.at)*1000000)::bigint::text AS micros
       FROM eligible e JOIN hia.raw_events r ON r.publication_id = e.raw_event_id JOIN hia.normalized_events n ON n.raw_event_id = e.raw_event_id
         CROSS JOIN LATERAL (SELECT CASE WHEN e.analysis_time > r.received_at + ($13::integer * interval '1 second') THEN r.received_at ELSE e.analysis_time END AS at) t
       WHERE e.raw_event_id = $12 AND e.source_ip IS NOT NULL
@@ -90,7 +91,7 @@ async function findEvidence(client: Client, rule: Rule, stream: string[], event:
       AND analysis_time > $4::timestamptz - ($5::integer * interval '1 second') AND analysis_time <= $4::timestamptz`;
   const latest = rule.kind === 'distinct' ? `SELECT DISTINCT ON (value_sha256) raw_event_id, analysis_time FROM (SELECT raw_event_id, analysis_time, value_sha256 ${inWindow}
       ORDER BY analysis_time DESC, raw_event_id DESC LIMIT ${MAX_COMPARED}) recent ORDER BY value_sha256, analysis_time DESC, raw_event_id DESC` : `SELECT raw_event_id, analysis_time ${inWindow}`;
-  const { rows } = await client.query(`SELECT raw_event_id::text AS id, to_char(analysis_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS time
+  const { rows } = await client.query(`SELECT raw_event_id::text AS id, ${micros('analysis_time')} AS time
     FROM (${latest}) e ORDER BY analysis_time DESC, raw_event_id DESC LIMIT $6`, [...stream, event.time, windowSeconds, threshold, rule.kind === 'sequence' ? PRIOR : TRIGGER]);
   if (rows.length < threshold) return null;
   const evidence = (rows as Evidence[]).reverse();

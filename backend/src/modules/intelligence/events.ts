@@ -3,6 +3,7 @@ import type { AnalysisFilter } from './filters.js';
 import { analysisFilterSchema } from './filters.js';
 import { maskEvent, maskMessage } from './masking.js';
 import { knownTestParameters, knownTestSql, selectedEventsSql, selectionParameters } from './selection.js';
+import { micros, millis, seconds } from '../database/sql.js';
 
 /** Position after the last item of a page: its exact time and ID. */
 export interface Position { time: string; id: string }
@@ -31,8 +32,6 @@ const MESSAGE_SHOWN = 300;
 export const MAX_COUNT = 100_000;
 const MAX_BUCKETS = 1000, EXPORT_BATCH = 50, MESSAGE_BATCH = 20;
 const MAX_VALUES = 100, MAX_VALUE_LENGTH = 200;
-export const micros = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
-const millis = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 const shared = `n.raw_event_id::text AS "eventId", ${micros('COALESCE(n.occurred_at, r.received_at)')} AS time, ${millis('r.received_at')} AS "receivedAt",
   r.source_id AS "instanceId", r.honeypot_type AS "honeypotType", n.original_event_type AS "eventType", n.category, n.protocol AS service,
   host(n.source_ip) AS "sourceIp", n.source_port AS "sourcePort", n.destination_port AS "destinationPort", n.session_id AS "sessionId"`;
@@ -92,7 +91,7 @@ export class EventRepository {
   }
   /** Matching events per hour or day of a time zone, oldest first. Only the latest MAX_BUCKETS are returned. */
   async activity(search: EventSearch, bucket: 'hour' | 'day', timeZone: string): Promise<Array<{ start: string; count: number }>> {
-    const { rows } = await this.db.query(`SELECT to_char(start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS start, count FROM (
+    const { rows } = await this.db.query(`SELECT ${seconds('start')} AS start, count FROM (
         SELECT date_trunc($16, analysis_time, $17::text) AS start, count(*)::int AS count FROM (${matchingSql}) m GROUP BY 1 ORDER BY 1 DESC LIMIT ${MAX_BUCKETS}) b ORDER BY b.start`, [...matchingParameters(search), bucket, timeZone]);
     return rows as Array<{ start: string; count: number }>;
   }

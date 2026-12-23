@@ -3,7 +3,8 @@ import type pg from 'pg';
 import { z } from 'zod';
 import { describeCheck, missingChecks } from './check-catalog.js';
 import { AssuranceError, CHECK_STATUSES, identifierSchema, type Assessment, type CheckResult, type CheckStatus, type HoneypotInstance } from './model.js';
-import { notInterrupted, shownResult, utc, type AssuranceRepository } from './repository.js';
+import { millis } from '../database/sql.js';
+import { notInterrupted, shownResult, type AssuranceRepository } from './repository.js';
 
 /** A request nobody has processed by then is abandoned, so a forgotten one cannot start an assessment much later. */
 export const REQUEST_TTL_SECONDS = 24 * 3600;
@@ -37,9 +38,9 @@ export interface AssessmentComparison { instanceId: string; earlier: AssessmentS
 
 export const REPORT_NOTE = 'These checks cover only what they describe. Passing does not prove that the honeypot is fully secure or that attackers cannot detect it.';
 
-const requestColumns = `r.request_id::text AS "requestId", r.instance_id AS "instanceId", ${utc('r.requested_at')} AS "requestedAt", ${utc('r.expires_at')} AS "expiresAt",
+const requestColumns = `r.request_id::text AS "requestId", r.instance_id AS "instanceId", ${millis('r.requested_at')} AS "requestedAt", ${millis('r.expires_at')} AS "expiresAt",
   CASE WHEN r.state = 'claimed' THEN ${notInterrupted('a')} WHEN r.state = 'pending' AND clock_timestamp() >= r.expires_at THEN 'expired' ELSE r.state END AS state,
-  a.assessment_id::text AS "assessmentId", ${utc('a.started_at')} AS "startedAt", ${utc('a.completed_at')} AS "completedAt", ${shownResult('a')} AS "overallResult"`;
+  a.assessment_id::text AS "assessmentId", ${millis('a.started_at')} AS "startedAt", ${millis('a.completed_at')} AS "completedAt", ${shownResult('a')} AS "overallResult"`;
 
 export class AssessmentRequestRepository {
   constructor(private readonly db: Pick<pg.Pool, 'query'>) {}

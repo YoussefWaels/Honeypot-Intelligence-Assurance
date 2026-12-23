@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { createLogger } from './logger.js';
 import { SessionRepository, UserRepository } from './modules/auth/repository.js';
 import { SignInLimiter } from './modules/auth/sign-in-limiter.js';
-import { createDatabasePool } from './modules/database/pool.js';
+import { connectionOf, createDatabasePool } from './modules/database/pool.js';
 import { createWebApp } from './modules/web/app.js';
 import { webConfigSchema } from './modules/web/config.js';
 import { loadPages, type Pages } from './modules/web/pages.js';
@@ -27,7 +27,7 @@ function start(): void {
   }
   let pool: ReturnType<typeof createDatabasePool>;
   try {
-    pool = createDatabasePool({ host: c.DATABASE_HOST, port: c.DATABASE_PORT, database: c.DATABASE_NAME, user: c.DATABASE_USER, passwordFile: c.DATABASE_PASSWORD_FILE, max: 3, settings: CONNECTION_SETTINGS });
+    pool = createDatabasePool({ ...connectionOf(c), max: 3, settings: CONNECTION_SETTINGS });
   } catch {
     log.error('Invalid database configuration');
     process.exitCode = 1;

@@ -1,6 +1,7 @@
 import type pg from 'pg';
 import { RULES, ruleByKey, type Rule } from './rules.js';
-import { micros, toPage, type EventRepository, type EventSummary, type Page, type Position } from './events.js';
+import { micros } from '../database/sql.js';
+import { toPage, type EventRepository, type EventSummary, type Page, type Position } from './events.js';
 import { knownTestParameters, knownTestSql } from './selection.js';
 
 export const SEVERITIES = ['low', 'medium', 'high'] as const;

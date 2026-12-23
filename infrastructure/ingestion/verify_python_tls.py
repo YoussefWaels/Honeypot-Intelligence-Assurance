@@ -1,12 +1,12 @@
 """Check strict Python TLS from a temporary client on the ingestion network."""
 
-from pathlib import Path
 import subprocess
 
-from generate_secrets import IMAGE
+from generate_secrets import DIRECTORY
+from offline import IMAGE
 
 
-CA = Path(__file__).resolve().parent / 'secrets' / 'tls-v2' / 'ca.pem'
+CA = DIRECTORY / 'tls-v2' / 'ca.pem'
 PROBE = '''
 import http.client
 import socket

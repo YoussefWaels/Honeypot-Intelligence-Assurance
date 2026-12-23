@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import type pg from 'pg';
 import { z } from 'zod';
+import { millis } from '../database/sql.js';
 
 /** Long enough for one bounded activity, short enough that a label cannot hide unrelated events for long. */
 export const MAX_ACTIVITY_SECONDS = 600;
@@ -39,9 +40,8 @@ export interface TestActivity {
   marker: string | null; address: string | null; startsAt: string; endsAt: string;
 }
 
-const utc = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 const columns = `activity_id::text AS "activityId", purpose, instance_id AS "instanceId", assessment_id::text AS "assessmentId",
-  marker, host(source_ip) AS address, ${utc('starts_at')} AS "startsAt", ${utc('ends_at')} AS "endsAt"`;
+  marker, host(source_ip) AS address, ${millis('starts_at')} AS "startsAt", ${millis('ends_at')} AS "endsAt"`;
 
 export class TestActivityRepository {
   constructor(private readonly db: Pick<pg.Pool, 'query'>) {}

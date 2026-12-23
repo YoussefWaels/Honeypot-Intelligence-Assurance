@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { createDatabasePool } from '../database/pool.js';
+import { createCommandPool } from '../database/pool.js';
 import { HoneypotError, HoneypotOperationRepository } from './operations.js';
 
 const USAGE = 'Used by infrastructure/honeypots/manage.py: cli.js list | claim | finish <operation-id> [failure-reason]';
@@ -11,9 +11,7 @@ async function main(): Promise<number> {
     console.error(USAGE);
     return 2;
   }
-  const config = z.object({ DATABASE_HOST: z.string().min(1), DATABASE_NAME: z.string().min(1), DATABASE_USER: z.literal('hia_app'), DATABASE_PASSWORD_FILE: z.string().min(1),
-    DATABASE_PORT: z.coerce.number().int().min(1).max(65535).default(5432) }).parse(process.env);
-  const pool = createDatabasePool({ host: config.DATABASE_HOST, port: config.DATABASE_PORT, database: config.DATABASE_NAME, user: config.DATABASE_USER, passwordFile: config.DATABASE_PASSWORD_FILE, max: 1 });
+  const pool = createCommandPool();
   try {
     const operations = new HoneypotOperationRepository(pool);
     if (command === 'claim') console.log(JSON.stringify(await operations.claim()));

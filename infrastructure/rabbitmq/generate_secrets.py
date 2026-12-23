@@ -1,9 +1,11 @@
-﻿"""Create distinct local RabbitMQ credentials without overwriting an existing identity."""
+"""Create distinct local RabbitMQ credentials without overwriting an existing identity."""
 from pathlib import Path
-import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from offline import run_offline  # noqa: E402
 
 DIRECTORY = Path(__file__).resolve().parent / 'secrets'
-IMAGE = 'cowrie/cowrie:3.1.12@sha256:c1eb55a0c1786fb7e29dad77b51974c50ddc8363c6fbcc876cdcfbd79bedf284'
 SOURCE = r'''
 import base64, hashlib, json, os, secrets
 from pathlib import Path
@@ -28,10 +30,5 @@ if __name__ == '__main__':
     DIRECTORY.mkdir(parents=True, exist_ok=True, mode=0o700)
     if any(DIRECTORY.iterdir()):
         raise SystemExit('RabbitMQ secret directory is not empty; refusing to replace credentials')
-    subprocess.run(['docker', 'run', '--rm', '-i', '--pull', 'never', '--network', 'none',
-                    '--user', '999:999', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
-                    '--memory', '128m', '--memory-swap', '128m', '--cpus', '0.25',
-                    '--tmpfs', '/cowrie/cowrie-git/etc:ro,size=1m', '--tmpfs', '/cowrie/cowrie-git/var:ro,size=1m',
-                    '--mount', f'type=bind,source={DIRECTORY},target=/output', '--entrypoint', '/cowrie/cowrie-env/bin/python3',
-                    IMAGE, '-'], input=SOURCE.encode(), check=True)
+    run_offline(SOURCE, DIRECTORY)
     print('RabbitMQ credentials generated locally.')

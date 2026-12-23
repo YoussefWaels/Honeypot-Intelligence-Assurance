@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { HoneypotInstance } from '../assurance/model.js';
 
-/** Besides the two laboratory honeypots. Docker has 2 GB of memory on the laptop. */
+/** Besides the two laboratory honeypots. The laptop has 8 GB of memory, of which Docker can use 6 GB. */
 export const MAX_ADDED_HONEYPOTS = 2;
 
 export interface HoneypotTemplate {

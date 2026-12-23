@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { z } from 'zod';
+import { millis } from '../database/sql.js';
 
 export const ADMINISTRATOR = 'administrator';
 export const usernameSchema = z.string().toLowerCase().regex(/^[a-z0-9][a-z0-9._-]{2,31}$/);
@@ -12,7 +13,6 @@ export interface Session { user: User; expiresAt: string; idleExpiresAt: string 
 const digest = (token: string): Buffer => createHash('sha256').update(token).digest();
 /** Derived from the session token, so it needs no storage and stops working with the session. */
 export const csrfToken = (token: string): string => createHmac('sha256', token).update('hia-csrf-v1').digest('base64url');
-const time = (expression: string): string => `to_char((${expression}) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 
 /** The web role can read users but not add or change them; only the operator command can. */
 export class UserRepository {
@@ -37,8 +37,8 @@ export class UserRepository {
 }
 
 const VALID = `s.token_sha256 = $1 AND u.user_id = s.user_id AND clock_timestamp() < s.expires_at AND clock_timestamp() < s.last_seen_at + $2::integer * interval '1 second'`;
-const SESSION = `u.user_id::text AS "userId", u.username, u.role, ${time('s.expires_at')} AS "expiresAt",
-  ${time("LEAST(s.expires_at, s.last_seen_at + $2::integer * interval '1 second')")} AS "idleExpiresAt"`;
+const SESSION = `u.user_id::text AS "userId", u.username, u.role, ${millis('s.expires_at')} AS "expiresAt",
+  ${millis("LEAST(s.expires_at, s.last_seen_at + $2::integer * interval '1 second')")} AS "idleExpiresAt"`;
 export class SessionRepository {
   constructor(private readonly db: Pick<pg.Pool, 'query'>, private readonly limits: { idleSeconds: number; absoluteSeconds: number } = SESSION_LIMITS) {}
   /** Returns the token, which is not stored. */

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { analysisFilterSchema } from './filters.js';
 import { conditionOf, defaultSettings, RULES, ruleByKey, settingsSchemaFor, type Rule, type RuleSettings } from './rules.js';
 import { selectedEventsSql, selectionParameters } from './selection.js';
+import { micros, millis } from '../database/sql.js';
 
 export const RULE_KEY = 'repeated_failed_authentication';
 export const ruleSettingsSchema = settingsSchemaFor(ruleByKey(RULE_KEY)!);
@@ -84,7 +85,7 @@ export async function evaluateInTransaction(client: QueryClient, input: Evaluati
   if (!settings.enabled) return { createdAlertIds: [], candidateCount: 0 };
   const events = await client.query(`WITH selected AS (${selectedEventsSql})
     SELECT raw_event_id::text AS "publicationId", host(source_ip) AS "sourceIp", source_id AS "instanceId",
-      honeypot_type AS "honeypotType", to_char(analysis_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS time,
+      honeypot_type AS "honeypotType", ${micros('analysis_time')} AS time,
       (extract(epoch FROM analysis_time) * 1000000)::bigint::text AS "timeMicros"
     FROM selected WHERE source_ip IS NOT NULL AND honeypot_type = 'cowrie'
       AND category = 'authentication' AND original_event_type = 'cowrie.login.failed'
@@ -113,7 +114,7 @@ export async function evaluateInTransaction(client: QueryClient, input: Evaluati
 
 export interface CurrentRule extends RuleSettings { key: string; revisionId: string; createdAt: string }
 const revision = `rule_key AS key, revision_id::text AS "revisionId", enabled, threshold, window_seconds AS "windowSeconds",
-      to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt"`;
+      ${millis('created_at')} AS "createdAt"`;
 /** The revision of each rule that automatic analysis uses, in the order of the catalogue. */
 export async function currentRules(client: QueryClient): Promise<CurrentRule[]> {
   const { rows } = await client.query(`SELECT DISTINCT ON (rule_key) ${revision} FROM hia.detection_rule_settings ORDER BY rule_key, created_at DESC, revision_id DESC`);

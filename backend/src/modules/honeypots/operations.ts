@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import type { HoneypotInstance } from '../assurance/model.js';
-import { utc } from '../assurance/repository.js';
+import { millis } from '../database/sql.js';
 import { instanceFrom, MAX_ADDED_HONEYPOTS, newInstanceId, templateByKey } from './templates.js';
 
 /** What can be asked of an existing honeypot. */
@@ -36,7 +36,7 @@ export type HoneypotErrorCode = 'not_found' | 'operation_in_progress' | 'honeypo
 export class HoneypotError extends Error { constructor(readonly code: HoneypotErrorCode) { super(code); } }
 
 const late = "o.state = 'running' AND clock_timestamp() >= o.claimed_at + interval '" + OPERATION_LIMIT_SECONDS + " seconds'";
-const columns = `o.operation_id::text AS "operationId", o.instance_id AS "instanceId", o.action, o.template, o.name, ${utc('o.requested_at')} AS "requestedAt", ${utc('o.claimed_at')} AS "startedAt", ${utc('o.finished_at')} AS "finishedAt",
+const columns = `o.operation_id::text AS "operationId", o.instance_id AS "instanceId", o.action, o.template, o.name, ${millis('o.requested_at')} AS "requestedAt", ${millis('o.claimed_at')} AS "startedAt", ${millis('o.finished_at')} AS "finishedAt",
   CASE WHEN o.state = 'pending' AND clock_timestamp() >= o.expires_at THEN 'expired' WHEN ${late} THEN 'failed' ELSE o.state END AS state, CASE WHEN ${late} THEN 'interrupted' ELSE o.reason END AS reason`;
 /** Waiting or being carried out, and neither abandoned nor interrupted. */
 const active = `((o.state = 'pending' AND clock_timestamp() < o.expires_at) OR (o.state = 'running' AND NOT (${late})))`;
@@ -95,7 +95,7 @@ export class HoneypotOperationRepository {
   }
   /** Every honeypot that was ever registered, including removed ones, because their events stay. */
   async registered(): Promise<RegisteredHoneypot[]> {
-    const { rows } = await this.pool.query(`SELECT i.instance_id AS "instanceId", i.name, i.honeypot_type AS "honeypotType", i.template, ${utc('i.removed_at')} AS "removedAt",
+    const { rows } = await this.pool.query(`SELECT i.instance_id AS "instanceId", i.name, i.honeypot_type AS "honeypotType", i.template, ${millis('i.removed_at')} AS "removedAt",
         (SELECT to_jsonb(l) FROM (SELECT ${columns} FROM hia.honeypot_operations o WHERE o.instance_id = i.instance_id AND o.state = 'succeeded' ORDER BY o.finished_at DESC, o.operation_id DESC LIMIT 1) l) AS last,
         (SELECT to_jsonb(l) FROM (SELECT ${columns} FROM hia.honeypot_operations o WHERE o.instance_id = i.instance_id ORDER BY o.requested_at DESC, o.operation_id DESC LIMIT 1) l) AS latest
       FROM hia.honeypot_instances i ORDER BY i.instance_id`);

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { connect } from 'amqplib';
 import { readFileSync } from 'node:fs';
-import { createDatabasePool } from '../database/pool.js';
+import { createCommandPool } from '../database/pool.js';
 import { QuarantineRepository } from '../messaging/quarantine.js';
 import { RAW_TOPOLOGY } from '../messaging/publisher.js';
 import { fileInput } from './input.js';
@@ -56,11 +56,7 @@ async function main(): Promise<number> {
     console.error(USAGE);
     return 2;
   }
-  const config = z.object({ DATABASE_HOST: z.string().min(1), DATABASE_NAME: z.string().min(1),
-    DATABASE_USER: z.literal('hia_app'), DATABASE_PASSWORD_FILE: z.string().min(1),
-    DATABASE_PORT: z.coerce.number().int().min(1).max(65535).default(5432) }).parse(process.env);
-  const pool = createDatabasePool({ host: config.DATABASE_HOST, port: config.DATABASE_PORT, database: config.DATABASE_NAME,
-    user: config.DATABASE_USER, passwordFile: config.DATABASE_PASSWORD_FILE, max: 1 });
+  const pool = createCommandPool();
   const stop = new AbortController();
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => stop.abort());
   try {

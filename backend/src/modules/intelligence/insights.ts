@@ -1,11 +1,11 @@
 import type pg from 'pg';
 import { analysisFilterSchema, type AnalysisFilter } from './filters.js';
 import { selectedEventsSql, selectionParameters } from './selection.js';
+import { seconds } from '../database/sql.js';
 
 /** Cowrie says when a login fails. OpenCanary never accepts one, so each attempt that it records has failed. */
 const failedLoginSql = "((honeypot_type = 'cowrie' AND original_event_type = 'cowrie.login.failed') OR (honeypot_type = 'opencanary' AND original_event_type IN ('2000', '3001')))";
 const TOP_SOURCES = 5, MAX_SERVICES = 50, MAX_TYPES = 10;
-const seconds = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`;
 
 export interface Count { value: string | null; count: number }
 /** `services` holds one more than a report shows, to learn whether its list is cut. */

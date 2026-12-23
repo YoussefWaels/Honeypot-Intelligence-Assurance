@@ -2,6 +2,7 @@ import type pg from 'pg';
 import { z } from 'zod';
 import { analysisFilterSchema, type AnalysisFilter } from './filters.js';
 import { selectedEventsSql, selectionParameters } from './selection.js';
+import { micros } from '../database/sql.js';
 
 const MAX_EVENTS = 5000;
 export class SelectionTooLargeError extends Error {}
@@ -80,7 +81,7 @@ export class CorrelationRepository {
     const { filters, windowSeconds } = correlationSchema.parse(input);
     const result = await this.db.query(`WITH selected AS (${selectedEventsSql})
       SELECT raw_event_id::text AS "publicationId", host(source_ip) AS "sourceIp",
-        to_char(analysis_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS time,
+        ${micros('analysis_time')} AS time,
         (extract(epoch FROM analysis_time) * 1000000)::bigint::text AS "timeMicros",
         source_id AS "instanceId", honeypot_type AS "honeypotType", category, protocol
       FROM selected WHERE source_ip IS NOT NULL

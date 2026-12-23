@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { createLogger } from './logger.js';
-import { createDatabasePool } from './modules/database/pool.js';
+import { connectionOf, createDatabasePool, databaseEnvironment } from './modules/database/pool.js';
 import { NormalizingEventStore } from './modules/normalization/processor.js';
 import { createWorkerHealth } from './modules/messaging/health.js';
 import { AnalysisProcessor, AnalysisStore } from './modules/intelligence/automatic.js';
@@ -11,9 +11,7 @@ import { RawEventConsumer } from './modules/messaging/consumer.js';
 
 const logger = createLogger();
 const config = z.object({
-  DATABASE_HOST: z.string().trim().min(1), DATABASE_NAME: z.string().trim().min(1),
-  DATABASE_USER: z.literal('hia_app'), DATABASE_PASSWORD_FILE: z.string().min(1),
-  DATABASE_PORT: z.coerce.number().int().min(1).max(65535).default(5432),
+  ...databaseEnvironment('hia_app'),
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(5).default(3),
   RABBITMQ_HOST: z.string().trim().min(1), RABBITMQ_PORT: z.coerce.number().int().min(1).max(65535).default(5672),
   RABBITMQ_USER: z.literal('hia-consumer'), RABBITMQ_VHOST: z.string().min(1), RABBITMQ_PASSWORD_FILE: z.string().min(1),
@@ -24,8 +22,7 @@ else {
     const c = config.data;
     const password = readFileSync(c.RABBITMQ_PASSWORD_FILE, 'utf8').trim();
     if (!password) throw new Error('Missing credential');
-    const pool = createDatabasePool({ host: c.DATABASE_HOST, port: c.DATABASE_PORT, database: c.DATABASE_NAME,
-      user: c.DATABASE_USER, passwordFile: c.DATABASE_PASSWORD_FILE, max: c.DATABASE_POOL_MAX });
+    const pool = createDatabasePool({ ...connectionOf(c), max: c.DATABASE_POOL_MAX });
     const consumer = new RawEventConsumer({ hostname: c.RABBITMQ_HOST, port: c.RABBITMQ_PORT,
       username: c.RABBITMQ_USER, password, vhost: c.RABBITMQ_VHOST }, new NormalizingEventStore(pool), logger);
     const analysis = new AnalysisProcessor(new AnalysisStore(pool), logger);
