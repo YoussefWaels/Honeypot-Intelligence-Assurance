@@ -107,9 +107,22 @@ def main():
     settings = json.load(sys.stdin)
     address = socket.gethostbyname(settings["host"])
     sent = now()
-    client, expected = {"http": http_request, "ftp": ftp_login, "ssh": ssh_login}[settings["service"]](address, settings["port"], settings["marker"])
-    print(json.dumps({"sentAt": sent, "endedAt": now(), "clientAddress": client[0], "clientPort": client[1],
-                      "serverAddress": address, "serverPort": settings["port"], "expected": expected}))
+    client, expected = {"http": http_request, "ftp": ftp_login, "ssh": ssh_login}[settings["service"]](
+        address, settings["port"], settings["marker"]
+    )
+    print(
+        json.dumps(
+            {
+                "sentAt": sent,
+                "endedAt": now(),
+                "clientAddress": client[0],
+                "clientPort": client[1],
+                "serverAddress": address,
+                "serverPort": settings["port"],
+                "expected": expected,
+            }
+        )
+    )
 
 
 if __name__ == "__main__":

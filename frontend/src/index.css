@@ -1,13 +1,13 @@
-@import "tailwindcss";
-@import "@fontsource-variable/bricolage-grotesque/opsz.css";
-@import "@fontsource-variable/instrument-sans/index.css";
-@import "@fontsource-variable/jetbrains-mono/index.css";
+@import 'tailwindcss';
+@import '@fontsource-variable/bricolage-grotesque/opsz.css';
+@import '@fontsource-variable/instrument-sans/index.css';
+@import '@fontsource-variable/jetbrains-mono/index.css';
 
 @theme {
-  --font-sans: "Instrument Sans Variable", system-ui, sans-serif;
-  --font-display: "Bricolage Grotesque Variable", system-ui, sans-serif;
+  --font-sans: 'Instrument Sans Variable', system-ui, sans-serif;
+  --font-display: 'Bricolage Grotesque Variable', system-ui, sans-serif;
   /* Captured data only. */
-  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
   --text-xs: 0.8125rem;
   --text-base: 0.9375rem;
   --text-base--line-height: 1.5;
@@ -53,18 +53,38 @@
 }
 
 @layer base {
-  * { border-color: var(--color-line); }
-  html { color-scheme: dark; }
-  body { background: var(--color-page); color: var(--color-text); font-family: var(--font-sans); font-size: var(--text-base); line-height: 1.5; min-height: 100dvh; }
-  :focus-visible { outline: 2px solid var(--color-ring); outline-offset: 2px; }
-  button:not(:disabled), select, label:has(input[type="checkbox"]) { cursor: pointer; }
+  * {
+    border-color: var(--color-line);
+  }
+  html {
+    color-scheme: dark;
+  }
+  body {
+    background: var(--color-page);
+    color: var(--color-text);
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+    line-height: 1.5;
+    min-height: 100dvh;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+  button:not(:disabled),
+  select,
+  label:has(input[type='checkbox']) {
+    cursor: pointer;
+  }
 }
 @utility link {
   border-radius: 4px;
   text-decoration: underline;
   text-decoration-color: #6f8f98;
   text-underline-offset: 3px;
-  &:hover { text-decoration-color: #ffffff; }
+  &:hover {
+    text-decoration-color: #ffffff;
+  }
 }
 /** One line of a list that fills its panel. With a `row-link` inside, all of it can be clicked. */
 @utility row {
@@ -75,25 +95,56 @@
   min-height: 44px;
   padding: 13px 20px;
   border-top: 1px solid var(--color-line);
-  &:hover { background: var(--color-panel-hover); }
+  &:hover {
+    background: var(--color-panel-hover);
+  }
 }
 @utility row-link {
   border-radius: 4px;
-  &::after { content: ""; position: absolute; inset: 0; }
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+  }
 }
 /** Periods without any delivery. */
-@utility no-record { background: repeating-linear-gradient(135deg, #335560 0 2px, transparent 2px 7px); }
+@utility no-record {
+  background: repeating-linear-gradient(135deg, #335560 0 2px, transparent 2px 7px);
+}
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 /** The report: only its page, without the application around it. */
 @media print {
-  @page { size: A4; margin: 14mm; }
-  html { color-scheme: light; }
-  body { background: #ffffff; }
-  .no-print { display: none !important; }
-  tr, .keep-together { break-inside: avoid; }
-  thead { display: table-header-group; }
-  h2, h3 { break-after: avoid; }
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+  html {
+    color-scheme: light;
+  }
+  body {
+    background: #ffffff;
+  }
+  .no-print {
+    display: none !important;
+  }
+  tr,
+  .keep-together {
+    break-inside: avoid;
+  }
+  thead {
+    display: table-header-group;
+  }
+  h2,
+  h3 {
+    break-after: avoid;
+  }
 }

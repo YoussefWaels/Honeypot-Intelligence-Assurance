@@ -10,9 +10,9 @@ The state of all 67 requirements of the Software Requirements Specification on 2
 | Priority | Total | Done | Partly | Postponed | Not done |
 | --- | --- | --- | --- | --- | --- |
 | Must Have | 48 | 41 | 2 | 5 | 0 |
-| Should Have | 17 | 10 | 3 | 3 | 1 |
+| Should Have | 17 | 12 | 1 | 3 | 1 |
 | Could Have | 2 | 1 | 0 | 0 | 1 |
-| **Total** | 67 | 52 | 5 | 8 | 2 |
+| **Total** | 67 | 54 | 3 | 8 | 2 |
 
 **The main gap.** Five Must Have requirements are postponed: registering honeypots that run elsewhere, and the four for experiment management. The SRS counts them as required for the MVP, so the reduced scope needs the agreement of whoever accepts the project.
 
@@ -48,7 +48,7 @@ The state of all 67 requirements of the Software Requirements Specification on 2
 | DC-FR-05 | Keep the raw data | Must | Done | The exact text is stored and can be opened from each event |
 | DC-FR-06 | Source instance and type | Must | Done | Taken from the collector's credentials, not from the event |
 | DC-FR-07 | Isolate malformed events | Must | Done | [Tested](validation.md#results) |
-| DC-FR-08 | Identify duplicate deliveries | Should | Partly | [Built](event-ingestion.md#repeated-log-lines), but not yet tested on the whole pipeline: a log line that a collector sends again is stored once, and equal events on different lines are kept |
+| DC-FR-08 | Identify duplicate deliveries | Should | Done | [Tested on the whole pipeline](validation.md#after-the-code-review). A [log line](event-ingestion.md#repeated-log-lines) that a collector sends again is stored once, and equal events on different lines are kept |
 | DC-FR-09 | Retry after connection failures | Should | Done | Retries every 5 seconds at most, without a limit. An assessment reports a lasting failure; there is no automatic notification |
 
 ## 4. Attack intelligence and analysis
@@ -60,7 +60,7 @@ The state of all 67 requirements of the Software Requirements Specification on 2
 | AI-FR-03 | Configurable threshold and window | Must | Done | For each rule, on the [detection rules page](frontend.md#detection-rules) |
 | AI-FR-04 | Correlate across honeypots | Must | Done | By source IP and time, on the [alert page](frontend.md#alerts) |
 | AI-FR-05 | Explained alerts with evidence | Must | Done | [Alert page](frontend.md#alerts) |
-| AI-FR-06 | Summaries for a source IP | Should | Partly | [Built](frontend.md#source-ip-summary), but not yet tested on the whole pipeline: event types, services, times and honeypots of any address |
+| AI-FR-06 | Summaries for a source IP | Should | Done | [Tested on the whole pipeline](validation.md#after-the-code-review). The [summary](frontend.md#source-ip-summary) has event types, services, times and honeypots of any address |
 | AI-FR-07 | Consolidated view of related events | Should | Done | [Event explorer](frontend.md#event-explorer): timeline, same source IP, same session |
 
 ## 5. Honeypot assurance and validation

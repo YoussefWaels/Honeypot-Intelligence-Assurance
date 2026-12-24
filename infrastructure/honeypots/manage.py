@@ -28,14 +28,58 @@ BACKEND_IMAGE = "hia-backend:phase-4"
 PYTHON_IMAGE = "cowrie/cowrie:3.1.12@sha256:c1eb55a0c1786fb7e29dad77b51974c50ddc8363c6fbcc876cdcfbd79bedf284"
 PYTHON = {"cowrie": "/cowrie/cowrie-env/bin/python3", "opencanary": "/opencanary/.venv/bin/python"}
 # The image declares these as volumes; empty read-only mounts avoid leaving anonymous ones behind.
-HELPER = ["run", "--rm", "-i", "--pull", "never", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
-          "--memory", "128m", "--memory-swap", "128m", "--cpus", "0.5", "--pids-limit", "32", "--tmpfs", "/cowrie/cowrie-git/etc:ro,size=1m",
-          "--tmpfs", "/cowrie/cowrie-git/var:ro,size=1m", "--entrypoint", PYTHON["cowrie"]]
+HELPER = [
+    "run",
+    "--rm",
+    "-i",
+    "--pull",
+    "never",
+    "--network",
+    "none",
+    "--read-only",
+    "--cap-drop",
+    "ALL",
+    "--security-opt",
+    "no-new-privileges:true",
+    "--memory",
+    "128m",
+    "--memory-swap",
+    "128m",
+    "--cpus",
+    "0.5",
+    "--pids-limit",
+    "32",
+    "--tmpfs",
+    "/cowrie/cowrie-git/etc:ro,size=1m",
+    "--tmpfs",
+    "/cowrie/cowrie-git/var:ro,size=1m",
+    "--entrypoint",
+    PYTHON["cowrie"],
+]
 INSTANCE_ID = re.compile(r"(ssh-server|web-server|file-server|web-and-file-server)-[0-9a-f]{4}")
 READY_SECONDS, DELIVERY_SECONDS = 120, 60
 # Settings that an added honeypot shares with the laboratory honeypot of its type. Its names, networks and volumes are its own.
-SHARED = ("image", "user", "entrypoint", "command", "environment", "group_add", "dns", "restart", "privileged", "read_only", "cap_drop", "security_opt",
-          "mem_limit", "memswap_limit", "cpus", "pids_limit", "stop_grace_period", "tmpfs", "logging")
+SHARED = (
+    "image",
+    "user",
+    "entrypoint",
+    "command",
+    "environment",
+    "group_add",
+    "dns",
+    "restart",
+    "privileged",
+    "read_only",
+    "cap_drop",
+    "security_opt",
+    "mem_limit",
+    "memswap_limit",
+    "cpus",
+    "pids_limit",
+    "stop_grace_period",
+    "tmpfs",
+    "logging",
+)
 ERRORS = (RuntimeError, ValueError, KeyError, OSError, subprocess.TimeoutExpired)
 
 
@@ -57,9 +101,14 @@ def docker(*arguments, data=None, timeout=60):
 @dataclass(frozen=True)
 class Lab:
     """One deployment. The tests use a separate copy of the infrastructure directory with its own project name."""
+
     project: str = "hia-cowrie-lab"
-    honeypots: dict = field(default_factory=lambda: {"cowrie-lab": ("cowrie", "fluent-bit-ingestion"),
-                                                     "opencanary-lab": ("opencanary", "fluent-bit-opencanary-ingestion")})
+    honeypots: dict = field(
+        default_factory=lambda: {
+            "cowrie-lab": ("cowrie", "fluent-bit-ingestion"),
+            "opencanary-lab": ("opencanary", "fluent-bit-opencanary-ingestion"),
+        }
+    )
     backend: str = "backend-ingestion"
     worker: str = "raw-event-worker"
     image: str = BACKEND_IMAGE
@@ -73,7 +122,9 @@ class Lab:
     def added(self):
         """The honeypots created on the website that exist on this computer."""
         found = self.instances.iterdir() if self.instances.is_dir() else []
-        return sorted(path.name for path in found if INSTANCE_ID.fullmatch(path.name) and (path / "compose.json").is_file())
+        return sorted(
+            path.name for path in found if INSTANCE_ID.fullmatch(path.name) and (path / "compose.json").is_file()
+        )
 
     def services(self, instance_id):
         """The names of the honeypot's service and its collector's."""
@@ -83,19 +134,58 @@ class Lab:
         return {instance_id: self.services(instance_id) for instance_id in [*self.honeypots, *self.added()]}
 
     def compose(self, *arguments, timeout=300):
-        files = [self.infrastructure / name for name in self.files] + [self.instances / name / "compose.json" for name in self.added()]
-        result = subprocess.run(["docker", "compose", "-p", self.project, *(part for path in files for part in ("-f", str(path))), "--profile", "*", *arguments],
-                                stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
+        files = [self.infrastructure / name for name in self.files] + [
+            self.instances / name / "compose.json" for name in self.added()
+        ]
+        result = subprocess.run(
+            [
+                "docker",
+                "compose",
+                "-p",
+                self.project,
+                *(part for path in files for part in ("-f", str(path))),
+                "--profile",
+                "*",
+                *arguments,
+            ],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=timeout,
+        )
         if result.returncode:
-            raise RuntimeError(f"docker compose {arguments[0]} failed: {result.stderr.decode(errors='replace').strip()[-400:]}")
+            raise RuntimeError(
+                f"docker compose {arguments[0]} failed: {result.stderr.decode(errors='replace').strip()[-400:]}"
+            )
         return result.stdout
 
     def command(self, *arguments, directory=None, module="assurance"):
         """Run a backend command with the worker's restricted roles; its running container is not touched."""
         mount = ["--volume", f"{directory}:/run/assurance:ro"] if directory else []
-        return subprocess.run(["docker", "compose", "-p", self.project, *(part for name in self.files for part in ("-f", str(self.infrastructure / name))), "--profile", "worker",
-                               "run", "--rm", "--no-deps", "-T", *mount, "--entrypoint", "node", self.worker, f"dist/modules/{module}/cli.js", *arguments],
-                              stdin=subprocess.DEVNULL, capture_output=True, timeout=300, env={**os.environ, "COMPOSE_IGNORE_ORPHANS": "true"})
+        return subprocess.run(
+            [
+                "docker",
+                "compose",
+                "-p",
+                self.project,
+                *(part for name in self.files for part in ("-f", str(self.infrastructure / name))),
+                "--profile",
+                "worker",
+                "run",
+                "--rm",
+                "--no-deps",
+                "-T",
+                *mount,
+                "--entrypoint",
+                "node",
+                self.worker,
+                f"dist/modules/{module}/cli.js",
+                *arguments,
+            ],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=300,
+            env={**os.environ, "COMPOSE_IGNORE_ORPHANS": "true"},
+        )
 
 
 def command(lab, *arguments):
@@ -107,9 +197,23 @@ def command(lab, *arguments):
 
 def waiting(lab):
     """Whether honeypot operations and assessments are waiting. One small query, so that it can be asked every few seconds."""
-    answer = docker("exec", "-i", f"{lab.project}-postgres-1", "psql", "-U", "hia_app", "-d", "hia", "-qAtX", "-v", "ON_ERROR_STOP=1", timeout=30, data=b"""SELECT
+    answer = docker(
+        "exec",
+        "-i",
+        f"{lab.project}-postgres-1",
+        "psql",
+        "-U",
+        "hia_app",
+        "-d",
+        "hia",
+        "-qAtX",
+        "-v",
+        "ON_ERROR_STOP=1",
+        timeout=30,
+        data=b"""SELECT
       EXISTS (SELECT 1 FROM hia.honeypot_operations WHERE state = 'running' OR (state = 'pending' AND clock_timestamp() < expires_at)),
-      EXISTS (SELECT 1 FROM hia.assessment_requests WHERE state = 'pending' AND clock_timestamp() < expires_at);""")
+      EXISTS (SELECT 1 FROM hia.assessment_requests WHERE state = 'pending' AND clock_timestamp() < expires_at);""",
+    )
     operations, assessments = answer.decode().strip().split("|")
     return operations == "t", assessments == "t"
 
@@ -131,13 +235,19 @@ def expected(instance):
 def wait_ready(lab, instance):
     """Wait until the honeypot listens on its ports. Connecting would be recorded as a visitor, so the ports are only looked up."""
     service, wanted = lab.services(instance["instanceId"])[0], set(expected(instance))
-    source = "print([int(l.split()[1].split(':')[1], 16) for l in list(open('/proc/net/tcp'))[1:] if l.split()[3] == '0A'])"
+    source = (
+        "print([int(l.split()[1].split(':')[1], 16) for l in list(open('/proc/net/tcp'))[1:] if l.split()[3] == '0A'])"
+    )
     deadline = time.monotonic() + READY_SECONDS
     while time.monotonic() < deadline:
         if state(lab, service) == "exited":
             raise Failure("not_ready", "The honeypot stopped by itself")
         try:
-            if wanted <= set(json.loads(docker("exec", name_of(lab, service), PYTHON[instance["honeypotType"]], "-c", source, timeout=20))):
+            if wanted <= set(
+                json.loads(
+                    docker("exec", name_of(lab, service), PYTHON[instance["honeypotType"]], "-c", source, timeout=20)
+                )
+            ):
                 return
         except (RuntimeError, ValueError, subprocess.TimeoutExpired):
             pass  # Still starting.
@@ -187,8 +297,22 @@ os.replace(temporary, registry)
 
 def identity(lab, instance_id, honeypot_type):
     """Give the honeypot's collector its own password, or take it away if the type is None. Only the digest reaches the backend, which reads it when it starts."""
-    request = {"id": instance_id, "type": honeypot_type, "template": (lab.infrastructure / "fluent-bit" / "http-output.conf.template").read_text(encoding="utf-8")}
-    docker(*HELPER, "--user", "999:999", "--mount", f"type=bind,source={lab.infrastructure / 'ingestion' / 'secrets'},target=/output", PYTHON_IMAGE, "-c", REGISTRY, data=json.dumps(request).encode())
+    request = {
+        "id": instance_id,
+        "type": honeypot_type,
+        "template": (lab.infrastructure / "fluent-bit" / "http-output.conf.template").read_text(encoding="utf-8"),
+    }
+    docker(
+        *HELPER,
+        "--user",
+        "999:999",
+        "--mount",
+        f"type=bind,source={lab.infrastructure / 'ingestion' / 'secrets'},target=/output",
+        PYTHON_IMAGE,
+        "-c",
+        REGISTRY,
+        data=json.dumps(request).encode(),
+    )
     if state(lab, lab.backend) == "running":
         # Collectors keep their events meanwhile and send them again.
         docker("restart", "--time", "30", name_of(lab, lab.backend), timeout=90)
@@ -196,12 +320,16 @@ def identity(lab, instance_id, honeypot_type):
 
 
 def wait_backend(lab, instance_id, known):
-    source = ("const ids=JSON.parse(require('fs').readFileSync(process.env.INGESTION_SOURCES_FILE,'utf8')).map(s=>s.id);"
-              "require('net').connect(Number(process.env.PORT),'127.0.0.1').on('connect',()=>{console.log(JSON.stringify(ids));process.exit()}).on('error',()=>process.exit(1))")
+    source = (
+        "const ids=JSON.parse(require('fs').readFileSync(process.env.INGESTION_SOURCES_FILE,'utf8')).map(s=>s.id);"
+        "require('net').connect(Number(process.env.PORT),'127.0.0.1').on('connect',()=>{console.log(JSON.stringify(ids));process.exit()}).on('error',()=>process.exit(1))"
+    )
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         try:
-            if (instance_id in json.loads(docker("exec", name_of(lab, lab.backend), "node", "-e", source, timeout=20))) == known:
+            if (
+                instance_id in json.loads(docker("exec", name_of(lab, lab.backend), "node", "-e", source, timeout=20))
+            ) == known:
                 return
         except (RuntimeError, ValueError, subprocess.TimeoutExpired):
             pass
@@ -223,28 +351,57 @@ def define(lab, instance):
     logs, secret = f"{instance_id}_logs", "./ingestion/secrets"
     if kind == "cowrie":
         settings = (lab.infrastructure / "cowrie" / "cowrie.cfg").read_text(encoding="utf-8")
-        (directory / "cowrie.cfg").write_text(settings.replace("hostname = cowrie-lab", f"hostname = {instance_id}"), encoding="utf-8", newline="\n")
+        (directory / "cowrie.cfg").write_text(
+            settings.replace("hostname = cowrie-lab", f"hostname = {instance_id}"), encoding="utf-8", newline="\n"
+        )
         names = [f"{instance_id}_etc", f"{instance_id}_state", logs]
-        volumes = [f"{names[0]}:/cowrie/cowrie-git/etc", f"{names[1]}:/cowrie/cowrie-git/var", f"{logs}:/cowrie/cowrie-git/var/log/cowrie",
-                   bind(f"{own}/cowrie.cfg", "/cowrie/cowrie-git/etc/cowrie.cfg"), bind("./cowrie/userdb.lab.txt", "/cowrie/cowrie-git/etc/userdb.txt")]
+        volumes = [
+            f"{names[0]}:/cowrie/cowrie-git/etc",
+            f"{names[1]}:/cowrie/cowrie-git/var",
+            f"{logs}:/cowrie/cowrie-git/var/log/cowrie",
+            bind(f"{own}/cowrie.cfg", "/cowrie/cowrie-git/etc/cowrie.cfg"),
+            bind("./cowrie/userdb.lab.txt", "/cowrie/cowrie-git/etc/userdb.txt"),
+        ]
         reading = [f"{logs}:/cowrie-logs:ro", bind("./fluent-bit/ingestion.conf", "/fluent-bit/etc/ingestion.conf")]
     else:
         settings = json.loads((lab.infrastructure / "opencanary" / "opencanary.conf").read_text(encoding="utf-8"))
-        settings.update({"device.node_id": instance_id, **{f"{service}.enabled": service in offered for service in ("http", "ftp")}})
+        settings.update(
+            {"device.node_id": instance_id, **{f"{service}.enabled": service in offered for service in ("http", "ftp")}}
+        )
         (directory / "opencanary.conf").write_text(json.dumps(settings, indent=4), encoding="utf-8", newline="\n")
-        names, volumes = [logs], [f"{logs}:/var/tmp", bind(f"{own}/opencanary.conf", "/etc/opencanaryd/opencanary.conf")]
-        reading = [f"{logs}:/opencanary-logs:ro", bind("./fluent-bit/opencanary-ingestion.conf", "/fluent-bit/etc/opencanary-ingestion.conf")]
+        names, volumes = (
+            [logs],
+            [f"{logs}:/var/tmp", bind(f"{own}/opencanary.conf", "/etc/opencanaryd/opencanary.conf")],
+        )
+        reading = [
+            f"{logs}:/opencanary-logs:ro",
+            bind("./fluent-bit/opencanary-ingestion.conf", "/fluent-bit/etc/opencanary-ingestion.conf"),
+        ]
     shared = lambda service: {key: service[key] for key in SHARED if key in service}
-    network = {key: value for key, value in base["networks"][f"{kind}_lab"].items() if key in ("driver", "driver_opts", "internal", "enable_ipv6")}
+    network = {
+        key: value
+        for key, value in base["networks"][f"{kind}_lab"].items()
+        if key in ("driver", "driver_opts", "internal", "enable_ipv6")
+    }
     if not network.get("internal"):
         raise Failure("start_failed", "The laboratory's honeypot network is not isolated")
     definition = {
         "services": {
             instance_id: {**shared(model), "hostname": instance_id, "networks": [instance_id], "volumes": volumes},
-            f"{instance_id}-collector": {**shared(collector_model), "networks": ["ingestion_lab"], "volumes": [
-                *reading, f"{instance_id}_collector:/home/nonroot", bind(f"{secret}/honeypots/{instance_id}.conf", "/run/ingestion/http-output.conf"),
-                bind(f"{secret}/tls-v2/ca.pem", "/run/ingestion/ca.pem")]}},
-        "networks": {instance_id: network}, "volumes": {name: {} for name in [*names, f"{instance_id}_collector"]}}
+            f"{instance_id}-collector": {
+                **shared(collector_model),
+                "networks": ["ingestion_lab"],
+                "volumes": [
+                    *reading,
+                    f"{instance_id}_collector:/home/nonroot",
+                    bind(f"{secret}/honeypots/{instance_id}.conf", "/run/ingestion/http-output.conf"),
+                    bind(f"{secret}/tls-v2/ca.pem", "/run/ingestion/ca.pem"),
+                ],
+            },
+        },
+        "networks": {instance_id: network},
+        "volumes": {name: {} for name in [*names, f"{instance_id}_collector"]},
+    }
     (directory / "compose.json").write_text(json.dumps(definition, indent=2), encoding="utf-8", newline="\n")
 
 
@@ -284,12 +441,26 @@ def discard(lab, instance_id):
         raise RuntimeError("Only an added honeypot can be deleted")
     mine = ["--filter", f"label=com.docker.compose.project={lab.project}"]
     for service in lab.services(instance_id):
-        if found := docker("ps", "-aq", *mine, "--filter", f"label=com.docker.compose.service={service}").decode().split():
+        if (
+            found := docker("ps", "-aq", *mine, "--filter", f"label=com.docker.compose.service={service}")
+            .decode()
+            .split()
+        ):
             docker("rm", "--force", *found)
-    if found := docker("network", "ls", "-q", *mine, "--filter", f"label=com.docker.compose.network={instance_id}").decode().split():
+    if (
+        found := docker("network", "ls", "-q", *mine, "--filter", f"label=com.docker.compose.network={instance_id}")
+        .decode()
+        .split()
+    ):
         docker("network", "rm", *found)
     for part in ("etc", "state", "logs", "collector"):
-        if found := docker("volume", "ls", "-q", *mine, "--filter", f"label=com.docker.compose.volume={instance_id}_{part}").decode().split():
+        if (
+            found := docker(
+                "volume", "ls", "-q", *mine, "--filter", f"label=com.docker.compose.volume={instance_id}_{part}"
+            )
+            .decode()
+            .split()
+        ):
             docker("volume", "rm", *found)
     identity(lab, instance_id, None)
     shutil.rmtree(lab.instances / instance_id, ignore_errors=True)
@@ -333,8 +504,24 @@ def wait_delivered(lab, instance):
     logs = volume(lab, collector, "/cowrie-logs" if instance["honeypotType"] == "cowrie" else "/opencanary-logs")
     positions, deadline, confirmed = volume(lab, collector, "/home/nonroot"), time.monotonic() + DELIVERY_SECONDS, 0
     while time.monotonic() < deadline:
-        answer = docker(*HELPER, "--user", "65532:65532", "--group-add", "999", "--group-add", "65534", "--tmpfs", "/tmp:size=32m", "--mount", f"type=volume,source={logs},target=/logs,readonly,volume-nocopy",
-                        "--mount", f"type=volume,source={positions},target=/state,readonly,volume-nocopy", PYTHON_IMAGE, "-c", DELIVERED)
+        answer = docker(
+            *HELPER,
+            "--user",
+            "65532:65532",
+            "--group-add",
+            "999",
+            "--group-add",
+            "65534",
+            "--tmpfs",
+            "/tmp:size=32m",
+            "--mount",
+            f"type=volume,source={logs},target=/logs,readonly,volume-nocopy",
+            "--mount",
+            f"type=volume,source={positions},target=/state,readonly,volume-nocopy",
+            PYTHON_IMAGE,
+            "-c",
+            DELIVERED,
+        )
         # Twice in a row, because text that was just read may not be in the buffer yet.
         confirmed = confirmed + 1 if json.loads(answer) else 0
         if confirmed == 2:
@@ -380,7 +567,11 @@ def process_operations(lab):
             ACTIONS[action](lab, instance)
         except ERRORS as error:
             reason = error.reason if isinstance(error, Failure) else "failed"
-            print(f"{instance['name']}: {action} failed ({error if isinstance(error, RuntimeError) else type(error).__name__})", file=sys.stderr, flush=True)
+            print(
+                f"{instance['name']}: {action} failed ({error if isinstance(error, RuntimeError) else type(error).__name__})",
+                file=sys.stderr,
+                flush=True,
+            )
             command(lab, "finish", claimed["operationId"], reason)
             failed += 1
             continue
@@ -430,7 +621,13 @@ def main():
     action, lab = parser.parse_args().action, Lab()
     if action == "list":
         for honeypot in command(lab, "list"):
-            condition = "removed" if honeypot["removed"] else "stopped on request" if honeypot["stopped"] else "should be running"
+            condition = (
+                "removed"
+                if honeypot["removed"]
+                else "stopped on request"
+                if honeypot["stopped"]
+                else "should be running"
+            )
             print(f"{honeypot['instanceId']:<28}{honeypot['name']:<34}{condition}")
     elif action == "process-requests":
         done, failed = process_operations(lab)

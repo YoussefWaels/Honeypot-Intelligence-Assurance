@@ -6,6 +6,7 @@ It starts the laboratory, opens the website and carries out what is requested th
 stopping, creating and removing honeypots. A honeypot that was stopped on the website stays stopped.
 The menu can send the demo attack. Nothing is attacked or stopped unless you choose it. See docs/demo.md.
 """
+
 import os
 from pathlib import Path
 import subprocess
@@ -18,18 +19,30 @@ import webbrowser
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "infrastructure" / "assurance"))
 import assess  # noqa: E402
+
 manage = assess.manage
 
 SITE = "http://127.0.0.1:3100"
 LAB = assess.Lab()
 ERRORS = (RuntimeError, ValueError, KeyError, OSError, subprocess.TimeoutExpired)
 # In the order in which an event passes through them.
-PARTS = {"cowrie": "Cowrie honeypot, a fake SSH server", "opencanary": "OpenCanary honeypot, a fake web and FTP server",
-         "fluent-bit-ingestion": "Collector that sends Cowrie's events", "fluent-bit-opencanary-ingestion": "Collector that sends OpenCanary's events",
-         "backend-ingestion": "Backend that receives the events", "rabbitmq": "Queue that keeps events until they are stored",
-         "raw-event-worker": "Worker that stores events and raises alerts", "postgres": "Database with all events and results",
-         "web-api": "Website"}
-AREAS = {"health": "Does the honeypot work?", "network": "Is it isolated?", "configuration": "Is it locked down?", "pipeline": "Are its events collected?"}
+PARTS = {
+    "cowrie": "Cowrie honeypot, a fake SSH server",
+    "opencanary": "OpenCanary honeypot, a fake web and FTP server",
+    "fluent-bit-ingestion": "Collector that sends Cowrie's events",
+    "fluent-bit-opencanary-ingestion": "Collector that sends OpenCanary's events",
+    "backend-ingestion": "Backend that receives the events",
+    "rabbitmq": "Queue that keeps events until they are stored",
+    "raw-event-worker": "Worker that stores events and raises alerts",
+    "postgres": "Database with all events and results",
+    "web-api": "Website",
+}
+AREAS = {
+    "health": "Does the honeypot work?",
+    "network": "Is it isolated?",
+    "configuration": "Is it locked down?",
+    "pipeline": "Are its events collected?",
+}
 # One assessment or change to a honeypot at a time, whether it was requested on the website or here.
 ASSESSING = threading.Lock()
 MENU = """
@@ -51,7 +64,9 @@ MENU = """
 
 
 def run(*command, timeout=300):
-    return subprocess.run(command, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    return subprocess.run(
+        command, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout
+    )
 
 
 def docker_ready():
@@ -100,11 +115,18 @@ def status():
     names = {honeypot["instanceId"]: honeypot["name"] for honeypot in manage.command(LAB, "list")}
     for instance_id in LAB.added():
         honeypot, collector = LAB.services(instance_id)
-        parts.update({honeypot: f"Honeypot '{names.get(instance_id, instance_id)}', added on the website", collector: f"Collector that sends the events of '{names.get(instance_id, instance_id)}'"})
+        parts.update(
+            {
+                honeypot: f"Honeypot '{names.get(instance_id, instance_id)}', added on the website",
+                collector: f"Collector that sends the events of '{names.get(instance_id, instance_id)}'",
+            }
+        )
     services = [service for service in parts if service not in idle]
     missing = [service for service in services if service not in running]
     try:
-        with urllib.request.urlopen(urllib.request.Request(SITE, headers={"Accept": "text/html"}), timeout=10) as response:
+        with urllib.request.urlopen(
+            urllib.request.Request(SITE, headers={"Accept": "text/html"}), timeout=10
+        ) as response:
             website = response.status == 200
     except OSError:
         website = False
@@ -151,14 +173,20 @@ def show(report):
         for step in event["steps"]:
             print(f"    {step}")
         if event.get("normalizedAfterMs") is not None:
-            print(f"    Ready to view {event['normalizedAfterMs'] / 1000:.1f} seconds after it was sent. Stored copies: {event['storedCopies']}")
+            print(
+                f"    Ready to view {event['normalizedAfterMs'] / 1000:.1f} seconds after it was sent. Stored copies: {event['storedCopies']}"
+            )
     gaps = checks.get("pipeline.collection-gaps", {}).get("evidence", {})
     if gaps.get("loggedEvents") is not None:
         print("\n  The honeypot's own log compared with the database, last 6 hours")
-        print(f"    Events in the log: {gaps['loggedEvents']}, found in the database: {gaps['matchedEvents']}, "
-              f"possibly missing: {gaps['possiblyMissing']}, stored twice: {gaps['duplicates']}")
+        print(
+            f"    Events in the log: {gaps['loggedEvents']}, found in the database: {gaps['matchedEvents']}, "
+            f"possibly missing: {gaps['possiblyMissing']}, stored twice: {gaps['duplicates']}"
+        )
     passed = sum(check["status"] == "Passed" for check in checks.values())
-    print(f"\n  Result: {report['overallResult'] or report['state']}, {passed} of {len(checks)} checks passed", flush=True)
+    print(
+        f"\n  Result: {report['overallResult'] or report['state']}, {passed} of {len(checks)} checks passed", flush=True
+    )
 
 
 def live_tests():
@@ -166,9 +194,14 @@ def live_tests():
     if not status():
         return
     wanted, _ = manage.wanted(LAB)
-    honeypots = [(instance_id, honeypot) for instance_id, (honeypot, _) in LAB.everything().items() if honeypot in wanted]
+    honeypots = [
+        (instance_id, honeypot) for instance_id, (honeypot, _) in LAB.everything().items() if honeypot in wanted
+    ]
     for number, (instance_id, service) in enumerate(honeypots, 1):
-        print(f"\n{'=' * 70}\nTest {number} of {len(honeypots)}: {PARTS.get(service, instance_id)}\nTesting, about 30 seconds ...", flush=True)
+        print(
+            f"\n{'=' * 70}\nTest {number} of {len(honeypots)}: {PARTS.get(service, instance_id)}\nTesting, about 30 seconds ...",
+            flush=True,
+        )
         try:
             with ASSESSING:
                 report = assess.assess(LAB, instance_id)
@@ -176,7 +209,9 @@ def live_tests():
             print(f"The test did not finish: {error if isinstance(error, RuntimeError) else type(error).__name__}")
             continue
         show(report)
-    print("\nThe full reports are on the website under Assurance. The test events are labelled, so they do not count as attacks.")
+    print(
+        "\nThe full reports are on the website under Assurance. The test events are labelled, so they do not count as attacks."
+    )
 
 
 def attack(script, expected):
@@ -184,7 +219,9 @@ def attack(script, expected):
     # An assessment that started now could label the attack as a test.
     with ASSESSING:
         if manage.state(LAB, "cowrie") != "running":
-            print("The attack needs the Cowrie laboratory honeypot, which is stopped. Start it on the website's Honeypots page.")
+            print(
+                "The attack needs the Cowrie laboratory honeypot, which is stopped. Start it on the website's Honeypots page."
+            )
             return None
         result = subprocess.run([sys.executable, str(ROOT / "infrastructure" / "demo" / script)], cwd=ROOT)
     if result.returncode:
@@ -235,7 +272,9 @@ def main():
     runner.start()
     try:
         webbrowser.open(SITE)
-        print("\nReady. Sign in on the website. What is requested there, such as assessments, is carried out while this window is open.")
+        print(
+            "\nReady. Sign in on the website. What is requested there, such as assessments, is carried out while this window is open."
+        )
         menu()
         stop = input("Stop the laboratory too? All data is kept. [y/N] ").strip().lower() == "y"
     except (EOFError, KeyboardInterrupt):

@@ -1,8 +1,9 @@
-﻿"""Create separate collector output files with longer timeouts and unlimited retries, retaining existing credentials."""
-import subprocess
-from generate_secrets import DIRECTORY, IMAGE
+"""Create separate collector output files with longer timeouts and unlimited retries, retaining existing credentials."""
 
-SOURCE = r'''
+from generate_secrets import DIRECTORY
+from offline import run_offline
+
+SOURCE = r"""
 import os, re
 from pathlib import Path
 os.umask(0o027)
@@ -30,14 +31,11 @@ for source_name, target_name in [('http-output.conf', 'http-output-v4.conf'),
         continue
     with target.open('x', encoding='utf8') as file:
         file.write(updated)
-'''
-if __name__ == '__main__':
+"""
+if __name__ == "__main__":
     if not DIRECTORY.is_dir():
-        raise SystemExit('Generate the existing ingestion credentials first')
-    subprocess.run(['docker', 'run', '--rm', '-i', '--pull', 'never', '--network', 'none',
-                    '--user', '999:999', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
-                    '--memory', '128m', '--memory-swap', '128m', '--cpus', '0.25',
-                    '--tmpfs', '/cowrie/cowrie-git/etc:ro,size=1m', '--tmpfs', '/cowrie/cowrie-git/var:ro,size=1m',
-                    '--mount', f'type=bind,source={DIRECTORY},target=/output', '--entrypoint', '/cowrie/cowrie-env/bin/python3',
-                    IMAGE, '-'], input=SOURCE.encode(), check=True)
-    print('Separate collector configurations with a 75-second timeout and unlimited retries are ready; existing credential files were retained.')
+        raise SystemExit("Generate the existing ingestion credentials first")
+    run_offline(SOURCE, DIRECTORY)
+    print(
+        "Separate collector configurations with a 75-second timeout and unlimited retries are ready; existing credential files were retained."
+    )

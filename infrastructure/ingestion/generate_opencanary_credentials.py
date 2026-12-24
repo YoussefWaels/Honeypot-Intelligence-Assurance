@@ -1,11 +1,14 @@
 """Extend existing laboratory credentials without replacing Cowrie or TLS files."""
-from pathlib import Path
-import subprocess
 
-from generate_secrets import DIRECTORY, IMAGE, OUTPUT_TEMPLATE
+from generate_secrets import DIRECTORY, OUTPUT_TEMPLATE
+from offline import run_offline
 
 
-SOURCE = 'template = ' + repr(OUTPUT_TEMPLATE.read_text(encoding='utf-8')) + '\n' + r'''
+SOURCE = (
+    "template = "
+    + repr(OUTPUT_TEMPLATE.read_text(encoding="utf-8"))
+    + "\n"
+    + r"""
 import hashlib, json, os, secrets
 from pathlib import Path
 os.umask(0o027)
@@ -45,16 +48,12 @@ else:
     with temporary.open('x') as file:
         json.dump(expected, file)
     os.replace(temporary, registry)
-'''
+"""
+)
 
 
-if __name__ == '__main__':
-    if not (DIRECTORY / 'sources.json').is_file():
-        raise SystemExit('Generate the existing Cowrie laboratory credentials first.')
-    subprocess.run(['docker', 'run', '--rm', '-i', '--pull', 'never', '--network', 'none',
-                    '--user', '999:999', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
-                    '--memory', '128m', '--memory-swap', '128m', '--cpus', '0.25',
-                    '--tmpfs', '/cowrie/cowrie-git/etc:ro,size=1m', '--tmpfs', '/cowrie/cowrie-git/var:ro,size=1m',
-                    '--mount', f'type=bind,source={DIRECTORY},target=/output', '--entrypoint', '/cowrie/cowrie-env/bin/python3',
-                    IMAGE, '-'], input=SOURCE.encode(), check=True)
-    print('Separate OpenCanary collector credentials and dual-source registry are ready.')
+if __name__ == "__main__":
+    if not (DIRECTORY / "sources.json").is_file():
+        raise SystemExit("Generate the existing Cowrie laboratory credentials first.")
+    run_offline(SOURCE, DIRECTORY)
+    print("Separate OpenCanary collector credentials and dual-source registry are ready.")

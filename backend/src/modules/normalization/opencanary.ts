@@ -12,16 +12,19 @@ const types: Readonly<Record<number, { category: CommonEvent['category']; protoc
   3002: { category: 'service interaction', protocol: 'http' },
   3003: { category: 'service interaction', protocol: 'http' },
 });
-const sourceSchema = z.object({
-  logtype: z.number().int().nonnegative().safe(),
-  utc_time: z.string().min(1).nullish(),
-  local_time: z.string().min(1).nullish(),
-  local_time_adjusted: z.string().min(1).nullish(),
-  src_host: z.string().nullish(), dst_host: z.string().nullish(),
-  src_port: z.number().int().min(-1).max(65535).nullish(),
-  dst_port: z.number().int().min(-1).max(65535).nullish(),
-  logdata: z.record(z.string(), z.json()).nullish(),
-}).catchall(z.json());
+const sourceSchema = z
+  .object({
+    logtype: z.number().int().nonnegative().safe(),
+    utc_time: z.string().min(1).nullish(),
+    local_time: z.string().min(1).nullish(),
+    local_time_adjusted: z.string().min(1).nullish(),
+    src_host: z.string().nullish(),
+    dst_host: z.string().nullish(),
+    src_port: z.number().int().min(-1).max(65535).nullish(),
+    dst_port: z.number().int().min(-1).max(65535).nullish(),
+    logdata: z.record(z.string(), z.json()).nullish(),
+  })
+  .catchall(z.json());
 const utcFormat = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{6}$/;
 
 export class OpenCanaryAdapter implements EventAdapter {
@@ -44,19 +47,35 @@ export class OpenCanaryAdapter implements EventAdapter {
       const mapping = Object.hasOwn(types, source.logtype) ? types[source.logtype] : undefined;
       // Startup messages use logdata.msg.logdata; other structured details remain attributes.
       const msg = source.logdata?.msg;
-      const startupMessage = source.logtype === 1001 && msg && typeof msg === 'object' && !Array.isArray(msg)
-        && typeof msg.logdata === 'string' ? msg.logdata : null;
+      const startupMessage =
+        source.logtype === 1001 &&
+        msg &&
+        typeof msg === 'object' &&
+        !Array.isArray(msg) &&
+        typeof msg.logdata === 'string'
+          ? msg.logdata
+          : null;
       const event = commonEventSchema.safeParse({
-        rawEventId: raw.eventId, instanceId: raw.sourceId, honeypotType: raw.sourceType,
-        originalEventType: String(source.logtype), category: mapping?.category ?? 'other',
-        occurredAt, originalTimestamp: source.utc_time ?? source.local_time_adjusted ?? source.local_time ?? null,
+        rawEventId: raw.eventId,
+        instanceId: raw.sourceId,
+        honeypotType: raw.sourceType,
+        originalEventType: String(source.logtype),
+        category: mapping?.category ?? 'other',
+        occurredAt,
+        originalTimestamp: source.utc_time ?? source.local_time_adjusted ?? source.local_time ?? null,
         receivedAt: raw.receivedAt,
-        sourceIp: source.src_host || null, destinationIp: source.dst_host || null,
+        sourceIp: source.src_host || null,
+        destinationIp: source.dst_host || null,
         sourcePort: source.src_port == null || source.src_port === -1 ? null : source.src_port,
         destinationPort: source.dst_port == null || source.dst_port === -1 ? null : source.dst_port,
-        protocol: mapping?.protocol ?? null, sessionId: null, message: startupMessage, attributes: source,
+        protocol: mapping?.protocol ?? null,
+        sessionId: null,
+        message: startupMessage,
+        attributes: source,
       });
-      return event.success ? { status: 'normalized', event: event.data } : { status: 'malformed', reason: 'invalid_opencanary_event' };
+      return event.success
+        ? { status: 'normalized', event: event.data }
+        : { status: 'malformed', reason: 'invalid_opencanary_event' };
     } catch {
       return { status: 'malformed', reason: 'invalid_opencanary_event' };
     }

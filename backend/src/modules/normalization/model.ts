@@ -1,7 +1,14 @@
 import { isIP } from 'node:net';
 import { z } from 'zod';
 
-export const eventCategories = ['connection', 'authentication', 'command', 'file activity', 'service interaction', 'other'] as const;
+export const eventCategories = [
+  'connection',
+  'authentication',
+  'command',
+  'file activity',
+  'service interaction',
+  'other',
+] as const;
 const utcTimestamp = z.iso.datetime({ precision: 3 });
 const ip = z.string().refine((value) => isIP(value) !== 0, 'Invalid IP address');
 const port = z.number().int().min(0).max(65535);

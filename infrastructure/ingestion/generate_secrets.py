@@ -1,13 +1,20 @@
 """Create a local CA, server identity and distinct collector token inside an offline helper."""
+
 from pathlib import Path
 import argparse
-import subprocess
+import sys
 
-DIRECTORY = Path(__file__).resolve().parent / 'secrets'
-OUTPUT_TEMPLATE = DIRECTORY.parent.parent / 'fluent-bit' / 'http-output.conf.template'
-IMAGE = 'cowrie/cowrie:3.1.12@sha256:c1eb55a0c1786fb7e29dad77b51974c50ddc8363c6fbcc876cdcfbd79bedf284'
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from offline import run_offline  # noqa: E402
 
-SOURCE = 'template = ' + repr(OUTPUT_TEMPLATE.read_text(encoding='utf-8')) + '\n' + '''
+DIRECTORY = Path(__file__).resolve().parent / "secrets"
+OUTPUT_TEMPLATE = DIRECTORY.parent.parent / "fluent-bit" / "http-output.conf.template"
+
+SOURCE = (
+    "template = "
+    + repr(OUTPUT_TEMPLATE.read_text(encoding="utf-8"))
+    + "\n"
+    + """
 import datetime, hashlib, json, os, secrets, tempfile
 from pathlib import Path
 from cryptography import x509
@@ -60,22 +67,23 @@ if not tls_only:
     for name, contents in credentials.items():
         with (dest / name).open('xb') as file:
             file.write(contents)
-'''
+"""
+)
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--tls-only', action='store_true', help='Create a new TLS chain without changing source credentials')
+    parser.add_argument(
+        "--tls-only", action="store_true", help="Create a new TLS chain without changing source credentials"
+    )
     options = parser.parse_args()
     DIRECTORY.mkdir(parents=True, exist_ok=True, mode=0o700)
     if not options.tls_only and any(DIRECTORY.iterdir()):
-        raise SystemExit('Secret directory is not empty; retain existing identity or explicitly rotate it.')
-    if options.tls_only and (DIRECTORY / 'tls-v2').exists():
-        raise SystemExit('The replacement TLS directory already exists; retain and verify it.')
-    subprocess.run(['docker', 'run', '--rm', '-i', '--pull', 'never', '--network', 'none',
-                    '--user', '999:999', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
-                    '--memory', '128m', '--memory-swap', '128m', '--cpus', '0.25',
-                    '--tmpfs', '/cowrie/cowrie-git/etc:ro,size=1m', '--tmpfs', '/cowrie/cowrie-git/var:ro,size=1m',
-                    '--mount', f'type=bind,source={DIRECTORY},target=/output', '--entrypoint', '/cowrie/cowrie-env/bin/python3',
-                    IMAGE, '-'], input=('tls_only = ' + repr(options.tls_only) + '\n' + SOURCE).encode(), check=True)
-    print('Laboratory TLS identity generated locally; existing credentials retained.' if options.tls_only
-          else 'Laboratory TLS identity and collector credential files generated locally.')
+        raise SystemExit("Secret directory is not empty; retain existing identity or explicitly rotate it.")
+    if options.tls_only and (DIRECTORY / "tls-v2").exists():
+        raise SystemExit("The replacement TLS directory already exists; retain and verify it.")
+    run_offline("tls_only = " + repr(options.tls_only) + "\n" + SOURCE, DIRECTORY)
+    print(
+        "Laboratory TLS identity generated locally; existing credentials retained."
+        if options.tls_only
+        else "Laboratory TLS identity and collector credential files generated locally."
+    )

@@ -11,6 +11,8 @@
     "build": "tsc --project tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "format": "prettier --write src tests vitest.config.ts ../infrastructure/**/*.{mjs,cjs}",
+    "format:check": "prettier --check src tests vitest.config.ts ../infrastructure/**/*.{mjs,cjs}",
     "start": "node --env-file-if-exists=.env dist/server.js"
   },
   "dependencies": {
@@ -26,6 +28,7 @@
     "@types/node": "^24.0.0",
     "@types/pg": "^8.23.1",
     "@types/supertest": "^6.0.0",
+    "prettier": "3.10.3",
     "supertest": "^7.0.0",
     "tsx": "^4.20.0",
     "typescript": "^5.9.0",

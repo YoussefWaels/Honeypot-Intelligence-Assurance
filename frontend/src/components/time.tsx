@@ -12,7 +12,21 @@ export function ZoneProvider({ children }: { children: ReactNode }): ReactNode {
 export function Time({ value, both, short }: { value: string | null; both?: boolean; short?: boolean }): ReactNode {
   const { zone } = useZone();
   if (!value) return <span className="text-text-muted">Not available</span>;
-  const local = formatTime(value, 'local'), utc = formatTime(value, 'utc');
-  if (both) return <time dateTime={value}>{local} <span className="text-text-muted">({utc})</span></time>;
-  return <time dateTime={value} title={zone === 'utc' ? `${local} local time` : utc} className="whitespace-nowrap tabular-nums">{short ? formatShort(value, zone) : zone === 'utc' ? utc : local}</time>;
+  const local = formatTime(value, 'local'),
+    utc = formatTime(value, 'utc');
+  if (both)
+    return (
+      <time dateTime={value}>
+        {local} <span className="text-text-muted">({utc})</span>
+      </time>
+    );
+  return (
+    <time
+      dateTime={value}
+      title={zone === 'utc' ? `${local} local time` : utc}
+      className="whitespace-nowrap tabular-nums"
+    >
+      {short ? formatShort(value, zone) : zone === 'utc' ? utc : local}
+    </time>
+  );
 }

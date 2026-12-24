@@ -6,8 +6,15 @@ const assert = require('node:assert/strict');
 (async () => {
   const request = JSON.parse(fs.readFileSync(0, 'utf8'));
   const password = fs.readFileSync('/run/inspector/password', 'utf8').trim();
-  const connection = await amqp.connect({ protocol: 'amqp', hostname: 'rabbitmq', port: 5672,
-    vhost: 'hia', username: 'hia-inspect', password, heartbeat: 10 });
+  const connection = await amqp.connect({
+    protocol: 'amqp',
+    hostname: 'rabbitmq',
+    port: 5672,
+    vhost: 'hia',
+    username: 'hia-inspect',
+    password,
+    heartbeat: 10,
+  });
   let channel;
   try {
     channel = await connection.createChannel();
@@ -30,9 +37,14 @@ const assert = require('node:assert/strict');
     }
     if (inspected === 64) throw new Error('Inspection limit reached');
     assert.equal(found.size, request.expected.length);
-    console.log(`Inspected ${inspected} persistent envelopes; matched ${found.size} expected fingerprints. All inspected messages will be requeued.`);
+    console.log(
+      `Inspected ${inspected} persistent envelopes; matched ${found.size} expected fingerprints. All inspected messages will be requeued.`,
+    );
   } finally {
     if (channel) await channel.close().catch(() => {});
     await connection.close().catch(() => {});
   }
-})().catch(() => { console.error('Queue inspection failed; unacknowledged messages are requeued on disconnect.'); process.exitCode = 1; });
+})().catch(() => {
+  console.error('Queue inspection failed; unacknowledged messages are requeued on disconnect.');
+  process.exitCode = 1;
+});

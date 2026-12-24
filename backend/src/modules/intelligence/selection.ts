@@ -1,14 +1,19 @@
 import type { AnalysisFilter } from './filters.js';
 import { testActivitySql } from './test-activity.js';
 
-const SYNTHETIC_SOURCES = ['stage53-synthetic', 'stage65-broker-synthetic'], TEST_WINDOW = ['2026-12-22T14:19:51.564Z', '2026-12-22T14:20:00.158Z'] as const;
+const SYNTHETIC_SOURCES = ['stage53-synthetic', 'stage65-broker-synthetic'],
+  TEST_WINDOW = ['2026-12-22T14:19:51.564Z', '2026-12-22T14:20:00.158Z'] as const;
 export const knownTestParameters = [SYNTHETIC_SOURCES, ...TEST_WINDOW] as const;
 
 /**
  * True when normalized event n (stored as raw event r) is known test activity. Its three parameters are knownTestParameters.
  * The listed IDs and window predate test-activity labels; label new tests instead of extending them.
  */
-export const knownTestSql = (sources: string, from: string, to: string): string => `(r.source_id = ANY(${sources}::text[]) OR (
+export const knownTestSql = (
+  sources: string,
+  from: string,
+  to: string,
+): string => `(r.source_id = ANY(${sources}::text[]) OR (
       (r.source_id, r.honeypot_type) IN (('cowrie-lab', 'cowrie'), ('opencanary-lab', 'opencanary'))
       AND n.occurred_at IS NOT NULL AND n.occurred_at >= ${from}::timestamptz AND n.occurred_at <= ${to}::timestamptz)
       OR n.raw_event_id IN (
@@ -34,6 +39,15 @@ export const selectedEventsSql = `SELECT n.raw_event_id, n.category, n.original_
     AND ($8::boolean = false OR NOT (COALESCE(${startupMessageSql}, false) OR ${knownTestSql('$9', '$10', '$11')}))`;
 
 export function selectionParameters(f: AnalysisFilter): unknown[] {
-  return [f.from ?? null, f.to ?? null, f.sourceIps ?? null, f.instanceIds ?? null, f.honeypotTypes ?? null,
-    f.categories ?? null, f.services ?? null, f.scope === 'exclude-known-test', ...knownTestParameters];
+  return [
+    f.from ?? null,
+    f.to ?? null,
+    f.sourceIps ?? null,
+    f.instanceIds ?? null,
+    f.honeypotTypes ?? null,
+    f.categories ?? null,
+    f.services ?? null,
+    f.scope === 'exclude-known-test',
+    ...knownTestParameters,
+  ];
 }

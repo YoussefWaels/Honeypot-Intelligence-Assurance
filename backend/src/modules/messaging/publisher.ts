@@ -3,7 +3,12 @@ import { connect, type ChannelModel, type ConfirmChannel, type Message } from 'a
 import type { IngestedEvent, IngestionSink } from '../ingestion/sink.js';
 
 export const RAW_TOPOLOGY = Object.freeze({ exchange: 'hia.raw.exchange', queue: 'hia.raw.events', routingKey: 'raw' });
-export const PUBLISH_LIMITS = Object.freeze({ pending: 32, timeoutMs: 5000, reconnectMs: 2000, queueBytes: 64 * 1024 * 1024 });
+export const PUBLISH_LIMITS = Object.freeze({
+  pending: 32,
+  timeoutMs: 5000,
+  reconnectMs: 2000,
+  queueBytes: 64 * 1024 * 1024,
+});
 
 export interface MessagingOptions {
   readonly hostname: string;
@@ -41,11 +46,16 @@ export class RabbitPublisher implements IngestionSink {
     void this.reconnect();
   }
 
-  isReady(): boolean { return !!this.channel && !this.blocked && !this.stopped; }
+  isReady(): boolean {
+    return !!this.channel && !this.blocked && !this.stopped;
+  }
 
   private schedule(): void {
     if (this.stopped || this.retry) return;
-    this.retry = setTimeout(() => { this.retry = undefined; void this.reconnect(); }, PUBLISH_LIMITS.reconnectMs);
+    this.retry = setTimeout(() => {
+      this.retry = undefined;
+      void this.reconnect();
+    }, PUBLISH_LIMITS.reconnectMs);
     this.retry.unref();
   }
 
@@ -65,26 +75,49 @@ export class RabbitPublisher implements IngestionSink {
     this.connecting = true;
     let connection: ChannelModel | undefined;
     try {
-      connection = await connect({ protocol: 'amqp', hostname: this.options.hostname, port: this.options.port,
-        username: this.options.username, password: this.options.password, vhost: this.options.vhost, heartbeat: 10 },
-      { timeout: PUBLISH_LIMITS.timeoutMs });
+      connection = await connect(
+        {
+          protocol: 'amqp',
+          hostname: this.options.hostname,
+          port: this.options.port,
+          username: this.options.username,
+          password: this.options.password,
+          vhost: this.options.vhost,
+          heartbeat: 10,
+        },
+        { timeout: PUBLISH_LIMITS.timeoutMs },
+      );
       // Register handlers before issuing protocol operations; never log broker-supplied error details.
       connection.on('error', () => {});
-      connection.on('close', () => { if (this.connection === connection) this.lost(); });
+      connection.on('close', () => {
+        if (this.connection === connection) this.lost();
+      });
       const channel = await connection.createConfirmChannel();
       channel.on('error', () => {});
       channel.on('close', () => this.lost(channel));
-      channel.on('drain', () => { if (this.channel === channel) this.blocked = false; });
+      channel.on('drain', () => {
+        if (this.channel === channel) this.blocked = false;
+      });
       channel.on('return', (message: Message) => {
         const id = message.properties.messageId;
-        if (id) { const pending = this.pending.get(id); if (pending) pending.returned = true; }
+        if (id) {
+          const pending = this.pending.get(id);
+          if (pending) pending.returned = true;
+        }
       });
       await channel.assertExchange(this.topology.exchange, 'direct', { durable: true });
-      await channel.assertQueue(this.topology.queue, { durable: true, arguments: {
-        'x-max-length-bytes': PUBLISH_LIMITS.queueBytes, 'x-overflow': 'reject-publish',
-      } });
+      await channel.assertQueue(this.topology.queue, {
+        durable: true,
+        arguments: {
+          'x-max-length-bytes': PUBLISH_LIMITS.queueBytes,
+          'x-overflow': 'reject-publish',
+        },
+      });
       await channel.bindQueue(this.topology.queue, this.topology.exchange, this.topology.routingKey);
-      if (this.stopped) { await connection.close(); return; }
+      if (this.stopped) {
+        await connection.close();
+        return;
+      }
       this.connection = connection;
       this.channel = channel;
     } catch {
@@ -101,8 +134,18 @@ export class RabbitPublisher implements IngestionSink {
       throw new Error('Messaging unavailable');
     }
     const id = randomUUID();
-    const body = Buffer.from(JSON.stringify({ version: 1, eventId: id, sourceId: event.sourceId,
-      sourceType: event.sourceType, receivedAt: event.receivedAt, rawEvent: event.rawEvent, logOffset: event.logOffset }), 'utf8');
+    const body = Buffer.from(
+      JSON.stringify({
+        version: 1,
+        eventId: id,
+        sourceId: event.sourceId,
+        sourceType: event.sourceType,
+        receivedAt: event.receivedAt,
+        rawEvent: event.rawEvent,
+        logOffset: event.logOffset,
+      }),
+      'utf8',
+    );
     return new Promise<void>((resolve, reject) => {
       let finished = false;
       const finish = (error?: Error): void => {
@@ -110,15 +153,24 @@ export class RabbitPublisher implements IngestionSink {
         finished = true;
         clearTimeout(timer);
         this.pending.delete(id);
-        if (error) reject(error); else resolve();
+        if (error) reject(error);
+        else resolve();
       };
-      const timer = setTimeout(() => { finish(new Error('Publish confirmation timed out')); this.lost(channel); }, PUBLISH_LIMITS.timeoutMs);
+      const timer = setTimeout(() => {
+        finish(new Error('Publish confirmation timed out'));
+        this.lost(channel);
+      }, PUBLISH_LIMITS.timeoutMs);
       const pending: Pending = { returned: false, finish };
       this.pending.set(id, pending);
       try {
-        const writable = channel.publish(this.topology.exchange, this.topology.routingKey, body,
+        const writable = channel.publish(
+          this.topology.exchange,
+          this.topology.routingKey,
+          body,
           { persistent: true, mandatory: true, contentType: 'application/json', messageId: id },
-          (error) => finish(error || pending.returned ? new Error('Publish was not confirmed and routable') : undefined));
+          (error) =>
+            finish(error || pending.returned ? new Error('Publish was not confirmed and routable') : undefined),
+        );
         if (!writable) this.blocked = true;
       } catch {
         finish(new Error('Publish failed'));

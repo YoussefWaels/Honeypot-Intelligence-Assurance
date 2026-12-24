@@ -1,6 +1,7 @@
 """Add a dedicated consumer identity without replacing existing credentials."""
-import subprocess
-from generate_secrets import DIRECTORY, IMAGE
+
+from generate_secrets import DIRECTORY
+from offline import run_offline
 
 SOURCE = r"""
 import base64, hashlib, json, os, secrets
@@ -22,11 +23,6 @@ temporary = d / '.definitions-consumer.tmp'
 with temporary.open('x') as f: json.dump(x, f)
 os.replace(temporary, p)
 """
-if __name__ == '__main__':
-    subprocess.run(['docker', 'run', '--rm', '-i', '--pull', 'never', '--network', 'none',
-                    '--user', '999:999', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
-                    '--memory', '128m', '--memory-swap', '128m', '--cpus', '0.25',
-                    '--tmpfs', '/cowrie/cowrie-git/etc:ro,size=1m', '--tmpfs', '/cowrie/cowrie-git/var:ro,size=1m',
-                    '--mount', f'type=bind,source={DIRECTORY},target=/output', '--entrypoint', '/cowrie/cowrie-env/bin/python3',
-                    IMAGE, '-'], input=SOURCE.encode(), check=True)
-    print('Consumer credential prepared. Import definitions into the running broker as documented.')
+if __name__ == "__main__":
+    run_offline(SOURCE, DIRECTORY)
+    print("Consumer credential prepared. Import definitions into the running broker as documented.")

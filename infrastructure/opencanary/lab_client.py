@@ -22,8 +22,7 @@ def http_request(address, method, path, agent, body=None):
         response = connection.getresponse()
         if len(response.read(65_537)) > 65_536:
             raise RuntimeError("HTTP response exceeded the laboratory limit")
-        return {"source": source, "port": port, "status": response.status,
-                "location": response.getheader("Location")}
+        return {"source": source, "port": port, "status": response.status, "location": response.getheader("Location")}
     finally:
         connection.close()
 
@@ -36,8 +35,7 @@ def ftp_attempt(address, username, password):
         try:
             client.login(username, password)
         except ftplib.error_perm as error:
-            return {"source": source, "port": port, "status": str(error)[:3],
-                    "banner": banner[:3]}
+            return {"source": source, "port": port, "status": str(error)[:3], "banner": banner[:3]}
         raise RuntimeError("FTP unexpectedly accepted the synthetic login")
     finally:
         client.close()
@@ -51,12 +49,23 @@ def main():
     started = datetime.now(timezone.utc).isoformat()
     redirect = http_request(address, "GET", "/", marker)
     page = http_request(address, "GET", "/index.html", marker)
-    login = http_request(address, "POST", "/index.html", marker,
-                         urlencode({"username": username, "password": password}))
+    login = http_request(
+        address, "POST", "/index.html", marker, urlencode({"username": username, "password": password})
+    )
     ftp = ftp_attempt(address, username, password)
-    print(json.dumps({"started": started, "finished": datetime.now(timezone.utc).isoformat(),
-                      "redirect": redirect, "page": page, "login": login, "ftp": ftp,
-                      "peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}))
+    print(
+        json.dumps(
+            {
+                "started": started,
+                "finished": datetime.now(timezone.utc).isoformat(),
+                "redirect": redirect,
+                "page": page,
+                "login": login,
+                "ftp": ftp,
+                "peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+            }
+        )
+    )
 
 
 if __name__ == "__main__":

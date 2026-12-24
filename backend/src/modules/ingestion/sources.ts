@@ -4,24 +4,30 @@ import { z } from 'zod';
 const sourceSchema = z.strictObject({
   id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/),
   type: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
-  tokenSha256: z.string().regex(/^[a-fA-F0-9]{64}$/).transform((value) => value.toLowerCase()),
+  tokenSha256: z
+    .string()
+    .regex(/^[a-fA-F0-9]{64}$/)
+    .transform((value) => value.toLowerCase()),
 });
 
-export const ingestionSourcesSchema = z.array(sourceSchema).max(128).superRefine((sources, context) => {
-  const ids = new Set<string>();
-  const digests = new Set<string>();
+export const ingestionSourcesSchema = z
+  .array(sourceSchema)
+  .max(128)
+  .superRefine((sources, context) => {
+    const ids = new Set<string>();
+    const digests = new Set<string>();
 
-  for (const [index, source] of sources.entries()) {
-    if (ids.has(source.id)) {
-      context.addIssue({ code: 'custom', path: [index, 'id'], message: 'Duplicate source ID' });
+    for (const [index, source] of sources.entries()) {
+      if (ids.has(source.id)) {
+        context.addIssue({ code: 'custom', path: [index, 'id'], message: 'Duplicate source ID' });
+      }
+      if (digests.has(source.tokenSha256)) {
+        context.addIssue({ code: 'custom', path: [index, 'tokenSha256'], message: 'Duplicate source credential' });
+      }
+      ids.add(source.id);
+      digests.add(source.tokenSha256);
     }
-    if (digests.has(source.tokenSha256)) {
-      context.addIssue({ code: 'custom', path: [index, 'tokenSha256'], message: 'Duplicate source credential' });
-    }
-    ids.add(source.id);
-    digests.add(source.tokenSha256);
-  }
-});
+  });
 
 export type IngestionSource = z.infer<typeof sourceSchema>;
 
@@ -39,10 +45,12 @@ export function createSourceAuthenticator(sources: readonly IngestionSource[]) {
     throw new Error('Invalid ingestion source configuration');
   }
 
-  const registry = new Map(configuration.data.map(({ id, type, tokenSha256 }) => [
-    id,
-    { source: { id, type }, digest: Buffer.from(tokenSha256, 'hex') },
-  ]));
+  const registry = new Map(
+    configuration.data.map(({ id, type, tokenSha256 }) => [
+      id,
+      { source: { id, type }, digest: Buffer.from(tokenSha256, 'hex') },
+    ]),
+  );
 
   return (authorization: string | undefined): TrustedSource | undefined => {
     if (!authorization || authorization.length > MAX_AUTHORIZATION_LENGTH) {
