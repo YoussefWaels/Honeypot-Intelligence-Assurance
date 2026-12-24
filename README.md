@@ -7,7 +7,7 @@ A university cybersecurity project for honeypot integration, attack intelligence
 | Document | Content |
 | --- | --- |
 | [Setup guide](docs/setup.md) | Install, start, stop, update and maintain the whole laboratory |
-| [Demo guide](docs/demo.md) | A 10-minute demonstration |
+| [Demo guide](docs/demo.md) | The one guided demo of all core features, started with `demo.cmd` |
 | [Managing honeypots](docs/honeypot-management.md) | Start, stop, create and remove honeypots on the website |
 | [Automatic deletion](docs/retention.md) | How long events are kept |
 | [SRS checklist](docs/srs-checklist.md) | The state of all 67 requirements |

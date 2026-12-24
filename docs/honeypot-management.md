@@ -12,7 +12,7 @@ website records a request (pending)
   -> Docker starts, stops, creates or removes the honeypot -> succeeded, or failed with a reason
 ```
 
-The [demo launcher](demo.md#the-quick-way) runs the runner while its window is open. Without the launcher, leave this open in a second terminal:
+The [demo](demo.md) runs the runner while its window is open. Without it, leave this open in a second terminal:
 
 ```powershell
 python infrastructure/assurance/assess.py --watch

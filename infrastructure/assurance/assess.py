@@ -362,6 +362,29 @@ def honeypot_log(lab, instance, containers, marker, since):
     )
 
 
+def save(path, value):
+    """Write a file that is never seen half-written."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(value), encoding="utf-8")
+    temporary.replace(path)
+
+
+def deleted_record(lab):
+    return lab.infrastructure / "assurance" / "runtime" / "deleted-lines.json"
+
+
+def deleted_lines(lab):
+    """Digests of logged events that were deleted from the database on purpose, by demo/clean_up.py, with their times."""
+    try:
+        lines = json.loads(deleted_record(lab).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    # Older ones are outside every period that can be compared.
+    oldest = datetime.now(timezone.utc) - timedelta(hours=MAX_GAP_HOURS + 24)
+    return {digest: at for digest, at in lines.items() if datetime.fromisoformat(at) > oldest}
+
+
 def deliveries(collector, since):
     """Count the collector's own delivery messages. Other log text is discarded."""
     result = subprocess.run(
@@ -406,6 +429,10 @@ def collection(lab, instance, assessment_id, containers, hours):
     log = attempt(
         "honeypot log", lambda: honeypot_log(lab, instance, containers, activity["marker"] if sent else None, since)
     )
+    if log:
+        # They are missing in the database for a known reason, so they are not a gap in the collection.
+        deleted = deleted_lines(lab)
+        log["entries"] = [entry for entry in log["entries"] if entry["sha256"] not in deleted]
     delivered = attempt("collector log", lambda: deliveries(containers["collector"], sent["sentAt"])) if sent else None
     return {
         "version": 1,
