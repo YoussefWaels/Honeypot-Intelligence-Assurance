@@ -66,6 +66,9 @@ Run these commands from the `backend/` directory.
 | `npm test` | Run the automated test suite once. |
 | `npm run build` | Compile the backend into `dist/`. |
 | `npm start` | Run the compiled backend. Run the build first. |
+| `npm run format` | Format the code with Prettier. `npm run format:check` only reports what is not formatted. |
+
+The `frontend/` directory has the same `typecheck`, `test`, `build` and `format` commands. Format the Python scripts from the repository root with `ruff format infrastructure` (Ruff 0.17.8, settings in `ruff.toml`).
 
 To run the compiled backend in production mode, set `NODE_ENV=production` in the environment or `.env` before running `npm start`.
 

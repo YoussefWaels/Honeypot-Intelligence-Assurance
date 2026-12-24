@@ -167,6 +167,7 @@ npm ci
 npm run typecheck
 npm test
 npm run build
+npm run format
 ```
 
 `npm run dev` serves the pages on `http://127.0.0.1:5173` and forwards `/api` to the web API. Signing in there also needs `http://127.0.0.1:5173` in the web API's `WEB_ORIGINS`. Prefer the browser test below, which uses synthetic data.

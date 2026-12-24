@@ -54,6 +54,7 @@ python infrastructure/validation/lab.py outage rabbitmq
 python infrastructure/validation/lab.py outage backend-ingestion --seconds 120
 python infrastructure/validation/lab.py honeypots
 python infrastructure/validation/lab.py bad-events
+python infrastructure/validation/lab.py resend
 python infrastructure/validation/lab.py isolation
 python infrastructure/validation/lab.py down
 ```
@@ -95,6 +96,57 @@ python infrastructure/validation/lab.py down
 ```
 
 The backend has 536 tests, the frontend 118 and the browser 20. All passed.
+
+## After the code review
+
+Repeated on 24 December 2026 after the [review of all code](#changes-of-the-review), on new copies of the pipeline beside the live system. Docker had 6 GB of memory and 2 CPUs.
+
+| Requirement | Result | |
+| --- | --- | --- |
+| NFR-PERF-01 Load | 3,000 sent, 3,000 stored, 0 missing, 0 duplicates, 100% within 5 s. 50%: 0.11 s, 95%: 0.50 s, maximum: 1.99 s | Pass |
+| NFR-PERF-02 Website speed | 10,051 events, 352 requests, 100% within 3 s. Maximum: 2.20 s | Pass |
+| NFR-REL-01 One honeypot stopped | The other kept answering and its events were stored, and the website answered every request | Pass |
+| NFR-REL-02 One service stopped for 30 s | 0 missing and 0 duplicates each time. See the table below | Pass |
+| DC-FR-07 Bad events | All isolated, valid events stored | Pass |
+| DC-FR-08 Repeated events | Both collectors read and sent their whole logs again (62 KB). Nothing was stored, counted or quarantined twice, and new events were still stored | Pass |
+| AI-FR-06 Source summary | The summaries of 4 addresses agreed with the database. An address that was never seen has 0 events | Pass |
+| NFR-SEC-02 Isolation | No connection from either honeypot | Pass |
+| HM-FR-07 to 09 Honeypots from the website | Start, stop and restart; one honeypot from each template with all 15 checks passed; removal; failed and interrupted creations. 1,500 events written meanwhile, all stored once | Pass |
+| Assessments | Healthy, insecure and interrupted honeypots, collection gaps, log rotation and requests were reported correctly | Pass |
+| Rules through the real worker | 48 events of a real break-in into a disposable Cowrie raised 7 alerts from 7 rules. Nothing was lost or repeated when the worker, broker and database were interrupted | Pass |
+| Backup | The latest backup restored into a copy: 1,533 rows of 17 tables identical, nothing read twice, new events stored | Pass |
+
+| Stopped | Sent | Missing | Duplicates | New events stored after restart | Website meanwhile |
+| --- | --- | --- | --- | --- | --- |
+| Backend | 280 | 0 | 0 | 4.5 s | Worked |
+| RabbitMQ | 400 | 0 | 0 | 31.0 s, most of it its own start | Worked |
+| PostgreSQL | 400 | 0 | 0 | 14.8 s | Error 500, then recovered by itself |
+| Worker | 400 | 0 | 0 | 21.6 s | Worked |
+
+The backend, PostgreSQL and worker times were measured while other tests ran on the same 2 CPUs, so they are longer than in the first validation. After an outage the backend accepts two waiting batches at a time and refuses the rest until they are sent again. The last of the waiting events was therefore stored about 2 minutes after it was logged.
+
+**Runs that were repeated.** These runs failed or gave no result because of the way they were started or a fault in the test tool. All passed without a change to the application:
+
+- The log rotation check and the recovery time of RabbitMQ, when other tests slowed the laptop. RabbitMQ then needed 71 s to start. Every event was still stored.
+- The worker test, which needs new services but was started on used ones.
+- Creating honeypots, twice. First, the bad-events test had left quarantined messages on the same copy and the assessment rightly warned about them, so use a new copy after `bad-events`. Then `lab.py down` had left honeypots created on the website behind, which disturbed the next copy. It now removes them and reports anything that is left.
+
+The outage test now sends events for 70 s after the outage instead of 40 s, so that the recovery of RabbitMQ can be measured.
+
+| Automated tests | Result |
+| --- | --- |
+| Backend | 544 passed |
+| Frontend | 124 passed |
+| Browser | 20 passed |
+| Database verifiers on an isolated PostgreSQL | All 12 passed |
+| Upgrade of the live database version 12 to 13 | Same schema as a new database |
+
+### Changes of the review
+
+- **Rules:** `chmod` with options or `=` is found. Reading the crontab, and the words `ssh` or `sshpass` inside another command, no longer raise an alert. Stopping a service through `/etc/init.d` is found.
+- **Website:** removed honeypots stay available in the filters while their events are stored, and an alert across honeypots says so.
+- **Speed:** the comparison of collected events and the check of a restored backup do less repeated work.
+- **Structure:** database changes, time formats, database settings and secret generation each have one place. All code is formatted automatically.
 
 ## Not tested
 
