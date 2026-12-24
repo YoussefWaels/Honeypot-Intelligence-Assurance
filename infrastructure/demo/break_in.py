@@ -1,4 +1,4 @@
-"""Break in to the laboratory's Cowrie like an attacker, so that several detection rules raise alerts.
+"""Break in to the laboratory's Cowrie like an attacker, so that several detection rules raise alerts. Part of the demo.
 
   python infrastructure/demo/break_in.py
 
@@ -12,10 +12,11 @@ import json
 from pathlib import Path
 import subprocess
 import sys
-
-from failed_logins import CLIENT, wait_for_label
+import time
 
 HERE = Path(__file__).resolve().parent
+CLIENT = "cowrie/cowrie:3.1.12@sha256:c1eb55a0c1786fb7e29dad77b51974c50ddc8363c6fbcc876cdcfbd79bedf284"
+PROJECTS = ["hia-cowrie-lab", "hia-setup-test", "hia-validation"]
 USERS = HERE.parent / "cowrie" / "userdb.lab.txt"
 GUESSES = ["synthetic-one", "synthetic-two", "synthetic-three", "synthetic-four", "synthetic-five"]
 COMMANDS = [
@@ -26,6 +27,16 @@ COMMANDS = [
     "chmod +x tool.sh",
     "history -c",
 ]
+# The rules that raise an alert, by their key.
+ALERTS = {
+    "repeated_failed_authentication": "Repeated failed authentication",
+    "login_after_failures": "Login accepted after failures",
+    "login_accepted": "Login accepted",
+    "system_discovery": "System information collected",
+    "download_command": "Download command",
+    "program_execution": "Attempt to run a stored program",
+    "trace_removal": "Attempt to remove traces",
+}
 
 
 def account():
@@ -38,7 +49,7 @@ def account():
     return {"user": lines[0][0], "password": lines[0][2]}
 
 
-def command(network):
+def command(network, client="break_in_client.py"):
     return [
         "docker",
         "run",
@@ -62,7 +73,7 @@ def command(network):
         "--pids-limit",
         "64",
         "--mount",
-        f"type=bind,source={HERE / 'break_in_client.py'},target=/client.py,readonly",
+        f"type=bind,source={HERE / client},target=/client.py,readonly",
         "--tmpfs",
         "/cowrie/cowrie-git/etc:ro,size=1m",
         "--tmpfs",
@@ -74,26 +85,54 @@ def command(network):
     ]
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument(
-        "--project",
-        default="hia-cowrie-lab",
-        choices=["hia-cowrie-lab", "hia-setup-test"],
-        help="Compose project of the laboratory",
-    )
-    options = parser.parse_args()
-    wait_for_label(options.project)
+def query(project, sql):
+    """One value from the laboratory's database."""
     result = subprocess.run(
-        command(f"{options.project}_cowrie_lab"),
-        input=json.dumps({**account(), "guesses": GUESSES, "commands": COMMANDS}),
+        ["docker", "exec", "-i", f"{project}-postgres-1", "psql", "-U", "hia_admin", "-d", "hia", "-qAt"],
+        input=sql,
+        capture_output=True,
         text=True,
-        stderr=subprocess.PIPE,
+        timeout=30,
     )
     if result.returncode:
-        print("The attack did not finish. Is the laboratory running?", file=sys.stderr)
-    return result.returncode
+        raise RuntimeError("The database did not answer. Is the laboratory running?")
+    return result.stdout.strip()
+
+
+def wait_for_label(project, instance_id):
+    """An assessment labels the address of its probe for 90 seconds, and Docker often gives the same address to the next client.
+    An attack sent meanwhile would count as a test and raise no alert."""
+    seconds = int(
+        query(
+            project,
+            "SELECT COALESCE(ceil(extract(epoch FROM max(ends_at) - clock_timestamp())), 0)::int FROM hia.test_activities "
+            f"WHERE instance_id = '{instance_id}' AND source_ip IS NOT NULL AND ends_at > clock_timestamp();",
+        )
+    )
+    if seconds > 0:
+        print(
+            f"An assessment has just tested this honeypot. The attack starts in {seconds + 1} seconds, so that it is not taken for a test ...",
+            flush=True,
+        )
+        time.sleep(seconds + 1)
+
+
+def attack(project):
+    """Whether the attack was carried out completely."""
+    wait_for_label(project, "cowrie-lab")
+    settings = {**account(), "guesses": GUESSES, "commands": COMMANDS}
+    result = subprocess.run(
+        command(f"{project}_cowrie_lab"), input=json.dumps(settings), text=True, stderr=subprocess.PIPE
+    )
+    return result.returncode == 0
+
+
+def main(attack, description):
+    parser = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--project", default=PROJECTS[0], choices=PROJECTS, help="Compose project of the laboratory")
+    if not attack(parser.parse_args().project):
+        sys.exit("The attack did not finish. Is the laboratory running?")
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main(attack, __doc__)
