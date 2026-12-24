@@ -11,8 +11,8 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "format": "prettier --write src tests index.html vite.config.ts",
-    "format:check": "prettier --check src tests index.html vite.config.ts",
+    "format": "prettier --write src tests e2e index.html vite.config.ts playwright.config.ts",
+    "format:check": "prettier --check src tests e2e index.html vite.config.ts playwright.config.ts",
     "test:browser": "playwright test"
   },
   "dependencies": {

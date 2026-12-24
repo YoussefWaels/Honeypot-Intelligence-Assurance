@@ -340,13 +340,11 @@ export function createRoutes(
       includesTestActivity: filters.scope === 'all',
       total: correlations.length,
       nextOffset: end < correlations.length ? end : null,
-      items: correlations
-        .slice(page.offset, end)
-        .map((group) => ({
-          ...group,
-          evidence: group.evidence.slice(0, MAX_EVIDENCE),
-          evidenceTruncated: group.evidence.length > MAX_EVIDENCE,
-        })),
+      items: correlations.slice(page.offset, end).map((group) => ({
+        ...group,
+        evidence: group.evidence.slice(0, MAX_EVIDENCE),
+        evidenceTruncated: group.evidence.length > MAX_EVIDENCE,
+      })),
     };
   };
   /** Activity from the alert's source IP across honeypots, from an hour before to an hour after it. */
