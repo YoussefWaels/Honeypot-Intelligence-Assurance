@@ -2,7 +2,9 @@
 
 One guided demo of about 12 minutes that shows every core feature on the running laboratory. A window leads through 9 steps. For each step it opens the right page and shows what to **do** and what to **say**.
 
-**Step 2 stores real events.** The attacks and their alerts stay in the database and count as operational, because only [old events](retention.md) can be deleted. Use only this laboratory and the invented passwords.
+**The demo cleans up after itself.** The attacks of step 2 store real events and alerts. After step 9, the window [deletes everything that the demo stored](#what-is-deleted-afterwards), so that the next demo starts without it. Use only this laboratory and the invented passwords.
+
+The slides for the talk are in [presentation.pptx](presentation.pptx), with what to say in the notes. Slide 12 leads to this demo.
 
 ## Before the presentation
 
@@ -11,7 +13,7 @@ One guided demo of about 12 minutes that shows every core feature on the running
 3. Sign in on the website that opens. An unused session ends after 30 minutes.
 4. Place the window beside the browser, or on a screen that the audience does not see.
 
-Rehearse once, but **not in the 10 minutes before** the presentation. Until then, a new attack would only continue the earlier alerts. The window checks this and says how long to wait.
+Rehearse as often as you like, and finish step 9 each time. If the attacks were not deleted, a new one within 10 minutes only continues the earlier alerts. The window checks this and says how long to wait.
 
 ## The demo
 
@@ -19,15 +21,15 @@ Press Enter for the next step. Type `r` to repeat a step, a number to go to a st
 
 | | Step | What it shows | Expected |
 | --- | --- | --- | --- |
-| 1 | The idea | Overview of both honeypots | Numbers, activity and busiest sources of the last 7 days |
+| 1 | The idea | Overview of both honeypots | No alerts after a clean start, and only the 3 messages that OpenCanary records when it starts |
 | 2 | Two live attacks | Collection from two different honeypots, storage and detection | Press Enter once more. **7 alerts** from the break-in and **4 alerts** from the web attack appear in the window within seconds |
-| 3 | The alerts | Facts, interpretation, evidence, masking and the unchanged original record | The same alerts on the website |
+| 3 | The alerts | Overview with numbers, then facts, interpretation, evidence, masking and the unchanged original record | The same alerts on the website |
 | 4 | The attacker | Summary of a source IP, all its events, timeline and CSV export | The break-in from the first guess to the last command |
 | 5 | The rule engine | 30 rules that can be switched on, off and adjusted | All rules with their limits and history |
-| 6 | Can we trust the honeypots? | Assessment on request, report and comparison | After about a minute, 15 checks passed |
+| 6 | Can we trust the honeypots? | Assessment on request and its report | After about a minute, 15 checks passed. A comparison needs a second assessment |
 | 7 | Managing honeypots | A new honeypot from a template, then stopped and removed | Running after about 40 seconds. Removing takes about 30 seconds |
 | 8 | The report | One document for a period, as PDF | The new alerts and the state of both honeypots |
-| 9 | Keeping data, and the results | Automatic deletion, measured results and future work | Nothing is changed |
+| 9 | Keeping data, and the results | Automatic deletion, measured results and future work | **Take the questions before you press Enter,** because that deletes the demo's data |
 
 **If time is short,** go through steps 1, 2, 3, 6 and 8, which takes about 6 minutes.
 
@@ -49,7 +51,25 @@ Each attack comes from a short-lived container on the closed network of its hone
 
 ### After the demo
 
-After the last step, or with `q`, the window asks whether to stop the laboratory. All data is kept. Never add `-v` to a Compose command, because it deletes the data.
+After the last step, the window deletes what the demo stored and then asks whether to stop the laboratory. With `q` it asks first whether to delete. Never add `-v` to a Compose command, because it deletes all data.
+
+### What is deleted afterwards
+
+| Deleted | Kept |
+| --- | --- |
+| The events of the two attacks, and their alerts | Every other event and alert, also of a visitor who came during the demo |
+| Assessments requested on the website during the demo, with their test events | Earlier and later assessments |
+| Honeypots created on the website during the demo, with everything they recorded, even if they still run | The two laboratory honeypots, users, rules and settings |
+
+The attacks are recognized by their invented passwords and the name of the scanning tool, the rest by the time of the request. If the window was closed or the data was kept, the next finished demo deletes it too. By hand:
+
+```powershell
+python infrastructure/demo/clean_up.py
+```
+
+It shows what it found and asks before it deletes. With `--everything` it deletes **all** events, alerts, assessments and added honeypots, for a completely empty start. Users, the two laboratory honeypots, rules and settings stay. [Make a backup](backup.md) first, because this cannot be undone.
+
+The honeypots' own log files keep the lines. The next assessments leave these out of the [comparison](assurance.md#checks), because their events are missing on purpose.
 
 ## Without the window
 
@@ -57,7 +77,9 @@ The demo can also be given by hand. [Start the laboratory](setup.md#start), run 
 
 ## Rehearsed automatically
 
-On 24 December 2026, the whole demo ran on a separate copy of the laboratory without a person: 9 steps, 11 alerts from 11 rules on both honeypots, one assessment that passed, and one honeypot created, stopped and removed. The buttons and links named in the steps were checked in a browser. To repeat it:
+On 24 December 2026, the whole demo ran on a separate copy of the laboratory without a person: 9 steps, 11 alerts from 11 rules on both honeypots, one assessment that passed, and one honeypot created, stopped and removed. The buttons and links named in the steps were checked in a browser.
+
+Afterwards, every table held exactly the rows it held before. A second demo started at once and raised the same 11 alerts. It was ended early with its honeypot still running and cleaned up by hand; the event of a visitor who came meanwhile stayed. Both honeypots then passed their assessments. Deleting everything left only the user, the two laboratory honeypots, the rules and the settings. To repeat it:
 
 ```powershell
 python infrastructure/validation/lab.py up

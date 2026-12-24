@@ -136,6 +136,8 @@ The check waits up to 15 seconds for the log entry and 45 seconds for storage. O
 
 `pipeline.collection-gaps` compares the honeypot's log, including rotated files, with stored raw events for the last 6 hours. Use `--hours` for 1 to 168. A short-lived container with no network, using the collector's own read access, hashes each log line. Only hashes, times and counts leave it.
 
+Events that [demo/clean_up.py](demo.md#what-is-deleted-afterwards) deleted on purpose are left out. It keeps a digest of each deleted line for 8 days in `infrastructure/assurance/runtime/deleted-lines.json`, which Git ignores. Without that file they would be reported as a possible gap.
+
 | Result | Meaning |
 | --- | --- |
 | `possiblyMissing` | Logged events with no stored copy and no other explanation found. The collector does not resend what it has already read, so these may be permanent gaps. `firstUnmatchedAt` and `lastUnmatchedAt` give the range, including possibly queued events |

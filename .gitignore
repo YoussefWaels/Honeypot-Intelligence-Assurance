@@ -28,6 +28,7 @@ pids
 /infrastructure/ingestion/secrets/
 /infrastructure/ingestion/runtime/
 /infrastructure/assurance/runtime/
+/infrastructure/demo/runtime/
 /infrastructure/honeypots/instances/
 
 # Fluent Bit verification exports, checkpoints and buffered records

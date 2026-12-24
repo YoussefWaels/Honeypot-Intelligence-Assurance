@@ -4,7 +4,8 @@
 
 It starts the laboratory and opens the website, then leads through STEPS. Each step opens its page and shows what to click and what to
 say; one step sends the attacks. Meanwhile it carries out what is requested on the website, like assess.py --watch: assessments, and
-starting, stopping, creating and removing honeypots. Nothing is attacked or stopped unless you choose it. See docs/demo.md.
+starting, stopping, creating and removing honeypots. Nothing is attacked or stopped unless you choose it. After the last step it deletes
+what the demo stored, so that the next one starts without it. See docs/demo.md.
 """
 
 from dataclasses import dataclass
@@ -22,13 +23,14 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "infrastructure" / "assurance"))
 import assess  # noqa: E402
 import break_in  # noqa: E402
+import clean_up  # noqa: E402
 import web_attack  # noqa: E402
 
 manage = assess.manage
 
 SITE = "http://127.0.0.1:3100"
 LAB = assess.Lab()
-ERRORS = (RuntimeError, ValueError, KeyError, OSError, subprocess.TimeoutExpired)
+ERRORS = clean_up.ERRORS
 # In the order in which an event passes through them.
 PARTS = {
     "cowrie": "Cowrie honeypot, a fake SSH server",
@@ -63,7 +65,7 @@ class Step:
 STEPS = (
     Step(
         "The idea",
-        ("Overview: point at the numbers, the chart and the busiest sources.",),
+        ("Overview: point at the two honeypots. There are no attacks yet, only a few start messages of OpenCanary.",),
         (
             "A honeypot is a fake server. Nobody has a reason to use it, so whoever connects is suspicious.",
             "We run two different ones: Cowrie pretends to be a Linux server, OpenCanary a website and file server.",
@@ -85,7 +87,7 @@ STEPS = (
     Step(
         "The alerts",
         (
-            "Alerts: the newest ones are from the attacks just now.",
+            "Overview: the numbers, the chart and the busiest sources now show the attacks. Then select 'Alerts'.",
             "Open 'Login accepted after failures'. Point at 'What was observed' and 'What this may mean'.",
             "Under 'Evidence events', select 'View', then 'Show original record'.",
         ),
@@ -93,7 +95,7 @@ STEPS = (
             "Facts and interpretation are kept apart, and every alert is linked to the exact events that raised it.",
             "Passwords are masked. The original record is kept unchanged, and every look at it is logged.",
         ),
-        page="/alerts",
+        page="/",
     ),
     Step(
         "The attacker",
@@ -123,7 +125,8 @@ STEPS = (
         "Can we trust the honeypots?",
         (
             "Assurance: select 'Request assessment' for Cowrie. It takes about a minute.",
-            "Select 'Full report', and there 'Compare with previous'.",
+            "Select 'Full report'. Point at the checks and at the evidence of one of them.",
+            "If there is time, request a second one: 'Compare with previous' then shows what changed.",
         ),
         (
             "This is the second half of the project. 15 checks show whether a honeypot works, is isolated, is locked down and really records.",
@@ -157,7 +160,11 @@ STEPS = (
     ),
     Step(
         "Keeping data, and the results",
-        ("Settings: point at 'Automatic deletion of old events'. Do not change it.",),
+        (
+            "Settings: point at 'Automatic deletion of old events'. Do not change it.",
+            "Take the questions now. When you finish, this window deletes what the demo stored: the alerts, their events, the assessment and "
+            "the honeypot.",
+        ),
         (
             "Old events can be deleted automatically. Alerts and the events that support them always stay.",
             "Tested: 3,000 events in 5 minutes, all stored within 2 seconds. With 10,000 events, every page answered within 3 seconds.",
@@ -248,11 +255,12 @@ def status():
     return website and not missing
 
 
-def carry_out_requests(finished):
+def carry_out_requests(finished, demo):
     """Do what is requested on the website until finished is set. Something that has begun is completed first."""
     available = True
     while not finished.is_set():
         try:
+            clean_up.extend(LAB, demo)
             with ASSESSING:
                 assess.carry_out(LAB, 6)
             available = True
@@ -261,6 +269,7 @@ def carry_out_requests(finished):
                 print("Requests from the website cannot be read or carried out; trying again.", flush=True)
             available = False
         finished.wait(assess.WATCH_SECONDS)
+    clean_up.extend(LAB, demo)
 
 
 def attack_soon():
@@ -331,19 +340,19 @@ def show(number):
 
 
 def tour():
-    """Until the last step is finished or the presenter ends it."""
+    """Whether the last step was finished. The presenter can also end it earlier."""
     number, shown, waiting = 1, None, False
     while number <= len(STEPS):
         if shown != number:
             show(number)
             shown, waiting = number, bool(STEPS[number - 1].action)
         choice = input(
-            f"Enter = {'start the attacks' if waiting else 'next step' if number < len(STEPS) else 'finish'}, "
+            f"Enter = {'start the attacks' if waiting else 'next step' if number < len(STEPS) else 'finish and delete the data of this demo'}, "
             f"r = repeat this step, 1-{len(STEPS)} = go to a step, q = finish: "
         )
         choice = choice.strip().lower()
         if choice == "q":
-            return
+            return False
         if choice == "r":
             shown = None
         elif choice.isdecimal() and 1 <= int(choice) <= len(STEPS):
@@ -358,6 +367,16 @@ def tour():
             waiting = False
         else:
             number += 1
+    return True
+
+
+def forget():
+    """Delete what the demo stored."""
+    print("\nDeleting what the demo stored ...", flush=True)
+    try:
+        print(f"Deleted: {clean_up.delete_recorded(LAB)}. Everything else is as it was before the demo.")
+    except ERRORS as error:
+        print(f"Not deleted ({error}). To try again: python infrastructure/demo/clean_up.py")
 
 
 def main():
@@ -368,8 +387,9 @@ def main():
     if not status():
         raise RuntimeError("Not everything is running. Try again, or see 'Problems' in docs/setup.md.")
     finished = threading.Event()
-    runner = threading.Thread(target=carry_out_requests, args=(finished,))
+    runner = threading.Thread(target=carry_out_requests, args=(finished, clean_up.begin(LAB)))
     runner.start()
+    completed = stop = False
     try:
         webbrowser.open(SITE)
         print(
@@ -377,15 +397,22 @@ def main():
             "Keep this window open: it also carries out what is requested on the website."
         )
         input("Press Enter to begin: ")
-        tour()
-        stop = input("Stop the laboratory too? All data is kept. [y/N] ").strip().lower() == "y"
+        completed = tour()
     except (EOFError, KeyboardInterrupt):
-        stop = False
+        pass
     finally:
         finished.set()
         if runner.is_alive():
             print("Finishing ...", flush=True)
         runner.join()
+    try:
+        if completed or input("Delete what this demo stored? [Y/n] ").strip().lower() != "n":
+            forget()
+        else:
+            print("Kept. The next demo that is finished deletes it too, or: python infrastructure/demo/clean_up.py")
+        stop = input("Stop the laboratory too? [y/N] ").strip().lower() == "y"
+    except (EOFError, KeyboardInterrupt):
+        pass
     if stop:
         print("Stopping the laboratory ...", flush=True)
         LAB.compose("stop", "--timeout", "30")

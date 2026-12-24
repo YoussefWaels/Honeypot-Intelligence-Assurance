@@ -3,8 +3,8 @@
   python infrastructure/demo/break_in.py
 
 It guesses passwords, logs in with the public laboratory account and sends a few commands. Cowrie only simulates a system: nothing is
-downloaded or run, and the address in the commands is reserved for documentation. The events and alerts are stored for good and count as
-operational. A short-lived container on Cowrie's isolated network sends them. The target is fixed. See docs/demo.md.
+downloaded or run, and the address in the commands is reserved for documentation. The events and alerts count as operational, and stay
+until the demo or clean_up.py deletes them. A short-lived container on Cowrie's isolated network sends them. The target is fixed. See docs/demo.md.
 """
 
 import argparse
@@ -88,7 +88,20 @@ def command(network, client="break_in_client.py"):
 def query(project, sql):
     """One value from the laboratory's database."""
     result = subprocess.run(
-        ["docker", "exec", "-i", f"{project}-postgres-1", "psql", "-U", "hia_admin", "-d", "hia", "-qAt"],
+        [
+            "docker",
+            "exec",
+            "-i",
+            f"{project}-postgres-1",
+            "psql",
+            "-U",
+            "hia_admin",
+            "-d",
+            "hia",
+            "-qAt",
+            "-v",
+            "ON_ERROR_STOP=1",
+        ],
         input=sql,
         capture_output=True,
         text=True,

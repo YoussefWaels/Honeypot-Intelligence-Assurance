@@ -3,8 +3,8 @@
   python infrastructure/demo/web_attack.py
 
 It opens the page with the name of a scanning tool and sends logins that OpenCanary never accepts, one of them with text that tries to
-change a database query. There is no database behind that page. The events and alerts are stored for good and count as operational. A
-short-lived container on OpenCanary's isolated network sends them. The target is fixed. See docs/demo.md.
+change a database query. There is no database behind that page. The events and alerts count as operational, and
+stay until the demo or clean_up.py deletes them. A short-lived container on OpenCanary's isolated network sends them. The target is fixed. See docs/demo.md.
 """
 
 import json
