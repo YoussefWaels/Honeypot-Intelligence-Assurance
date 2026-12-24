@@ -65,7 +65,7 @@ class Step:
 STEPS = (
     Step(
         "The idea",
-        ("Overview: point at the two honeypots. There are no attacks yet, only a few start messages of OpenCanary.",),
+        ("Overview: point at the two honeypots. The numbers are still empty. The attacks of the next step fill them.",),
         (
             "A honeypot is a fake server. Nobody has a reason to use it, so whoever connects is suspicious.",
             "We run two different ones: Cowrie pretends to be a Linux server, OpenCanary a website and file server.",

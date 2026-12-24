@@ -4,7 +4,7 @@ One guided demo of about 12 minutes that shows every core feature on the running
 
 **The demo cleans up after itself.** The attacks of step 2 store real events and alerts. After step 9, the window [deletes everything that the demo stored](#what-is-deleted-afterwards), so that the next demo starts without it. Use only this laboratory and the invented passwords.
 
-The slides for the talk are in [presentation.pptx](presentation.pptx), with what to say in the notes. Slide 12 leads to this demo.
+The slides for the talk are in [presentation.pptx](presentation.pptx), with what to say in the notes. They follow the phases of the project. Slide 14 leads to this demo.
 
 ## Before the presentation
 
@@ -21,7 +21,7 @@ Press Enter for the next step. Type `r` to repeat a step, a number to go to a st
 
 | | Step | What it shows | Expected |
 | --- | --- | --- | --- |
-| 1 | The idea | Overview of both honeypots | No alerts after a clean start, and only the 3 messages that OpenCanary records when it starts |
+| 1 | The idea | Overview of both honeypots | No attacks yet after a clean start |
 | 2 | Two live attacks | Collection from two different honeypots, storage and detection | Press Enter once more. **7 alerts** from the break-in and **4 alerts** from the web attack appear in the window within seconds |
 | 3 | The alerts | Overview with numbers, then facts, interpretation, evidence, masking and the unchanged original record | The same alerts on the website |
 | 4 | The attacker | Summary of a source IP, all its events, timeline and CSV export | The break-in from the first guess to the last command |
